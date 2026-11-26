@@ -97,9 +97,66 @@ async def test_sql_failure_keeps_chat_and_materials_for_retry(client, base, sid,
     assert not path.exists()
 
 
-@pytest.mark.parametrize("base,removed", [(PROJECT, {"a", "a-keep"}), (GLOBAL, {"g", "default_global"})])
-async def test_literal_all_still_reaches_bulk_handler(client, base, removed):
-    sessions = await ids("chat_sessions")
+@pytest.mark.parametrize("base,removed,removed_messages", [
+    (PROJECT, {"a", "a-keep"}, {"ma", "ma2", "ma-keep"}),
+    (GLOBAL, {"g", "default_global"}, {"mg"}),
+])
+async def test_clear_only_scoped_chat_and_materials(client, base, removed, removed_messages):
+    sessions, messages = await ids("chat_sessions"), await ids("chat_messages")
+    files = {}
+    for sid in sessions:
+        rec = await registry.material_registry.attach(session_id=sid, name="sample.txt", content=b"sample")
+        files[sid] = (rec["id"], registry.abs_from_rel(rec["rel_path"]))
     response = await client.delete(f"{base}/all")
     assert response.status_code == 200 and response.json() == {"deleted": len(removed)}
     assert await ids("chat_sessions") == sessions - removed
+    assert await ids("chat_messages") == messages - removed_messages
+    assert await ids("session_materials") == {mid for sid, (mid, _) in files.items() if sid not in removed}
+    assert {sid for sid, (_, path) in files.items() if path.is_file()} == sessions - removed
+    again = await client.delete(f"{base}/all")
+    assert again.status_code == 200 and again.json() == {"deleted": 0}
+
+
+@pytest.mark.parametrize("base,targets,late", [(PROJECT, ["a", "a-keep"], "a-keep"),
+                                              (GLOBAL, ["default_global", "g"], "g")])
+@pytest.mark.parametrize("table,column", [("chat_sessions", "id"), ("chat_messages", "session_id")])
+async def test_clear_sql_failure_rolls_back_whole_scope(client, base, targets, late, table, column):
+    paths = []
+    for sid in targets:
+        rec = await registry.material_registry.attach(session_id=sid, name="keep.txt", content=b"keep")
+        paths.append(registry.abs_from_rel(rec["rel_path"]))
+    tables = ["chat_sessions", "chat_messages", "session_materials"]
+    before = [await ids(t) for t in tables]
+    # 只拒绝一条指定会话；其他会话的删除语句本来可以成功。
+    await db.execute(f"CREATE TRIGGER stop_sample BEFORE DELETE ON {table} WHEN OLD.{column} = '{late}' "
+                     "BEGIN SELECT RAISE(ABORT, 'synthetic failure'); END")
+    assert (await client.delete(f"{base}/all")).status_code == 500
+    assert [await ids(t) for t in tables] == before
+    assert all(p.read_bytes() == b"keep" for p in paths)
+    await db.execute("DROP TRIGGER stop_sample")
+    retry = await client.delete(f"{base}/all")
+    assert retry.status_code == 200 and retry.json() == {"deleted": len(targets)}
+    assert all(not p.exists() for p in paths)
+
+
+@pytest.mark.parametrize("base,targets,fail", [(PROJECT, {"a", "a-keep"}, "a"),
+                                              (GLOBAL, {"g", "default_global"}, "default_global")])
+async def test_material_error_does_not_prevent_other_cleanups(client, monkeypatch, base, targets, fail):
+    async def cleanup(sid):
+        if sid == fail:
+            raise OSError("synthetic cleanup failure")
+
+    calls = AsyncMock(side_effect=cleanup)
+    monkeypatch.setattr(registry.material_registry, "delete_session", calls)
+    before = await ids("chat_sessions")
+    response = await client.delete(f"{base}/all")
+    assert response.status_code == 200 and response.json() == {"deleted": len(targets)}
+    assert sorted(call.args[0] for call in calls.await_args_list) == sorted(targets)
+    assert await ids("chat_sessions") == before - targets
+
+
+@pytest.mark.parametrize("base", [PROJECT, GLOBAL])
+async def test_two_clear_requests_count_each_session_once(client, base):
+    first, second = await asyncio.gather(client.delete(f"{base}/all"), client.delete(f"{base}/all"))
+    assert first.status_code == second.status_code == 200
+    assert sorted([first.json()["deleted"], second.json()["deleted"]]) == [0, 2]

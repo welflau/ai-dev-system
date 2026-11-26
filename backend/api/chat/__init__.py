@@ -26,6 +26,7 @@ from .session_creation import (
 )
 from .session_deletion import (
     global_router as global_session_deletion, project_router as project_session_deletion,
+    delete_all_global_sessions as delete_all_global_sessions, delete_all_sessions as delete_all_sessions,
     delete_global_session as delete_global_session, delete_session as delete_session,
 )
 from .session_lists import (
@@ -2496,24 +2497,6 @@ router.include_router(project_session_lists)
 router.include_router(project_session_creation)
 
 
-@router.delete("/sessions/all")
-async def delete_all_sessions(project_id: str):
-    """清空项目所有会话（消息也一并删除）"""
-    rows = await db.fetch_all("SELECT id FROM chat_sessions WHERE project_id = ?", (project_id,))
-    session_ids = [r["id"] for r in rows]
-    deleted = 0
-    for sid in session_ids:
-        try:
-            from materials.registry import material_registry
-            await material_registry.delete_session(sid)
-        except Exception:
-            pass
-        await db.delete("chat_messages", "session_id = ? AND project_id = ?", (sid, project_id))
-        await db.delete("chat_sessions", "id = ?", (sid,))
-        deleted += 1
-    return {"deleted": deleted}
-
-
 router.include_router(project_session_deletion)
 
 
@@ -4282,23 +4265,6 @@ async def _global_chat_via_agent(req: GlobalChatRequest) -> GlobalChatResponse:
 
 global_chat_router.include_router(global_session_lists)
 global_chat_router.include_router(global_session_creation)
-
-
-@global_chat_router.delete("/sessions/all")
-async def delete_all_global_sessions():
-    """清空全部全局会话"""
-    rows = await db.fetch_all("SELECT id FROM chat_sessions WHERE project_id IS NULL")
-    deleted = 0
-    for r in rows:
-        try:
-            from materials.registry import material_registry
-            await material_registry.delete_session(r["id"])
-        except Exception:
-            pass
-        await db.delete("chat_messages", "session_id = ? AND project_id = '__global__'", (r["id"],))
-        await db.delete("chat_sessions", "id = ?", (r["id"],))
-        deleted += 1
-    return {"deleted": deleted}
 
 
 global_chat_router.include_router(global_session_deletion)
