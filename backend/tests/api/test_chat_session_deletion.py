@@ -27,7 +27,8 @@ async def client(monkeypatch, tmp_path):
     try:
         await db.init_tables()
         await db._db.executescript(SEED.read_text(encoding="utf8"))
-        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=main.app), base_url="http://test") as c:
+        transport = httpx.ASGITransport(app=main.app, raise_app_exceptions=False)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as c:
             yield c
     finally:
         await db.disconnect()
@@ -78,6 +79,22 @@ async def test_cleanup_error_still_allows_chat_deletion(client, monkeypatch, bas
     cleanup.assert_awaited_once_with(sid)
     assert response.status_code == 200 and response.json() == {"ok": True}
     assert await ids("chat_sessions") == sessions - {sid} and await ids("chat_messages") == messages - removed
+
+
+@pytest.mark.parametrize("base,sid", [(PROJECT, "a"), (GLOBAL, "g")])
+@pytest.mark.parametrize("table", ["chat_sessions", "chat_messages"])
+async def test_sql_failure_keeps_chat_and_materials_for_retry(client, base, sid, table):
+    rec = await registry.material_registry.attach(session_id=sid, name="retry.txt", content=b"keep")
+    path = registry.abs_from_rel(rec["rel_path"])
+    sessions, messages = await ids("chat_sessions"), await ids("chat_messages")
+    await db.execute(f"CREATE TRIGGER stop_sample BEFORE DELETE ON {table} "
+                     "BEGIN SELECT RAISE(ABORT, 'simulated database failure'); END")
+    assert (await client.delete(f"{base}/{sid}")).status_code == 500
+    assert await ids("chat_sessions") == sessions and await ids("chat_messages") == messages
+    assert await ids("session_materials") == {rec["id"]} and path.read_bytes() == b"keep"
+    await db.execute("DROP TRIGGER stop_sample")
+    assert (await client.delete(f"{base}/{sid}")).status_code == 200
+    assert not path.exists()
 
 
 @pytest.mark.parametrize("base,removed", [(PROJECT, {"a", "a-keep"}), (GLOBAL, {"g", "default_global"})])

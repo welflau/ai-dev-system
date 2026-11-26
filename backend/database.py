@@ -6,6 +6,7 @@ import aiosqlite
 import asyncio
 import json
 import logging
+from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 from config import settings
@@ -277,6 +278,20 @@ class Database:
                 await self._db.commit()
 
     # ==================== 通用 CRUD ====================
+
+    @asynccontextmanager
+    async def write_transaction(self):
+        """在同一写锁内提交一组 SQL；调用方通过返回的连接执行语句。"""
+        async with self._write_lock:
+            if self._db.in_transaction:
+                raise RuntimeError("写连接已有未结束的事务")
+            try:
+                await self._db.execute("BEGIN IMMEDIATE")
+                yield self._db
+                await self._db.commit()
+            except BaseException:
+                await self._db.rollback()
+                raise
 
     async def execute(self, sql: str, params: tuple = ()) -> aiosqlite.Cursor:
         """执行 SQL（写操作加锁，database is locked 时自动重试 3 次）"""
