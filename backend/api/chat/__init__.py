@@ -21,7 +21,10 @@ from events import event_manager
 from services.chat.blackboard import (
     empty_blackboard as _empty_board, load_blackboard as _load_blackboard, save_blackboard as _save_blackboard,
 )
-from services.chat.blackboard_topics import WRITABLE_SECTIONS as _BOARD_SECTIONS, apply_topic_route
+from services.chat.blackboard_sections import (
+    apply_board_writes as _apply_board_writes, board_snapshot_text as _board_snapshot_text,
+)
+from services.chat.blackboard_topics import apply_topic_route
 from services.chat.cli_task_reads import live_tasks as _CLI_TASKS
 from .blackboard import get_group_board as get_group_board, router as blackboard_router
 from .cli_task_reads import (
@@ -511,56 +514,6 @@ class GroupBoardRequest(BaseModel):
         if not self.message.strip() and not self.images:
             raise ValueError("message 和 images 不能同时为空")
         return self
-
-
-def _apply_board_writes(board: dict, agent: str, writes: Any) -> set:
-    """把三态输出里的 blackboard_writes 合并进黑板，返回被改动的分区名集合。"""
-    changed: set = set()
-    if not isinstance(writes, list):
-        return changed
-    for w in writes:
-        if not isinstance(w, dict):
-            continue
-        section = (w.get("section") or "").strip()
-        content = (w.get("content") or "").strip()
-        if section not in _BOARD_SECTIONS or not content:
-            continue
-        # LLM 会模仿快照里的 "[agent] content" 格式，把自己的名字写进 content —— 去掉自我前缀
-        self_prefix = f"[{agent}]"
-        if content.startswith(self_prefix):
-            content = content[len(self_prefix):].lstrip("：: ，, ")
-        if not content:
-            continue
-        board.setdefault(section, [])
-        op = (w.get("op") or "add").strip().lower()
-        if op == "remove":
-            board[section] = [
-                it for it in board[section]
-                if not (isinstance(it, dict) and it.get("content") == content)
-            ]
-        else:
-            exists = any(
-                isinstance(it, dict) and it.get("content") == content and it.get("agent") == agent
-                for it in board[section]
-            )
-            if not exists:
-                board[section].append({"agent": agent, "content": content, "ts": now_iso()})
-        changed.add(section)
-    return changed
-
-
-def _board_snapshot_text(board: dict) -> str:
-    """黑板 → 给 LLM 看的紧凑文本。"""
-    lines = [f"主题：{board.get('topic', '')}"]
-    for sec in _BOARD_SECTIONS:
-        items = board.get(sec, [])
-        if not items:
-            continue
-        rendered = "\n".join(
-            f"  - [{it.get('agent', '?')}] {it.get('content', '')}" for it in items if isinstance(it, dict)
-        )
-        lines.append(f"{sec}:\n{rendered}")
-    return "\n".join(lines)
 
 
 def _board_agent_prompt(

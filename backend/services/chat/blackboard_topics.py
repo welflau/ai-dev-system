@@ -2,8 +2,8 @@
 import re
 
 from utils import now_iso
+from .blackboard_sections import WRITABLE_SECTIONS
 
-WRITABLE_SECTIONS = ("facts", "proposals", "open_questions", "decisions", "artifacts")
 _SNAPSHOT_SECTIONS = (*WRITABLE_SECTIONS, "summary")
 _MAX_ARCHIVED_TOPICS = 8
 

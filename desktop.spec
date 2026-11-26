@@ -131,6 +131,7 @@ hiddenimports = [
     "api.chat",
     "api.chat.blackboard",
     "services.chat.blackboard",
+    "services.chat.blackboard_sections",
     "services.chat.blackboard_topics",
     "api.chat.cli_task_reads",
     "services.chat.cli_task_reads",
