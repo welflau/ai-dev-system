@@ -1,0 +1,63 @@
+<!doctype html>
+<!-- 由 scripts/docs-html/export.mjs 生成，请编辑 Markdown 原稿。 -->
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>代码重构：拆出项目历史消息，让一条旧记录不再阻断整页 · ADS 文档</title><link rel="stylesheet" href="../docs/assets/refactor-docs/reader.css"></head>
+<body><nav class="bar" aria-label="主导航"><b>ADS · 开发文档</b><a href="../docs/%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E6%96%87%E6%A1%A3%E7%B4%A2%E5%BC%95.html">系列索引</a></nav>
+<main><header><p class="meta">开发笔记 · DevNote · <a href="2026-11-26_25_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E9%A1%B9%E7%9B%AE%E5%8E%86%E5%8F%B2%E6%B6%88%E6%81%AF.md">Markdown 原稿</a></p>
+<h1>代码重构：拆出项目历史消息，让一条旧记录不再阻断整页</h1></header><details><summary>本页目录（3 节）</summary><ol><li><a href="#section-1">先在旧版验证什么</a></li><li><a href="#section-2">最近 50 条是怎样取的</a></li><li><a href="#section-3">回归、测试脚本和复跑方式</a></li></ol></details>
+<article><p>2026-11-26 · 代码 <code>97571fa</code> · <a href="2026-11-26_24_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E4%BC%9A%E8%AF%9D%E8%BD%A8%E8%BF%B9.html">上期：会话轨迹</a> · <a href="../docs/20261124_01_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84%E6%96%B9%E6%A1%88.html">重构方案</a></p>
+<p>聊天面板优先显示当前会话；没有可显示的会话消息时，会回退到整个项目的最近历史。这次迁移的就是这条 GET。它跨会话选择本项目的消息，返回适合显示的正文。用于模型上下文的内部历史读取另有截断和图片处理规则，本次保留原实现。</p>
+<h2 id="section-1">先在旧版验证什么</h2>
+<p>以 <code>9409f79</code> 单独检出仓库，在内存 SQLite 放入两个项目、多个会话、空项目和 54 条同一时间戳的历史记录。<a href="../backend/tests/api/test_chat_project_history.py">8 项 HTTP 用例</a>在旧版 <strong>6 项通过、2 项失败（1.90 秒）</strong>。失败来自同一场景：助手正文为空，需要从动作数据补文字。如果动作原文不是 JSON，或解析结果是数组，旧接口就返回 500，同页的正常消息也无法显示。</p>
+<p>现在只在组装显示正文时解释动作数据：文档生成动作优先取标题，没有标题就取路径；其他动作有说明则显示说明，无法解释时沿用「操作已完成。」。原始动作值仍随响应返回。用户发的空消息和助手已有的正文都不替换，读取不写回数据库。</p>
+<p><img src="assets/2026-11-26_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E9%A1%B9%E7%9B%AE%E5%8E%86%E5%8F%B2%E6%B6%88%E6%81%AF_%E6%88%AA%E5%9B%BE.png" alt="项目面板回退实测：时间相同的记录按 ID 定序，空用户消息保留，旧动作只补助手正文"></p>
+<p><a href="assets/2026-11-26_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E9%A1%B9%E7%9B%AE%E5%8E%86%E5%8F%B2%E6%B6%88%E6%81%AF_%E6%88%AA%E5%9B%BE.py">截图脚本</a>运行产品的 <code>loadChatHistory</code>，把会话列表设为空，让项目历史请求走真实路由和<a href="../backend/tests/api/fixtures/chat_project_history.sql">合成 SQLite 样本</a>。Edge 中的表格记录传给气泡组件的参数，并逐条断言顺序和文字；表格不是产品聊天面板的视觉还原。</p>
+<h2 id="section-2">最近 50 条是怎样取的</h2>
+<figure><a href="../docs/assets/refactor-docs/2026-11-26_25_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E9%A1%B9%E7%9B%AE%E5%8E%86%E5%8F%B2%E6%B6%88%E6%81%AF_%E5%9B%BE1.svg"><img src="../docs/assets/refactor-docs/2026-11-26_25_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E9%A1%B9%E7%9B%AE%E5%8E%86%E5%8F%B2%E6%B6%88%E6%81%AF_%E5%9B%BE1.svg" alt="流程图：最近 50 条是怎样取的"></a><figcaption>流程图：最近 50 条是怎样取的 · <a href="../docs/assets/refactor-docs/2026-11-26_25_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E9%A1%B9%E7%9B%AE%E5%8E%86%E5%8F%B2%E6%B6%88%E6%81%AF_%E5%9B%BE1.svg">查看原图</a></figcaption></figure>
+<p>默认取最近 50 条；时间相同时用 ID 决定窗口边界。54 条同时间样本返回第 05 至 54 条，最晚的排在底部。<code>total</code> 是本页条数；空项目或 <code>limit=0</code> 返回 200 和空列表，不存在的项目返回 404，非整数上限返回 422。</p>
+<p><a href="../backend/api/chat/project_history.py">HTTP 路由</a>只处理请求、404 和响应封装；<a href="../backend/services/chat/project_history.py">项目历史服务</a>处理窗口和旧文案。<a href="../backend/services/chat/message_fields.py">公共字段转换</a>也由会话详情复用，项目历史不会触发会话详情的工单卡回填。完整 OpenAPI 路径定义和旧 Python 导入名保持一致。聊天入口从 <strong>5,328 行减至 5,289 行</strong>，直接声明的路由从 <strong>42 个减至 41 个</strong>。其余 131 个顶层函数和类的语法树未变。</p>
+<h2 id="section-3">回归、测试脚本和复跑方式</h2>
+<div class="table-scroll"><table>
+<thead>
+<tr>
+<th>检查</th>
+<th>实测</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>HTTP 回归</td>
+<td>迁移后，历史、三个会话模块、主入口和运行路径共 <strong>60 项通过（2.58 秒）</strong>。在 FastAPI 0.141.0 / Starlette 0.52.1 下，四组聊天用例 <strong>31 项通过（2.09 秒）</strong>。</td>
+</tr>
+<tr>
+<td>动作状态持久化</td>
+<td><a href="../backend/_test_v019_action_state.py">旧脚本</a>首次复跑虽然断言全部通过，但没有关闭 SQLite，临时文件被占用，进程未自行退出。脚本现自行创建临时库，并在退出时关闭连接。复跑 <strong>15/15</strong>，进程退出码 0。</td>
+</tr>
+<tr>
+<td>前端切换</td>
+<td><a href="../backend/_test_chat_context_switch.js">切换检查</a>原先在固定字符数内找补载调用，函数变长后两项误报。改为检查对应函数体，同一份产品 JS 上从 <strong>52 通过、2 失败</strong>变为 <strong>54/54</strong>。日志跳转与素材面板分别通过 35 项、7 项。</td>
+</tr>
+<tr>
+<td>静态与打包清单</td>
+<td>分层扫描 534 个模块，已有方向违规 86 条，新增违规、解析失败和循环依赖组均为 0。变更模块的指定 flake8 规则通过，桌面打包清单已登记三个新模块；未重建安装包。</td>
+</tr>
+<tr>
+<td>后端全量</td>
+<td>在独立检出中运行全量 pytest，<strong>1,872 项通过（287.67 秒）</strong>，进程退出码 0，比上一批新增 8 项。开发服务未重启。</td>
+</tr>
+</tbody>
+</table></div>
+<p>主要复跑命令（仓库根目录；截图需要 Playwright 和 Edge）：</p>
+<pre><code class="language-powershell">Push-Location backend
+python -m pytest -p no:cacheprovider --tb=line tests/api/test_chat_project_history.py tests/api/test_chat_session_trace.py tests/api/test_chat_session_messages.py tests/api/test_chat_session_lists.py tests/api/test_main_hardening.py tests/test_runtime_paths_and_time.py
+python -m pytest -p no:cacheprovider
+python _test_v019_action_state.py
+node _test_chat_context_switch.js
+Pop-Location
+python scripts/check_layers.py
+python &quot;dev-notes/assets/2026-11-26_代码重构_项目历史消息_截图.py&quot;
+npm --prefix scripts/docs-html run build
+npm --prefix scripts/docs-html run check
+</code></pre>
+<p>下一批可拆项目与全局会话的创建入口：先在临时库验证项目归属、默认标题与来源、实际写入和返回字段，再迁移两个 POST。</p>
+</article><nav class="adjacent" aria-label="相邻文档"><a href="2026-11-26_24_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E4%BC%9A%E8%AF%9D%E8%BD%A8%E8%BF%B9.html">上一篇：代码重构：拆出会话轨迹，按归属汇总每一轮调用</a></nav></main></body></html>

@@ -1460,6 +1460,10 @@ CI 那组 flake8 规则 0 条。相关测试文件约 13 秒，改坏检查 129 
 <p>代码 <code>99c134a</code>。项目和全局的轨迹路由迁入<a href="../backend/api/chat/session_trace.py">独立模块</a>，<a href="../backend/services/chat/session_trace.py">查询服务</a>按会话归属汇总消息、模型和工具调用。能确认归属的历史调用仍计费用和 token，不能确定的不计入。轨迹路径与响应定义不变。聊天入口 <strong>5,467 → 5,328 行</strong>，直接声明的路由 <strong>44 → 42</strong>。</p>
 <p>相关回归 52 项通过，另在项目声明的框架版本下通过 23 项聊天回归。数据样本、归属规则、Edge 截图和复跑命令见<a href="../dev-notes/2026-11-26_24_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E4%BC%9A%E8%AF%9D%E8%BD%A8%E8%BF%B9.html">系列 DevNote 24：会话轨迹</a>。</p>
 <p>后端全量 <strong>1,864 项通过（308.05 秒）</strong>，pytest 退出码 0。</p>
+<h3>2026-11-26：R3 拆分项目历史消息</h3>
+<p>代码 <code>97571fa</code>。项目历史回退迁入<a href="../backend/api/chat/project_history.py">独立路由</a>和<a href="../backend/services/chat/project_history.py">查询服务</a>，保留跨会话选择最近消息、按正序显示及本页计数。修复空正文助手消息遇到旧纯文本或数组动作数据时整页返回 500 的问题。聊天入口 <strong>5,328 → 5,289 行</strong>，直接声明的路由 <strong>42 → 41</strong>。</p>
+<p>迁移后相关回归 60 项通过，项目声明的框架版本下聊天回归 31 项通过。旧版失败样本、测试脚本修正、Edge 截图及复跑命令见<a href="../dev-notes/2026-11-26_25_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E9%A1%B9%E7%9B%AE%E5%8E%86%E5%8F%B2%E6%B6%88%E6%81%AF.html">系列 DevNote 25：项目历史消息</a>。</p>
+<p>后端全量 <strong>1,872 项通过（287.67 秒）</strong>，pytest 退出码 0。</p>
 <hr>
 <h2 id="section-12">附：度量口径</h2>
 <ul>
