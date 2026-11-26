@@ -1,0 +1,102 @@
+<!doctype html>
+<!-- 由 scripts/docs-html/export.mjs 生成，请编辑 Markdown 原稿。 -->
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>代码重构：CLI 任务列表和详情如何读取实时进度与历史记录 · ADS 文档</title><link rel="stylesheet" href="../docs/assets/refactor-docs/reader.css"></head>
+<body><nav class="bar" aria-label="主导航"><b>ADS · 开发文档</b><a href="../docs/%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E6%96%87%E6%A1%A3%E7%B4%A2%E5%BC%95.html">系列索引</a></nav>
+<main><header><p class="meta">开发笔记 · DevNote · <a href="2026-11-26_29_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_CLI%E4%BB%BB%E5%8A%A1%E6%9F%A5%E8%AF%A2.md">Markdown 原稿</a></p>
+<h1>代码重构：CLI 任务列表和详情如何读取实时进度与历史记录</h1></header><details><summary>本页目录（4 节）</summary><ol><li><a href="#section-1">为什么同一条任务有两个状态</a></li><li><a href="#section-2">两种读法及回退规则</a></li><li><a href="#section-3">基线、回归和拆分范围</a></li><li><a href="#section-4">如何复跑</a></li></ol></details>
+<article><p>2026-11-26 · 代码 <code>632df8e</code> · <a href="2026-11-26_28_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E6%89%B9%E9%87%8F%E6%B8%85%E7%A9%BA%E4%BC%9A%E8%AF%9D.html">上期：批量清空会话</a> · <a href="../docs/20261124_01_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84%E6%96%B9%E6%A1%88.html">重构方案</a></p>
+<p>项目和全局任务面板以前各有一套列表、详情查询。现在<a href="../backend/api/chat/cli_task_reads.py">四个只读入口</a>将当前归属交给<a href="../backend/services/chat/cli_task_reads.py">共享查询服务</a>。项目读取自己的任务，全局读取归属为空字符串的历史任务。内存状态和数据库记录使用一致的归属条件；列表指定会话时，叠加的实时输出也须属于该会话。</p>
+<h2 id="section-1">为什么同一条任务有两个状态</h2>
+<p><img src="assets/2026-11-26_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_CLI%E4%BB%BB%E5%8A%A1%E6%9F%A5%E8%AF%A2_%E6%88%AA%E5%9B%BE.png" alt="Edge 实测：项目草稿显示实时进度；项目笔记在列表显示 success，在详情保留数据库的 running；全局备忘显示已归档"></p>
+<p>样本「项目草稿」在内存和数据库中各有一条记录。列表显示数据库中的标题和创建时间，但输出采用内存中的「实时进度」。另一条「项目笔记」只存在数据库中，原始状态为 <code>running</code>：已有面板约定把缺少实时记录的历史 <code>running</code> 在<strong>列表</strong>中显示为 <code>success</code>，而<strong>详情</strong>返回存储的原始状态。这不是任务已成功退出的证明；本次保留既有语义。</p>
+<p><a href="assets/2026-11-26_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_CLI%E4%BB%BB%E5%8A%A1%E6%9F%A5%E8%AF%A2_%E6%88%AA%E5%9B%BE.py">截图脚本</a>在 Edge 执行产品前端的 <code>_syncRunningCliTasksForProject</code> 和 <code>_selectTaskItem</code>。先同步当前面板，再清空前端任务缓存触发详情查询。请求转给进程内的真实后端路由，四次 GET 均返回 200。截图以结果表显示前端拿到的标题、状态、输出；渲染回调被简化，不是完整面板的截图。全部内容来自<a href="../backend/tests/api/fixtures/chat_cli_task_reads.sql">合成样本</a>和临时内存字典，未执行样本任务。</p>
+<h2 id="section-2">两种读法及回退规则</h2>
+<div class="table-scroll"><table>
+<thead>
+<tr>
+<th>情况</th>
+<th>返回行为</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>正常列表</td>
+<td>按当前归属查询最近 100 条数据库记录，可按会话筛选。以同归属实时记录补充状态、非空输出和耗时；尚未落库的内存任务放在前面，总数最多 100。</td>
+</tr>
+<tr>
+<td>列表数据库不可用</td>
+<td>仅使用符合当前归属和会话条件的内存任务，按创建时间倒序取最近 50 条。</td>
+</tr>
+<tr>
+<td>详情</td>
+<td>优先返回当前归属的内存任务，包括实时输出；没有可用的内存记录时，按任务 ID 和归属读库。历史详情保留原始状态，输出按行拆分。</td>
+</tr>
+<tr>
+<td>没有可用详情</td>
+<td>未找到，或数据库不可用且没有对应内存记录时，仍返回 404「任务不存在」。</td>
+</tr>
+</tbody>
+</table></div>
+<figure><a href="../docs/assets/refactor-docs/2026-11-26_29_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_CLI%E4%BB%BB%E5%8A%A1%E6%9F%A5%E8%AF%A2_%E5%9B%BE1.svg"><img src="../docs/assets/refactor-docs/2026-11-26_29_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_CLI%E4%BB%BB%E5%8A%A1%E6%9F%A5%E8%AF%A2_%E5%9B%BE1.svg" alt="流程图：两种读法及回退规则"></a><figcaption>流程图：两种读法及回退规则 · <a href="../docs/assets/refactor-docs/2026-11-26_29_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_CLI%E4%BB%BB%E5%8A%A1%E6%9F%A5%E8%AF%A2_%E5%9B%BE1.svg">查看原图</a></figcaption></figure>
+<p>写入端与查询端继续使用同一份进程内字典。本次没有改变任务的登记、执行、取消、数据库写入和事件通知。</p>
+<h2 id="section-3">基线、回归和拆分范围</h2>
+<p>在 <code>a7062d8</code> 独立检出上先运行 11 项行为用例：项目与全局列表、会话筛选、内存详情优先、历史详情字段、100 条窗口和 50 条回退。基线 <strong>11 项通过（1.49 秒）</strong>。代码审查后统一了归属过滤，并在新实现上补充内存记录筛选、按归属读库和查询失败的校验。</p>
+<div class="table-scroll"><table>
+<thead>
+<tr>
+<th>检查</th>
+<th>结果</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>任务查询专项</td>
+<td><a href="../backend/tests/api/test_chat_cli_task_reads.py">16 项通过（1.63 秒）</a>，覆盖正常路径、回退与归属过滤。</td>
+</tr>
+<tr>
+<td>相关回归</td>
+<td>聊天、素材、主入口及运行路径共 <strong>123 项通过（27.06 秒）</strong>。</td>
+</tr>
+<tr>
+<td>后端全量</td>
+<td>独立检出中 <strong>1,928 项通过（309.77 秒）</strong>，pytest 退出码 0。比上期多 16 项，均为本次新增的查询用例。</td>
+</tr>
+<tr>
+<td>项目依赖范围内的框架组合</td>
+<td>FastAPI 0.141.0 / Starlette 0.52.1，聊天与素材 <strong>94 项通过（26.35 秒）</strong>。</td>
+</tr>
+<tr>
+<td>接口兼容</td>
+<td>四条 GET 和相邻两条取消路由的完整 OpenAPI 路径定义不变，每条只注册一次。旧的四个 Python 查询入口可继续导入。</td>
+</tr>
+<tr>
+<td>聊天入口</td>
+<td><strong>5,207 → 5,080 行</strong>，直接声明的路由 <strong>35 → 31</strong>。其余 120 个顶层函数和类的语法树不变。</td>
+</tr>
+<tr>
+<td>静态及桌面打包</td>
+<td>分层检查扫描 538 个模块，86 条已有方向违规，新增 0、解析失败 0、循环依赖组 0。改动的后端文件通过指定 flake8 规则。两个新模块已登记到桌面打包清单，未重建安装包。</td>
+</tr>
+<tr>
+<td>HTML 离线浏览</td>
+<td>Edge 断网后，从系列索引打开本篇，再进入重构方案。390 像素宽的窗口内没有横向溢出；截图（940 × 505）和流程图（1086 × 484）都能加载，文中相对链接指向的文件均存在。</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="section-4">如何复跑</h2>
+<p>在含本篇的提交上创建独立检出。pytest 不依赖开发服务；抓图需要 Playwright 和本机 Edge。</p>
+<pre><code class="language-powershell">$checkout = Join-Path $env:TEMP (&quot;ads-cli-reads-&quot; + [guid]::NewGuid())
+git worktree add --detach $checkout HEAD
+Push-Location (Join-Path $checkout 'backend')
+python -m pytest -p no:cacheprovider --tb=line tests/api/test_chat_cli_task_reads.py
+python -m pytest -p no:cacheprovider --tb=line
+Pop-Location
+Push-Location $checkout
+python scripts/check_layers.py
+python &quot;dev-notes/assets/2026-11-26_代码重构_CLI任务查询_截图.py&quot;
+Pop-Location
+</code></pre>
+<p><a href="../.github/workflows/ci.yml">后端 CI</a>的全量 pytest 自动收集本批用例。文档在已安装导出依赖的仓库根目录使用 <code>npm --prefix scripts/docs-html run build</code> 生成 HTML，使用 <code>npm --prefix scripts/docs-html run check</code> 检查同步；<a href="../.github/workflows/docs-html.yml">文档 CI</a>会在对应推送和 PR 上执行检查。</p>
+<p>下一批建议拆群聊黑板的状态读取和持久化。<a href="../backend/api/chat/__init__.py">聊天入口</a>里的 <code>_load_blackboard</code> 将记录缺失和 JSON 解析失败都返回为 <code>None</code>；<code>_save_blackboard</code> 在写库前先递增传入快照的版本。先用测试记录这两种读取结果、版本在写入成功和失败时的变化，以及项目和会话归属，再迁移存取函数。流式生成流程单独处理。</p>
+</article><nav class="adjacent" aria-label="相邻文档"><a href="2026-11-26_28_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E6%89%B9%E9%87%8F%E6%B8%85%E7%A9%BA%E4%BC%9A%E8%AF%9D.html">上一篇：代码重构：批量清空会话，失败时整批保留</a></nav></main></body></html>

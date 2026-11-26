@@ -1476,6 +1476,10 @@ CI 那组 flake8 规则 0 条。相关测试文件约 13 秒，改坏检查 129 
 <p>代码 <code>eaec9c5</code>。项目与全局的 <code>/sessions/all</code> 迁入<a href="../backend/api/chat/session_deletion.py">会话删除模块</a>。<a href="../backend/services/chat/session_deletion.py">共享服务</a>在同一事务内读取目标、删除同归属消息和会话，提交后清理素材。解决中途失败已删掉部分会话、两个并发请求重复报告计数的问题。聊天入口 <strong>5,241 → 5,207 行</strong>，直接声明的路由 <strong>37 → 35</strong>。</p>
 <p>旧版 10 项批量检查中 4 项通过、6 项失败；修复后删除模块 23 项通过，相关回归 107 项通过。Edge 截图、故障和并发样本、测试命令见<a href="../dev-notes/2026-11-26_28_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E6%89%B9%E9%87%8F%E6%B8%85%E7%A9%BA%E4%BC%9A%E8%AF%9D.html">系列 DevNote 28：批量清空会话</a>。</p>
 <p>后端全量 <strong>1,912 项通过（301.80 秒）</strong>，pytest 退出码 0。</p>
+<h3>2026-11-26：R3 拆分 CLI 任务列表和详情</h3>
+<p>代码 <code>632df8e</code>。<a href="../backend/api/chat/cli_task_reads.py">四个只读接口</a>共用<a href="../backend/services/chat/cli_task_reads.py">查询服务</a>，按项目或全局归属读取数据库与实时任务，列表可继续按会话过滤。保留列表和详情原有的状态展示差异、100/50 条窗口及原响应字段。聊天入口 <strong>5,207 → 5,080 行</strong>，直接声明的路由 <strong>35 → 31</strong>。</p>
+<p>旧版 11 项行为用例通过，迁移后专项 16 项、相关回归 123 项通过。数据来源、回退规则、Edge 截图和复跑命令见<a href="../dev-notes/2026-11-26_29_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_CLI%E4%BB%BB%E5%8A%A1%E6%9F%A5%E8%AF%A2.html">系列 DevNote 29：CLI 任务查询</a>。</p>
+<p>后端全量 <strong>1,928 项通过（309.77 秒）</strong>，pytest 退出码 0。</p>
 <hr>
 <h2 id="section-12">附：度量口径</h2>
 <ul>
