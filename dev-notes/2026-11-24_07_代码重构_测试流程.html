@@ -4,17 +4,25 @@
 <title>重构过程的测试流程（2026-11-24） · ADS 文档</title><link rel="stylesheet" href="../docs/assets/refactor-docs/reader.css"></head>
 <body><nav class="bar" aria-label="主导航"><b>ADS · 开发文档</b><a href="../docs/%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E6%96%87%E6%A1%A3%E7%B4%A2%E5%BC%95.html">系列索引</a></nav>
 <main><header><p class="meta">开发笔记 · DevNote · <a href="2026-11-24_07_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E6%B5%8B%E8%AF%95%E6%B5%81%E7%A8%8B.md">Markdown 原稿</a></p>
-<h1>重构过程的测试流程（2026-11-24）</h1></header><details><summary>本页目录（10 节）</summary><ol><li><a href="#section-1">背景</a></li><li><a href="#section-2">结论：修改过程中没有任何测试会自动触发</a></li><li><a href="#section-3">CI 里配了什么</a></li><li><a href="#section-4">每一轮重构的测试流程</a></li><li><a href="#section-5">每一步要多久</a></li><li><a href="#section-6">四轮的实测数据</a></li><li><a href="#section-7">今天的复跑结果</a></li><li><a href="#section-8">缺口和建议</a></li><li><a href="#section-9">没有验证的部分</a></li><li><a href="#section-10">复核命令</a></li></ol></details>
+<h1>重构过程的测试流程（2026-11-24）</h1></header><details><summary>本页目录（11 节）</summary><ol><li><a href="#section-1">后续开发的截图要求（2026-11-26 起）</a></li><li><a href="#section-2">背景</a></li><li><a href="#section-3">结论：修改过程中没有任何测试会自动触发</a></li><li><a href="#section-4">CI 里配了什么</a></li><li><a href="#section-5">每一轮重构的测试流程</a></li><li><a href="#section-6">每一步要多久</a></li><li><a href="#section-7">四轮的实测数据</a></li><li><a href="#section-8">今天的复跑结果</a></li><li><a href="#section-9">缺口和建议</a></li><li><a href="#section-10">没有验证的部分</a></li><li><a href="#section-11">复核命令</a></li></ol></details>
 <article><blockquote>
 <p>关联方案：<code>docs/20261124_01_代码重构方案.md</code>（R0 安全网与度量）
 前一篇：<code>dev-notes/2026-11-24_06_代码重构_handle_requirement特征测试与分步管线.md</code>
 提交基线：<code>7b9e7f0</code>；本篇、图表和截图都在工作区，<strong>尚未提交</strong>。</p>
 </blockquote>
-<h2 id="section-1">背景</h2>
+<h2 id="section-1">后续开发的截图要求（2026-11-26 起）</h2>
+<p>每批开发交付时，在同系列 DevNote 中保存本次验证的截图，并将 Markdown 与离线 HTML 一起更新。</p>
+<ul>
+<li><strong>网页能看到的行为</strong>：用浏览器打开实际产品页面，按用户操作路径完成验证。截图保留完整视口；涉及状态变化时分别截操作前、操作后。组件对照图或流程图可以补充说明，不能代替网页实拍。</li>
+<li><strong>没有网页入口的改动</strong>：截取能证明目标行为的实际运行结果，例如终端测试和关键断言；在笔记说明为什么没有网页截图。</li>
+<li><strong>让别人能复查</strong>：原图与可复跑的脚本或操作步骤放在笔记旁，注明使用了哪些测试数据、替代了哪些外部服务。截图写明要看哪里、预期是什么；发布文档前用离线 HTML 点开原图确认能读。</li>
+</ul>
+<p>完整网页的示例：<a href="2026-11-26_31_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E7%BE%A4%E8%81%8A%E8%AF%9D%E9%A2%98%E5%88%87%E6%8D%A2.html">从群聊输入框恢复旧话题</a>。以下章节保留 11 月 24 日当时的测试流程和数据。</p>
+<h2 id="section-2">背景</h2>
 <p>03 到 06 四篇笔记各自记了一轮重构的验证结果，测试流程散在各篇的「验证」一节里。
 本篇回答一个问题：修改代码的过程中，测试会不会自己跑。然后把每一轮实际用的测试流程集中记一遍，
 附上今天的一次完整复跑。</p>
-<h2 id="section-2">结论：修改过程中没有任何测试会自动触发</h2>
+<h2 id="section-3">结论：修改过程中没有任何测试会自动触发</h2>
 <p>四轮重构里的特征测试、覆盖率、改坏检查、搬移核对、全量 pytest、分层守卫、flake8，都是每一轮手动执行的。
 仓库里配了两处自动化，目前都没有在这批改动上生效。</p>
 <p><img src="assets/2026-11-24_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E6%B5%8B%E8%AF%95%E6%B5%81%E7%A8%8B_01_%E8%A7%A6%E5%8F%91%E6%96%B9%E5%BC%8F.png" alt="修改代码时哪些检查会自己跑"></p>
@@ -65,7 +73,7 @@ git diff --stat HEAD -- .github/workflows/ci.yml                         # 1 fil
 <p>下面是这几条命令的运行截图。第一条数的是 <code>.git/hooks</code> 里不带 <code>.sample</code> 后缀的文件，结果是 0；
 <code>git config --get core.hooksPath</code> 退出码 1 表示这一项没有设置。</p>
 <p><img src="assets/2026-11-24_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E6%B5%8B%E8%AF%95%E6%B5%81%E7%A8%8B_%E6%88%AA%E5%9B%BE_05_%E8%87%AA%E5%8A%A8%E5%8C%96%E7%8E%B0%E7%8A%B6.png" alt="钩子、pre-commit、未推送提交数和 ci.yml 的未提交改动"></p>
-<h2 id="section-3">CI 里配了什么</h2>
+<h2 id="section-4">CI 里配了什么</h2>
 <p><code>.github/workflows/ci.yml</code> 有三个 job，都在 Ubuntu、Python 3.12 上跑，互相不依赖。</p>
 <figure><a href="../docs/assets/refactor-docs/2026-11-24_07_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E6%B5%8B%E8%AF%95%E6%B5%81%E7%A8%8B_%E5%9B%BE1.svg"><img src="../docs/assets/refactor-docs/2026-11-24_07_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E6%B5%8B%E8%AF%95%E6%B5%81%E7%A8%8B_%E5%9B%BE1.svg" alt="流程图：CI 里配了什么"></a><figcaption>流程图：CI 里配了什么 · <a href="../docs/assets/refactor-docs/2026-11-24_07_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E6%B5%8B%E8%AF%95%E6%B5%81%E7%A8%8B_%E5%9B%BE1.svg">查看原图</a></figcaption></figure>
 <div class="table-scroll"><table>
@@ -95,7 +103,7 @@ git diff --stat HEAD -- .github/workflows/ci.yml                         # 1 fil
 </tbody>
 </table></div>
 <p>CI 里没有覆盖率，也没有行数、圈复杂度的门槛。</p>
-<h2 id="section-4">每一轮重构的测试流程</h2>
+<h2 id="section-5">每一轮重构的测试流程</h2>
 <p>下面是第 06 轮（<code>handle_requirement</code>）用的完整流程，也是目前最全的一版。</p>
 <figure><a href="../docs/assets/refactor-docs/2026-11-24_07_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E6%B5%8B%E8%AF%95%E6%B5%81%E7%A8%8B_%E5%9B%BE2.svg"><img src="../docs/assets/refactor-docs/2026-11-24_07_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E6%B5%8B%E8%AF%95%E6%B5%81%E7%A8%8B_%E5%9B%BE2.svg" alt="流程图：每一轮重构的测试流程"></a><figcaption>流程图：每一轮重构的测试流程 · <a href="../docs/assets/refactor-docs/2026-11-24_07_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E6%B5%8B%E8%AF%95%E6%B5%81%E7%A8%8B_%E5%9B%BE2.svg">查看原图</a></figcaption></figure>
 <p>各步骤的做法：</p>
@@ -185,7 +193,7 @@ git diff --stat HEAD -- .github/workflows/ci.yml                         # 1 fil
 </tr>
 </tbody>
 </table></div>
-<h2 id="section-5">每一步要多久</h2>
+<h2 id="section-6">每一步要多久</h2>
 <p><img src="assets/2026-11-24_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E6%B5%8B%E8%AF%95%E6%B5%81%E7%A8%8B_02_%E6%AF%8F%E6%AD%A5%E8%80%97%E6%97%B6.png" alt="每一步检查的耗时"></p>
 <div class="table-scroll"><table>
 <thead>
@@ -233,7 +241,7 @@ git diff --stat HEAD -- .github/workflows/ci.yml                         # 1 fil
 <p>耗时会随机器当时的负载变化。截图时又跑了一遍，四项分别是 2.2 秒、5.1 秒、10.5 秒、158.3 秒；
 全量 pytest 两次相差一分钟（pytest 自报 217.60 秒和 155.30 秒），所以按 2 分半到 4 分钟估。
 上图和上表用的是第一遍的数字。<code>ci.yml</code> 里的注释写的是「本地约 5 分半」，今天两次实测都比它短。</p>
-<h2 id="section-6">四轮的实测数据</h2>
+<h2 id="section-7">四轮的实测数据</h2>
 <p><img src="assets/2026-11-24_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E6%B5%8B%E8%AF%95%E6%B5%81%E7%A8%8B_03_%E7%94%A8%E4%BE%8B%E6%95%B0%E4%B8%8E%E8%A1%8C%E6%95%B0.png" alt="全量用例数和 orchestrator.py 行数"></p>
 <p>全量用例从 868 条增加到 1,071 条，多出的 203 条都是这四轮补的。
 <code>orchestrator.py</code> 从 6,694 行降到 4,493 行。</p>
@@ -305,7 +313,7 @@ git diff --stat HEAD -- .github/workflows/ci.yml                         # 1 fil
 </tbody>
 </table></div>
 <p>漏掉的 6 处都补了断言或用例，补完后重跑对应的改动，全部被发现。</p>
-<h2 id="section-7">今天的复跑结果</h2>
+<h2 id="section-8">今天的复跑结果</h2>
 <p>写本篇时在当前工作区（<code>7b9e7f0</code> 加六批未提交改动）上重新跑了一遍。环境：Windows，Python 3.14.3；
 flake8 用的是另一个 Python 3.12 环境。</p>
 <div class="table-scroll"><table>
@@ -350,7 +358,7 @@ flake8 用的是另一个 Python 3.12 环境。</p>
 其中第一处和第三处是第 06 轮第一遍漏掉、补了用例之后才发现的。三处都有用例变红（<code>caught</code>）。
 脚本会临时改坏 <code>requirement_pipeline.py</code>，跑完后恢复；<code>restored True</code> 和最后两行哈希说明两个源文件和改之前逐字节相同。</p>
 <p><img src="assets/2026-11-24_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E6%B5%8B%E8%AF%95%E6%B5%81%E7%A8%8B_%E6%88%AA%E5%9B%BE_06_%E6%94%B9%E5%9D%8F%E6%A3%80%E6%9F%A5%E4%B8%89%E5%A4%84.png" alt="改坏检查 3 处的运行截图"></p>
-<h2 id="section-8">缺口和建议</h2>
+<h2 id="section-9">缺口和建议</h2>
 <p>本篇只做记录，下面几条都没有动手。</p>
 <ol>
 <li><strong>提交并推送之后 CI 才会跑测试。</strong> pytest 这一步还在工作区里；推送前 CI 对这批改动一无所知。</li>
@@ -363,7 +371,7 @@ flake8 用的是另一个 Python 3.12 环境。</p>
 <li><strong>没有一条命令能跑完本地这几项。</strong> 现在是四条命令分别敲。可以加一个脚本把相关测试、全量 pytest、守卫、flake8 串起来。</li>
 <li><strong>本机和 CI 的环境不同。</strong> 本机是 Windows 加 Python 3.14.3，CI 是 Ubuntu 加 Python 3.12。</li>
 </ol>
-<h2 id="section-9">没有验证的部分</h2>
+<h2 id="section-10">没有验证的部分</h2>
 <ul>
 <li><strong>CI 的实际运行结果。</strong> 这批改动没有推送，GitHub 上没有对应的运行记录。</li>
 <li><strong>Ubuntu 加 Python 3.12 下全量 pytest 能否通过。</strong> 只在本机跑过。</li>
@@ -377,7 +385,7 @@ flake8 用的是另一个 Python 3.12 环境。</p>
 会依次弹出 6 个控制台窗口，全部跑完约 4 分钟。其中 flake8 和改坏检查依赖临时目录里的环境和脚本，换一台机器跑不了这两张。</li>
 <li><strong>截图里没有 CI 页面和提交钩子触发的画面。</strong> 这两样目前都还没有发生过。</li>
 </ul>
-<h2 id="section-10">复核命令</h2>
+<h2 id="section-11">复核命令</h2>
 <pre><code class="language-powershell"># 在 backend/ 下执行
 cd backend
 

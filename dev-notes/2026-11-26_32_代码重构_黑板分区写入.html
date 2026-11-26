@@ -1,0 +1,99 @@
+<!doctype html>
+<!-- 由 scripts/docs-html/export.mjs 生成，请编辑 Markdown 原稿。 -->
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>代码重构：群聊黑板只报告实际增删的分区 · ADS 文档</title><link rel="stylesheet" href="../docs/assets/refactor-docs/reader.css"></head>
+<body><nav class="bar" aria-label="主导航"><b>ADS · 开发文档</b><a href="../docs/%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E6%96%87%E6%A1%A3%E7%B4%A2%E5%BC%95.html">系列索引</a></nav>
+<main><header><p class="meta">开发笔记 · DevNote · <a href="2026-11-26_32_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E9%BB%91%E6%9D%BF%E5%88%86%E5%8C%BA%E5%86%99%E5%85%A5.md">Markdown 原稿</a></p>
+<h1>代码重构：群聊黑板只报告实际增删的分区</h1></header><details><summary>本页目录（3 节）</summary><ol><li><a href="#section-1">在网页上看：去掉第二机位，保留分镜表</a></li><li><a href="#section-2">两个函数的边界</a></li><li><a href="#section-3">如何验证</a></li></ol></details>
+<article><p>2026-11-26 · 代码 <code>7490ac2</code> · <a href="2026-11-26_31_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E7%BE%A4%E8%81%8A%E8%AF%9D%E9%A2%98%E5%88%87%E6%8D%A2.html">上期：群聊话题切换</a> · <a href="../docs/20261124_01_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84%E6%96%B9%E6%A1%88.html">重构方案</a> · <a href="2026-11-24_07_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E6%B5%8B%E8%AF%95%E6%B5%81%E7%A8%8B.html">系列测试与截图流程</a></p>
+<p>群聊成员在同一轮里可以向黑板发出多条写入指令。过去，只要指令提到某个分区，就可能在事件里把它列为已修改，即便那条记录已经存在，或要求删除的内容根本不存在。本批将分区读写从<a href="../backend/api/chat/__init__.py">聊天入口</a>拆到<a href="../backend/services/chat/blackboard_sections.py">独立模块</a>，让事件准确反映这轮实际发生过的增删。</p>
+<h2 id="section-1">在网页上看：去掉第二机位，保留分镜表</h2>
+<p>在 Edge 打开产品 <code>/app</code>，从项目选择器进入「绘本工作室」，点击「群聊」。发送前，左侧黑板有一个提案「预留第二机位」和一个产物「分镜表 v1」，尚无单机位共识。下图是 1440 × 900 的完整视口，点击可看原图。</p>
+<p><a href="assets/2026-11-26_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E9%BB%91%E6%9D%BF%E5%88%86%E5%8C%BA%E5%86%99%E5%85%A5_%E7%BD%91%E9%A1%B5%E5%AE%9E%E6%B5%8B_01_%E5%8F%91%E9%80%81%E5%89%8D.png"><img src="assets/2026-11-26_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E9%BB%91%E6%9D%BF%E5%88%86%E5%8C%BA%E5%86%99%E5%85%A5_%E7%BD%91%E9%A1%B5%E5%AE%9E%E6%B5%8B_01_%E5%8F%91%E9%80%81%E5%89%8D.png" alt="发送前的群聊网页：黑板上有第二机位提案和一条分镜表产物"></a></p>
+<p>在输入框发送「去掉第二机位，把单机位远景记入共识，保留现有分镜表。」等到 PM 给出结论，再刷新页面并重新进入群聊。看左侧黑板：旧提案消失，「首镜采用单机位远景」进入共识，「分镜表 v1」仍只有一条。中央消息区也能读回这一轮结论。</p>
+<p><a href="assets/2026-11-26_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E9%BB%91%E6%9D%BF%E5%88%86%E5%8C%BA%E5%86%99%E5%85%A5_%E7%BD%91%E9%A1%B5%E5%AE%9E%E6%B5%8B_02_%E5%88%B7%E6%96%B0%E5%90%8E.png"><img src="assets/2026-11-26_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E9%BB%91%E6%9D%BF%E5%88%86%E5%8C%BA%E5%86%99%E5%85%A5_%E7%BD%91%E9%A1%B5%E5%AE%9E%E6%B5%8B_02_%E5%88%B7%E6%96%B0%E5%90%8E.png" alt="刷新后的群聊网页：黑板保留单机位共识和原分镜表，旧提案已移除，消息区可见结论"></a></p>
+<p>两张图记录用户能看到的结果。「有没有多报分区」从页面上看不出来，所以<a href="assets/2026-11-26_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E9%BB%91%E6%9D%BF%E5%88%86%E5%8C%BA%E5%86%99%E5%85%A5_%E7%BD%91%E9%A1%B5%E5%AE%9E%E6%B5%8B.py">网页实测脚本</a>也读取<strong>这次点击实际返回的事件</strong>。脚本启动本机临时 HTTP 服务，使用项目自带的页面、JS、CSS 和对应的后端路由。测试项目、会话和原黑板来自内存 SQLite；PM 的判断、结论和模型答复为固定样本。提交消息、生成事件、保存快照以及刷新后的读取都经过实际产品代码。</p>
+<div class="table-scroll"><table>
+<thead>
+<tr>
+<th>固定答复中的四条指令（按执行顺序）</th>
+<th>数据变化</th>
+<th>列入本轮变更</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>添加同一作者已有的产物「分镜表 v1」</td>
+<td>保留原条目</td>
+<td>否</td>
+</tr>
+<tr>
+<td>删除事实中的「不存在的备注」</td>
+<td>没有匹配项</td>
+<td>否</td>
+</tr>
+<tr>
+<td>删除提案「预留第二机位」</td>
+<td>移除原提案</td>
+<td>是：<code>proposals</code></td>
+</tr>
+<tr>
+<td>添加共识「[DevAgent]：首镜采用单机位远景」</td>
+<td>去除作者前缀后保存</td>
+<td>是：<code>decisions</code></td>
+</tr>
+</tbody>
+</table></div>
+<p>脚本断言 POST 返回 200，流中只有一条 <code>board_update</code>，其中版本为 v2，<code>changed_sections</code> 恰为 <code>[&quot;decisions&quot;, &quot;proposals&quot;]</code>。随后 PM 将结论也写入共识；刷新后，GET 读回 v3、两条共识和一条产物。另有断言核对模型收到的提示文本含原提案，以覆盖拆出的文本读取路径。</p>
+<h2 id="section-2">两个函数的边界</h2>
+<ul>
+<li><strong>应用写入</strong>：只接受五个可写分区。新增按「作者 + 正文」去重，相同正文可由不同作者分别登记。删除按正文完全匹配，跨作者移除所有匹配项。操作名缺省、为 null 或空白时默认添加；未知操作、错误类型、空正文均跳过。若旧分区不是列表，保留原值，继续处理其他分区。</li>
+<li><strong>报告变更</strong>：按提交顺序执行，只要某个分区确实发生过增删就报告一次。同批先添加、再删除同一条时，仍算发生过变更。PM 模式和旧群聊模式都继续在轮末保存完整黑板并发出更新；变更列表为空不代表停止保存或版本不再递增。</li>
+<li><strong>生成模型提示</strong>：先给主题，再依次输出事实、提案、待解问题、共识、产物；各分区保留词条原顺序。类型不对或没有任何字典条目的分区不输出。纪要、归档和版本号不进入这段提示。这里的文本和刷新接口读取的完整快照用途不同。</li>
+</ul>
+<h2 id="section-3">如何验证</h2>
+<div class="table-scroll"><table>
+<thead>
+<tr>
+<th>检查</th>
+<th>结果</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>修复前基线</td>
+<td>在旧提交 <code>4da2eb9</code> 的独立检出运行<a href="../backend/tests/api/test_chat_board_sections.py">新增的 14 项用例</a>：6 项通过、8 项失败（1.30 秒）。除了多报分区，还复现未知指令被当作添加、错误字段类型中断同批处理，以及历史分区格式异常。</td>
+</tr>
+<tr>
+<td>修复后专项</td>
+<td>本批 14 项与话题、快照两批合跑，<strong>45 项通过（1.70 秒）</strong>。FastAPI 0.141.0 / Starlette 0.52.1 的独立依赖环境复跑，同组 <strong>45 项通过（1.80 秒）</strong>。</td>
+</tr>
+<tr>
+<td>后端全量</td>
+<td>在独立检出的后端目录运行 pytest，<strong>1,973 项通过（314.80 秒）</strong>，退出码 0。比上批增加本次新增的 14 项用例。</td>
+</tr>
+<tr>
+<td>两条网页路径</td>
+<td>本批验证分区事件、刷新与持久化；<a href="assets/2026-11-26_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E7%BE%A4%E8%81%8A%E8%AF%9D%E9%A2%98%E5%88%87%E6%8D%A2_%E7%BD%91%E9%A1%B5%E5%AE%9E%E6%B5%8B.py">上期脚本</a>也复跑通过，确认抽出<a href="assets/%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E7%BE%A4%E8%81%8A%E7%BD%91%E9%A1%B5%E6%B5%8B%E8%AF%95%E5%B7%A5%E5%85%B7.py">公共浏览器工具</a>后仍能恢复旧话题且保留八个归档。两条脚本均实际启动 Edge。</td>
+</tr>
+<tr>
+<td>拆分与静态检查</td>
+<td>聊天入口 <strong>4,936 → 4,889 行</strong>，直接路由仍为 30。移走两个函数后，其余 110 个顶层类和函数的语法树未变。分层扫描 544 个模块，86 条已有方向问题，新增 0，循环依赖组和解析失败均为 0。改动 Python 文件通过 CI 指定的 flake8 规则。桌面打包清单已登记新模块，本批未重建安装包。</td>
+</tr>
+</tbody>
+</table></div>
+<h3>复跑命令</h3>
+<p>在项目根目录、已安装后端开发依赖的独立检出运行。网页脚本另需 Python 3.11 或以上、Playwright 和 Edge；脚本自行创建样本和临时服务，无需登录或配置模型。</p>
+<pre><code class="language-powershell">Push-Location backend
+python -m pytest -p no:cacheprovider --tb=line tests/api/test_chat_board_sections.py tests/api/test_chat_topic_routes.py tests/api/test_chat_blackboard.py
+python -m pytest -p no:cacheprovider --tb=line
+Pop-Location
+python scripts/check_layers.py
+python &quot;dev-notes/assets/2026-11-26_代码重构_黑板分区写入_网页实测.py&quot;
+python &quot;dev-notes/assets/2026-11-26_代码重构_群聊话题切换_网页实测.py&quot;
+npm.cmd --prefix scripts/docs-html run build
+npm.cmd --prefix scripts/docs-html run check
+</code></pre>
+<p><a href="../.github/workflows/ci.yml">后端 CI</a>会收集新增的 pytest 用例；<a href="../.github/workflows/docs-html.yml">文档 CI</a>会检查 HTML 与原稿同步。以上两次 Edge 网页验收在本地单独运行，不计入 pytest 数量。</p>
+<p>下一批建议拆群聊答复解析：先固定流式 JSON 在字符串中间分片、引号转义、分段回复和无效响应回退时的展示行为，再移动解析函数。</p>
+</article><nav class="adjacent" aria-label="相邻文档"><a href="2026-11-26_31_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E7%BE%A4%E8%81%8A%E8%AF%9D%E9%A2%98%E5%88%87%E6%8D%A2.html">上一篇：代码重构：黑板已满时，恢复旧话题不应丢掉另一个分支</a></nav></main></body></html>
