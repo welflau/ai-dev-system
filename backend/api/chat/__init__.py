@@ -21,6 +21,7 @@ from events import event_manager
 from services.chat.blackboard import (
     empty_blackboard as _empty_board, load_blackboard as _load_blackboard, save_blackboard as _save_blackboard,
 )
+from services.chat.blackboard_topics import WRITABLE_SECTIONS as _BOARD_SECTIONS, apply_topic_route
 from services.chat.cli_task_reads import live_tasks as _CLI_TASKS
 from .blackboard import get_group_board as get_group_board, router as blackboard_router
 from .cli_task_reads import (
@@ -490,8 +491,6 @@ async def group_chat_all(project_id: str, req: GroupChatRequest):
 
 # ==================== 多 Agent 群聊黑板（Phase 1）====================
 
-# 黑板可写的分区（topic 由用户消息固定，facts/proposals/open_questions/decisions/artifacts 由 Agent 写）
-_BOARD_SECTIONS = ["facts", "proposals", "open_questions", "decisions", "artifacts"]
 _BOARD_DEFAULT_AGENTS = ["OrchestratorAgent", "DevAgent", "TestAgent"]
 
 
@@ -512,78 +511,6 @@ class GroupBoardRequest(BaseModel):
         if not self.message.strip() and not self.images:
             raise ValueError("message 和 images 不能同时为空")
         return self
-
-
-def _archive_current_topic(board: dict) -> None:
-    """把当前话题的分区快照归档进 topic_nodes，并清空当前分区（换话题时调用）。
-    当前话题没有任何实质内容（无 goal、分区全空）时不归档，避免产生空分支。"""
-    has_content = bool(board.get("goal")) or bool(board.get("summary")) \
-        or any(board.get(s) for s in _BOARD_SECTIONS)
-    if not has_content:
-        return
-    node = {
-        "title": board.get("topic", ""),
-        "goal": board.get("goal"),
-        "facts": board.get("facts", []),
-        "proposals": board.get("proposals", []),
-        "open_questions": board.get("open_questions", []),
-        "decisions": board.get("decisions", []),
-        "artifacts": board.get("artifacts", []),
-        "summary": board.get("summary", []),
-        "archived_at": now_iso(),
-    }
-    board.setdefault("topic_nodes", []).append(node)
-    # 归档上限：只保留最近 8 个话题分支，更早的丢弃
-    if len(board["topic_nodes"]) > 8:
-        board["topic_nodes"] = board["topic_nodes"][-8:]
-    # 清空当前分区，准备新话题
-    for _sec in _BOARD_SECTIONS + ["summary"]:
-        board[_sec] = []
-    board["goal"] = None
-
-
-def _bigrams_py(s: str) -> list:
-    """文本 2-gram 切分（中英混合，去标点），供话题标题相似度匹配用。"""
-    import re as _re
-    cleaned = _re.sub(r"[^\u4e00-\u9fa5a-z0-9]", "", (s or "").lower())
-    return [cleaned[i:i + 2] for i in range(len(cleaned) - 1)]
-
-
-def _find_archived_topic(board: dict, title: str):
-    """按标题在归档分支里找话题节点：先精确匹配，再 2-gram Jaccard ≥0.5 的相似匹配。"""
-    nodes = board.get("topic_nodes") or []
-    if not title:
-        return None
-    for n in nodes:
-        if (n.get("title") or "") == title:
-            return n
-    grams = set(_bigrams_py(title))
-    if not grams:
-        return None
-    best, best_score = None, 0.0
-    for n in nodes:
-        t = n.get("title") or ""
-        if not t:
-            continue
-        tg = set(_bigrams_py(t))
-        if not tg:
-            continue
-        score = len(grams & tg) / max(1, len(grams | tg))
-        if score > best_score:
-            best, best_score = n, score
-    return best if best_score >= 0.5 else None
-
-
-def _restore_topic_node(board: dict, node: dict) -> None:
-    """把归档的话题分支恢复为当前话题（从 topic_nodes 移除，分区还原）。"""
-    try:
-        board.get("topic_nodes", []).remove(node)
-    except ValueError:
-        pass
-    board["topic"] = node.get("title") or board.get("topic") or ""
-    board["goal"] = node.get("goal")
-    for _sec in _BOARD_SECTIONS + ["summary"]:
-        board[_sec] = list(node.get(_sec) or [])
 
 
 def _apply_board_writes(board: dict, agent: str, writes: Any) -> set:
@@ -1155,35 +1082,11 @@ async def _group_board_pm_generator(project_id: str, project: dict, req: GroupBo
     earlier_titles = [n.get("title") for n in (board.get("topic_nodes") or []) if n.get("title")]
     route = await _pm_route_topic(llm_client, project, req.message, user_content, _turn_id,
                                   current_topic=board.get("topic") or "", earlier_titles=earlier_titles)
-    relation = (route or {}).get("topic_relation") or "continue"
-    # 用户点亮「🆕 新话题」开关：跳过路由判断，强制开新话题
-    if req.force_new_topic:
-        relation = "new"
-    # 首条消息（无话题或无目标）必然是新话题
-    if not board.get("topic") or not board.get("goal"):
-        relation = "new"
-
-    if relation == "resume":
-        node = _find_archived_topic(board, (route or {}).get("topic_title") or "")
-        if node:
-            _archive_current_topic(board)     # 当前话题若有内容先归档
-            _restore_topic_node(board, node)  # 恢复旧分支为当前话题
-            await _save_blackboard(board)
-        else:
-            relation = "new"  # 找不到对应分支，按新话题处理
-
-    if relation == "new":
-        _archive_current_topic(board)         # 当前话题若有内容先归档（无内容则 no-op）
-        board["topic"] = ((route or {}).get("topic_title") or req.message)[:80]
-        goal_data = {
-            "goal": (route or {}).get("goal") or req.message[:80],
-            "acceptance_criteria": (route or {}).get("acceptance_criteria") or [],
-            "participants": (route or {}).get("participants") or participating,
-        }
-        board["goal"] = goal_data
+    relation = apply_topic_route(board, route, req.message, participating, force_new=req.force_new_topic)
+    if relation in ("new", "resume"):
         await _save_blackboard(board)
-        yield _sse("pm_goal", {"goal": goal_data})
-    # relation == continue：延续当前话题，目标与分区保持不动
+    if relation == "new":
+        yield _sse("pm_goal", {"goal": board["goal"]})
 
     # 路由结果透明化：让用户看到这条消息被判成了延续/恢复/新话题；
     # board 全量随事件下发——换话题/恢复分支后侧栏黑板立即同步（不等第一轮 board_update）
