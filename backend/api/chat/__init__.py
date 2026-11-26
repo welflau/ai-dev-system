@@ -19,6 +19,11 @@ from database import db
 from utils import generate_id, now_iso
 from events import event_manager
 from .project_history import get_chat_history as get_chat_history, router as project_history_router
+from .session_creation import (
+    global_router as global_session_creation, project_router as project_session_creation,
+    SessionCreateRequest as SessionCreateRequest,
+    create_global_session as create_global_session, create_session as create_session,
+)
 from .session_lists import (
     global_router as global_session_lists, project_router as project_session_lists,
     list_global_sessions as list_global_sessions, list_sessions as list_sessions,
@@ -2303,11 +2308,6 @@ async def patch_message_action_state(
 
 # ==================== v0.20 多会话管理 ====================
 
-class SessionCreateRequest(BaseModel):
-    title: Optional[str] = Field(default=None, description="会话标题，不传则后续由首条消息自动设置")
-    source: Optional[str] = Field(default=None, description="会话来源：chat=AI助手（默认）/ group=群聊会议")
-
-
 async def _ensure_session_exists(session_id: str, project_id: Optional[str], title: str = "新对话") -> None:
     """确保 session 记录存在，不存在则创建"""
     existing = await db.fetch_one("SELECT id FROM chat_sessions WHERE id = ?", (session_id,))
@@ -2489,20 +2489,7 @@ async def cancel_cli_task(project_id: str, task_id: str):
 
 
 router.include_router(project_session_lists)
-
-
-@router.post("/sessions")
-async def create_session(project_id: str, req: SessionCreateRequest):
-    """新建会话"""
-    session_id = generate_id("sess-")
-    title = req.title or "新对话"
-    now = now_iso()
-    await db.insert("chat_sessions", {
-        "id": session_id, "project_id": project_id,
-        "title": title, "source": req.source or "chat",
-        "created_at": now, "updated_at": now,
-    })
-    return {"id": session_id, "title": title, "created_at": now}
+router.include_router(project_session_creation)
 
 
 @router.delete("/sessions/all")
@@ -4303,20 +4290,7 @@ async def _global_chat_via_agent(req: GlobalChatRequest) -> GlobalChatResponse:
 # ---- 全局会话管理端点 ----
 
 global_chat_router.include_router(global_session_lists)
-
-
-@global_chat_router.post("/sessions")
-async def create_global_session(req: SessionCreateRequest):
-    """新建全局会话"""
-    session_id = generate_id("sess-")
-    title = req.title or "新对话"
-    now = now_iso()
-    await db.insert("chat_sessions", {
-        "id": session_id, "project_id": None,
-        "title": title, "source": req.source or "chat",
-        "created_at": now, "updated_at": now,
-    })
-    return {"id": session_id, "title": title, "created_at": now}
+global_chat_router.include_router(global_session_creation)
 
 
 @global_chat_router.delete("/sessions/all")
