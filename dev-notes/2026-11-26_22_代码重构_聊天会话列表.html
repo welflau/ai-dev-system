@@ -82,4 +82,5 @@ python scripts/check_layers.py --json
 python &quot;dev-notes/assets/2026-11-26_代码重构_聊天会话列表_截图.py&quot;
 </code></pre>
 <p>新增用例已纳入<a href="../.github/workflows/ci.yml">现有 CI</a>的全量收集。下一批是项目与全局的会话消息详情。它们虽然都是 GET，行为却不同：用临时库实测，全局读取不写库；项目中的待确认工单卡若已有匹配工单，第一次读取会把卡片回填为已执行，第二次读取不再写。下一批应先把这两种行为写成回归测试，再拆详情路由。</p>
-</article><nav class="adjacent" aria-label="相邻文档"><a href="2026-11-26_21_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E5%BA%94%E7%94%A8%E7%94%9F%E5%91%BD%E5%91%A8%E6%9C%9F.html">上一篇：代码重构：应用停机后，确认 Python 进程也退出</a></nav></main></body></html>
+</article><nav class="adjacent" aria-label="相邻文档"><a href="2026-11-26_21_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E5%BA%94%E7%94%A8%E7%94%9F%E5%91%BD%E5%91%A8%E6%9C%9F.html">上一篇：代码重构：应用停机后，确认 Python 进程也退出</a>
+<a href="2026-11-26_23_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E4%BC%9A%E8%AF%9D%E6%B6%88%E6%81%AF%E8%AF%A6%E6%83%85.html">下一篇：代码重构：拆出会话消息详情，保留项目工单卡的回填行为</a></nav></main></body></html>

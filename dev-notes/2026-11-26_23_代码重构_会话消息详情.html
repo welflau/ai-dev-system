@@ -1,0 +1,72 @@
+<!doctype html>
+<!-- 由 scripts/docs-html/export.mjs 生成，请编辑 Markdown 原稿。 -->
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>代码重构：拆出会话消息详情，保留项目工单卡的回填行为 · ADS 文档</title><link rel="stylesheet" href="../docs/assets/refactor-docs/reader.css"></head>
+<body><nav class="bar" aria-label="主导航"><b>ADS · 开发文档</b><a href="../docs/%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E6%96%87%E6%A1%A3%E7%B4%A2%E5%BC%95.html">系列索引</a></nav>
+<main><header><p class="meta">开发笔记 · DevNote · <a href="2026-11-26_23_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E4%BC%9A%E8%AF%9D%E6%B6%88%E6%81%AF%E8%AF%A6%E6%83%85.md">Markdown 原稿</a></p>
+<h1>代码重构：拆出会话消息详情，保留项目工单卡的回填行为</h1></header><details><summary>本页目录（3 节）</summary><ol><li><a href="#section-1">一张卡片在两种会话中的结果</a></li><li><a href="#section-2">拆到哪里，哪些行为保持原样</a></li><li><a href="#section-3">怎么验证</a></li></ol></details>
+<article><p>2026-11-26 · 代码 <code>ad37a8e</code> · <a href="2026-11-26_22_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E8%81%8A%E5%A4%A9%E4%BC%9A%E8%AF%9D%E5%88%97%E8%A1%A8.html">上期：聊天会话列表</a> · <a href="../docs/20261124_01_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84%E6%96%B9%E6%A1%88.html">重构方案</a></p>
+<p>这次拆的是打开会话后加载消息的两个 GET。它们都返回 <code>session_id</code> 和 <code>messages</code>，但不能把它们合成一个“只读详情”：项目聊天可能顺手修复一张历史卡片，全局聊天不会。拆分前先在内存 SQLite 记录这一区别，迁移后用相同的请求和数据复验。</p>
+<h2 id="section-1">一张卡片在两种会话中的结果</h2>
+<p>样本中，项目 <code>alpha</code> 和全局会话都留有标题为「封面」的待确认工单卡，也各有同名工单。项目端只选本项目内未取消、创建时间最新的匹配工单。成功写库后，这次响应就带上 <code>executed</code> 和工单结果；再次读取直接返回已存结果。如果没有匹配，或 SQLite 拒绝写入，响应仍保留原卡。全局端连工单表都不查。</p>
+<figure><a href="../docs/assets/refactor-docs/2026-11-26_23_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E4%BC%9A%E8%AF%9D%E6%B6%88%E6%81%AF%E8%AF%A6%E6%83%85_%E5%9B%BE1.svg"><img src="../docs/assets/refactor-docs/2026-11-26_23_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E4%BC%9A%E8%AF%9D%E6%B6%88%E6%81%AF%E8%AF%A6%E6%83%85_%E5%9B%BE1.svg" alt="流程图：一张卡片在两种会话中的结果"></a><figcaption>流程图：一张卡片在两种会话中的结果 · <a href="../docs/assets/refactor-docs/2026-11-26_23_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E4%BC%9A%E8%AF%9D%E6%B6%88%E6%81%AF%E8%AF%A6%E6%83%85_%E5%9B%BE1.svg">查看原图</a></figcaption></figure>
+<p><img src="assets/2026-11-26_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E4%BC%9A%E8%AF%9D%E6%B6%88%E6%81%AF%E8%AF%A6%E6%83%85_%E6%88%AA%E5%9B%BE.png" alt="同一项目卡片连续两次读取写入 1 行和 0 行；有同名工单的全局卡片写入 0 行"></p>
+<p><a href="assets/2026-11-26_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E4%BC%9A%E8%AF%9D%E6%B6%88%E6%81%AF%E8%AF%A6%E6%83%85_%E6%88%AA%E5%9B%BE.py">截图脚本</a>通过实际路由发出三次 HTTP 请求，用每次请求前后的 SQLite 修改行数和返回字段绘制这张测试记录。请求在进程内完成，没有访问正在使用的聊天记录。截图验证接口结果，不代表产品界面测试。</p>
+<h2 id="section-2">拆到哪里，哪些行为保持原样</h2>
+<p><a href="../backend/api/chat/session_messages.py">详情路由</a>只接收参数并封装响应；<a href="../backend/services/chat/session_messages.py">消息服务</a>共享数据库字段转换，分别保留项目与全局查询。项目消息按创建时间、ID 升序排列；全局沿用只按创建时间升序的行为，同一时间的消息没有额外排序承诺。两者默认上限均为 200。</p>
+<ul>
+<li>有效的图片、思考记录和动作结果仍按 JSON 解码。空图片和空思考记录返回空列表；历史纯文本动作结果仍按字符串返回。</li>
+<li>没有消息时返回带原会话 ID 的空列表。项目和全局的同名会话不会混读。</li>
+<li><a href="../backend/api/chat/__init__.py">聊天包入口</a>从 <strong>5,543 行减至 5,467 行</strong>，直接声明的路由从 46 个减至 44 个。其余 134 个顶层函数和类的语法树未变。两个旧 Python 导入名保留，桌面打包清单已列出新模块。</li>
+</ul>
+<h2 id="section-3">怎么验证</h2>
+<div class="table-scroll"><table>
+<thead>
+<tr>
+<th>检查</th>
+<th>实测</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>拆分前</td>
+<td>基于 <code>ec4e9e5</code> 的独立检出，用<a href="../backend/tests/api/fixtures/chat_session_messages.sql">合成 SQL 样本</a>运行<a href="../backend/tests/api/test_chat_session_messages.py">新增的 7 项用例</a>，全部通过（1.83 秒）。</td>
+</tr>
+<tr>
+<td>拆分后</td>
+<td>详情、列表、运行路径和主入口相关回归 <strong>45 项通过（1.42 秒）</strong>。详情用例覆盖状态回填、重复读取、只读库写入失败、全局不查工单、同名会话隔离、字段转换、上限和不存在的会话。</td>
+</tr>
+<tr>
+<td>接口兼容</td>
+<td>两条路径的 OpenAPI 定义与迁移前逐项相等；各只注册一个 GET。旧导入名与新路由处理函数是同一对象。</td>
+</tr>
+<tr>
+<td>声明的框架版本</td>
+<td>另在 FastAPI 0.141.0 / Starlette 0.52.1 运行消息详情和列表的全部 16 项 HTTP 回归，全部通过（1.89 秒）。</td>
+</tr>
+<tr>
+<td>静态检查</td>
+<td>分层扫描 529 个模块，已有方向违规 86 条，新增违规、解析失败、循环依赖组均为 0。变更模块的 flake8 指定规则通过，聊天日志跳转和素材面板的两组 JS 检查分别通过 35 项、7 项。</td>
+</tr>
+<tr>
+<td>后端全量</td>
+<td>独立检出中运行 <code>python -m pytest -p no:cacheprovider</code>，<strong>1,857 项通过（259.67 秒）</strong>，进程退出码 0。比上一批多 7 项，未启动或重启正在使用的开发服务。</td>
+</tr>
+<tr>
+<td>文档浏览</td>
+<td>Edge 断网、390 像素宽度下，从系列索引能进入本页，截图与 SVG 均正常显示；本页链接到方案，方案的第 23 篇链接能返回本页。</td>
+</tr>
+</tbody>
+</table></div>
+<p>主要复跑命令（仓库根目录，截图需要 Playwright 和 Edge）：</p>
+<pre><code class="language-powershell">Push-Location backend
+python -m pytest -p no:cacheprovider --tb=line tests/api/test_chat_session_messages.py tests/api/test_chat_session_lists.py tests/test_runtime_paths_and_time.py tests/api/test_main_hardening.py
+python -m pytest -p no:cacheprovider
+Pop-Location
+python scripts/check_layers.py
+python &quot;dev-notes/assets/2026-11-26_代码重构_会话消息详情_截图.py&quot;
+npm --prefix scripts/docs-html run build
+npm --prefix scripts/docs-html run check
+</code></pre>
+<p>这批只验证了顺序读取时的回填，不承诺并发时只写一次。下一批可拆会话轨迹：先固定空会话、无轮次的历史消息、模型与工具调用的分组和排序，再独立验证项目与全局的归属边界。</p>
+</article><nav class="adjacent" aria-label="相邻文档"><a href="2026-11-26_22_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E8%81%8A%E5%A4%A9%E4%BC%9A%E8%AF%9D%E5%88%97%E8%A1%A8.html">上一篇：代码重构：拆出聊天会话列表，按项目归属统计消息</a></nav></main></body></html>

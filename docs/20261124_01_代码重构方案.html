@@ -1452,6 +1452,10 @@ CI 那组 flake8 规则 0 条。相关测试文件约 13 秒，改坏检查 129 
 <p>代码 <code>0dbce15</code>。原 <code>api/chat.py</code> 改为<a href="../backend/api/chat/__init__.py">同名包</a>，项目与全局会话列表迁入<a href="../backend/api/chat/session_lists.py">独立路由</a>，共用<a href="../backend/services/chat/session_lists.py">会话摘要查询</a>。修正了项目列表在消息与会话的项目归属不一致时多计消息的问题；两个路径的 GET/POST 定义和旧 Python 入口保留。聊天入口 <strong>5,566 → 5,543 行</strong>，仍直接声明 46 个路由。</p>
 <p>相关回归 38 项通过，两组按源码位置运行的 JS 检查分别 35、7 项通过；分层违规新增 0。Edge 已验证项目与全局下拉框的真实显示。测试基线、截图和复跑命令见<a href="../dev-notes/2026-11-26_22_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E8%81%8A%E5%A4%A9%E4%BC%9A%E8%AF%9D%E5%88%97%E8%A1%A8.html">系列 DevNote 22：聊天会话列表</a>。下一批拆消息详情，先锁定项目会话读取时回填待确认工单卡的行为。</p>
 <p>后端全量 <strong>1,850 项通过（263.18 秒）</strong>，pytest 退出码 0。</p>
+<h3>2026-11-26：R3 拆分会话消息详情</h3>
+<p>代码 <code>ad37a8e</code>。项目与全局消息详情迁入<a href="../backend/api/chat/session_messages.py">独立路由</a>，<a href="../backend/services/chat/session_messages.py">消息服务</a>共享字段转换。保留两条 GET、原排序和 Python 导入名。项目 GET 仍可在读取时回填历史工单卡，全局 GET 不查工单。聊天入口 <strong>5,543 → 5,467 行</strong>，直接声明的路由 <strong>46 → 44</strong>。</p>
+<p>7 项新增用例先在旧版通过；迁移后的相关回归 45 项通过，两条路径的 OpenAPI 定义不变。样本、截图、复跑命令与下一批范围见<a href="../dev-notes/2026-11-26_23_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E4%BC%9A%E8%AF%9D%E6%B6%88%E6%81%AF%E8%AF%A6%E6%83%85.html">系列 DevNote 23：会话消息详情</a>。</p>
+<p>后端全量 <strong>1,857 项通过（259.67 秒）</strong>，pytest 退出码 0。</p>
 <hr>
 <h2 id="section-12">附：度量口径</h2>
 <ul>
