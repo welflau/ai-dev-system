@@ -1,0 +1,99 @@
+<!doctype html>
+<!-- 由 scripts/docs-html/export.mjs 生成，请编辑 Markdown 原稿。 -->
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>代码重构：删除单个会话时，哪些消息和素材会保留 · ADS 文档</title><link rel="stylesheet" href="../docs/assets/refactor-docs/reader.css"></head>
+<body><nav class="bar" aria-label="主导航"><b>ADS · 开发文档</b><a href="../docs/%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E6%96%87%E6%A1%A3%E7%B4%A2%E5%BC%95.html">系列索引</a></nav>
+<main><header><p class="meta">开发笔记 · DevNote · <a href="2026-11-26_27_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E5%8D%95%E4%BC%9A%E8%AF%9D%E5%88%A0%E9%99%A4.md">Markdown 原稿</a></p>
+<h1>代码重构：删除单个会话时，哪些消息和素材会保留</h1></header><details><summary>本页目录（4 节）</summary><ol><li><a href="#section-1">在面板点删除，实际发生了什么</a></li><li><a href="#section-2">会话和消息的归属不同</a></li><li><a href="#section-3">先验证旧版，再拆分</a></li><li><a href="#section-4">复跑和自动检查</a></li></ol></details>
+<article><p>2026-11-26 · 路由拆分 <code>159d2b5</code> · 故障修复 <code>b21aa5b</code> · <a href="2026-11-26_26_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E4%BC%9A%E8%AF%9D%E5%88%9B%E5%BB%BA.html">上期：会话创建</a> · <a href="../docs/20261124_01_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84%E6%96%B9%E6%A1%88.html">重构方案</a></p>
+<p>旧版单会话删除有一个数据丢失窗口：删除会话行失败时，面板提示「删除失败」，但该会话的消息可能已经被永久删除。本次将项目与全局的两个 DELETE 迁到<a href="../backend/api/chat/session_deletion.py">单会话路由</a>，由<a href="../backend/services/chat/session_deletion.py">共享服务</a>把会话和消息放在同一事务中删除。事务成功后才清理临时素材。成功仍返回 200 和 <code>{&quot;ok&quot;:true}</code>；会话不存在或归属错误仍返回 404 和「会话不存在」。</p>
+<h2 id="section-1">在面板点删除，实际发生了什么</h2>
+<p><img src="assets/2026-11-26_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E5%8D%95%E4%BC%9A%E8%AF%9D%E5%88%A0%E9%99%A4_%E6%88%AA%E5%9B%BE.png" alt="Edge 实测结果：取消不发请求，归属错误返回 404，数据库失败返回 500 且两条消息和文件保留，重试返回 200"></p>
+<p><a href="assets/2026-11-26_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E5%8D%95%E4%BC%9A%E8%AF%9D%E5%88%A0%E9%99%A4_%E6%88%AA%E5%9B%BE.py">截图脚本</a>用 Edge 运行产品的 <code>deleteChatSession</code> 和地址选择函数，接受或取消原生确认框。页面中的请求转到进程内的真实后端路由；素材写入临时目录。表格展示的是每次调用后查询到的数据库、文件状态和前端反馈。欢迎页、提示和列表刷新回调在脚本中用记录器或空函数替代，截图不是完整产品页面。</p>
+<p>第三行用 SQLite 触发器拒绝删除消息：目标会话、两条项目消息和素材文件都还在。撤去触发器后再次确认，删除成功。最后仍有三条消息：另一会话的一条，以及两条历史归属与会话不一致的消息。</p>
+<h2 id="section-2">会话和消息的归属不同</h2>
+<div class="table-scroll"><table>
+<thead>
+<tr>
+<th>DELETE 入口</th>
+<th>会话表的归属</th>
+<th>消息表的归属</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>/api/projects/{project_id}/chat/sessions/{session_id}</code></td>
+<td>路径中的项目 ID</td>
+<td>同一项目 ID</td>
+</tr>
+<tr>
+<td><code>/api/chat/sessions/{session_id}</code></td>
+<td>SQL <code>NULL</code></td>
+<td>外键占位项目 <code>__global__</code></td>
+</tr>
+</tbody>
+</table></div>
+<figure><a href="../docs/assets/refactor-docs/2026-11-26_27_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E5%8D%95%E4%BC%9A%E8%AF%9D%E5%88%A0%E9%99%A4_%E5%9B%BE1.svg"><img src="../docs/assets/refactor-docs/2026-11-26_27_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E5%8D%95%E4%BC%9A%E8%AF%9D%E5%88%A0%E9%99%A4_%E5%9B%BE1.svg" alt="流程图：会话和消息的归属不同"></a><figcaption>流程图：会话和消息的归属不同 · <a href="../docs/assets/refactor-docs/2026-11-26_27_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E5%8D%95%E4%BC%9A%E8%AF%9D%E5%88%A0%E9%99%A4_%E5%9B%BE1.svg">查看原图</a></figcaption></figure>
+<p>素材清理使用<a href="../backend/materials/registry.py">原有登记服务</a>。实测可删除目标会话的临时文件；已提升素材的文件保留，目标会话的素材登记移除。其他会话的文件和登记也保留。素材清理抛错时，聊天记录已提交删除，仍返回 200 并记录警告。文件系统不参与数据库事务；清理失败或提交后进程中断，可能留下素材文件或登记。</p>
+<p><a href="../backend/database.py">数据库写事务</a>持有现有写锁，两次 SQL 一起提交。用同一个数据库连接单独验证过：开始事务时取消任务会回滚，后续写入成功；连接已有事务时，不接管或回滚那笔事务。两个批量清空接口保留原实现，字面路径 <code>/sessions/all</code> 继续优先于动态会话 ID。</p>
+<h2 id="section-3">先验证旧版，再拆分</h2>
+<p>从 <code>3079513</code> 独立检出旧版。<a href="../backend/tests/api/test_chat_session_deletion.py">HTTP 用例</a>使用生产建表和迁移，在内存 SQLite 装入<a href="../backend/tests/api/fixtures/chat_session_deletion.sql">合成样本</a>，不连接开发服务。</p>
+<div class="table-scroll"><table>
+<thead>
+<tr>
+<th>验证内容</th>
+<th>实测结果</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>旧版基线</td>
+<td>先测单删、重复删除、归属不符或不存在、素材清理异常及 <code>/all</code> 路由优先级：<strong>11 项通过（2.38 秒）</strong>。</td>
+</tr>
+<tr>
+<td>旧版故障复现</td>
+<td>追加 4 个触发器用例：分别拒绝删除项目/全局的会话行或消息行。旧版 <strong>11 通过、4 失败（4.40 秒）</strong>：会话删除失败时，消息已丢失；消息删除失败时，素材已经清理。</td>
+</tr>
+<tr>
+<td>修复后相关回归</td>
+<td>上述 15 项用例均已通过。聊天会话、项目历史、素材登记、主入口和运行路径共 <strong>99 项通过（26.54 秒）</strong>。</td>
+</tr>
+<tr>
+<td>另一组框架版本</td>
+<td>FastAPI 0.141.0 / Starlette 0.52.1，六组聊天及素材登记共 <strong>70 项通过（26.56 秒）</strong>。</td>
+</tr>
+<tr>
+<td>后端全量</td>
+<td>与最终代码一致的独立检出中，<strong>1,904 项通过（305.93 秒）</strong>，退出码 0；较上一批新增 15 项。</td>
+</tr>
+<tr>
+<td>兼容性</td>
+<td>四条 DELETE 的完整 OpenAPI 路径定义与旧版一致，每条只注册一次；保留 <code>api.chat.delete_session</code> 和 <code>api.chat.delete_global_session</code> 导入。</td>
+</tr>
+<tr>
+<td>拆分范围</td>
+<td>聊天入口 <strong>5,263 → 5,241 行</strong>，直接声明的路由 <strong>39 → 37</strong>。其余 126 个顶层函数和类的语法树不变。</td>
+</tr>
+<tr>
+<td>静态与打包清单</td>
+<td>分层检查扫描 536 模块，86 条已有方向违规，新增 0、解析失败 0、循环依赖组 0。变更的后端 Python 文件通过指定 flake8 规则；两个新模块已登记到桌面清单，未重建安装包。</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="section-4">复跑和自动检查</h2>
+<p>以下命令从含本篇的提交创建一次独立检出。测试数据由用例创建和释放；截图只需要 Playwright 和本机 Edge，不需要启动服务。</p>
+<pre><code class="language-powershell">$checkout = Join-Path $env:TEMP (&quot;ads-single-delete-&quot; + [guid]::NewGuid())
+git worktree add --detach $checkout HEAD
+Push-Location (Join-Path $checkout 'backend')
+python -m pytest -p no:cacheprovider --tb=line tests/api/test_chat_session_deletion.py tests/materials/test_registry.py
+python -m pytest -p no:cacheprovider --tb=line
+Pop-Location
+Push-Location $checkout
+python scripts/check_layers.py
+python &quot;dev-notes/assets/2026-11-26_代码重构_单会话删除_截图.py&quot;
+Pop-Location
+</code></pre>
+<p>新用例由<a href="../.github/workflows/ci.yml">后端 CI</a>的全量 pytest 自动收集。文档在已安装导出依赖的仓库根目录运行 <code>npm --prefix scripts/docs-html run build</code> 生成 HTML，运行 <code>npm --prefix scripts/docs-html run check</code> 检查同步；<a href="../.github/workflows/docs-html.yml">文档 CI</a>会在相应推送和 PR 上运行同一同步检查。</p>
+<p>离线阅读实测：Edge 从本地索引可跳至本篇及重构方案；390 像素宽度下无页面横向溢出，截图与流程图均可正常加载。</p>
+<p>下一批可拆项目与全局的批量清空。先在多会话和空列表样本中验证删除计数、跨项目隔离、中途失败会保留哪些记录，再确定是整批回滚，还是按会话提交并报告部分成功。</p>
+</article><nav class="adjacent" aria-label="相邻文档"><a href="2026-11-26_26_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E4%BC%9A%E8%AF%9D%E5%88%9B%E5%BB%BA.html">上一篇：代码重构：项目与全局共用会话创建逻辑</a></nav></main></body></html>

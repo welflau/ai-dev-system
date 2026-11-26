@@ -1,0 +1,89 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 702.9738333333332 678" width="702.9738333333332" height="678" style="--bg:#ffffff;--fg:#1d3839;--accent:#12645e;--border:#608781;background:var(--bg)">
+<style>
+
+  text { font-family: 'Microsoft YaHei', system-ui, sans-serif; }
+  svg {
+    /* Derived from --bg and --fg (overridable via --line, --accent, etc.) */
+    --_text:          var(--fg);
+    --_text-sec:      var(--muted, color-mix(in srgb, var(--fg) 60%, var(--bg)));
+    --_text-muted:    var(--muted, color-mix(in srgb, var(--fg) 40%, var(--bg)));
+    --_text-faint:    color-mix(in srgb, var(--fg) 25%, var(--bg));
+    --_line:          var(--line, color-mix(in srgb, var(--fg) 50%, var(--bg)));
+    --_arrow:         var(--accent, color-mix(in srgb, var(--fg) 85%, var(--bg)));
+    --_node-fill:     var(--surface, color-mix(in srgb, var(--fg) 3%, var(--bg)));
+    --_node-stroke:   var(--border, color-mix(in srgb, var(--fg) 20%, var(--bg)));
+    --_group-fill:    var(--bg);
+    --_group-hdr:     color-mix(in srgb, var(--fg) 5%, var(--bg));
+    --_inner-stroke:  color-mix(in srgb, var(--fg) 12%, var(--bg));
+    --_key-badge:     color-mix(in srgb, var(--fg) 10%, var(--bg));
+  }
+</style>
+<defs>
+  <marker id="arrowhead" markerWidth="8" markerHeight="5" refX="7" refY="2.5" orient="auto">
+    <polygon points="0 0, 8 2.5, 0 5" fill="var(--_arrow)" stroke="var(--_arrow)" stroke-width="0.75" stroke-linejoin="round" />
+  </marker>
+  <marker id="arrowhead-start" markerWidth="8" markerHeight="5" refX="1" refY="2.5" orient="auto-start-reverse">
+    <polygon points="8 0, 0 2.5, 8 5" fill="var(--_arrow)" stroke="var(--_arrow)" stroke-width="0.75" stroke-linejoin="round" />
+  </marker>
+</defs>
+<polyline class="edge" data-from="A" data-to="B" data-style="solid" data-arrow-start="false" data-arrow-end="true" points="385.82899999999995,76.9 385.82899999999995,124.9" fill="none" stroke="var(--_line)" stroke-width="1" marker-end="url(#arrowhead)" />
+<polyline class="edge" data-from="B" data-to="X" data-style="solid" data-arrow-start="false" data-arrow-end="true" data-label="未匹配" points="334.21599999999995,161.8 334.21599999999995,266.1 132.48149999999998,266.1 132.48149999999998,346.4000000000001" fill="none" stroke="var(--_line)" stroke-width="1" marker-end="url(#arrowhead)" />
+<polyline class="edge" data-from="B" data-to="C" data-style="solid" data-arrow-start="false" data-arrow-end="true" data-label="命中" points="385.82899999999995,161.8 385.82899999999995,278.1" fill="none" stroke="var(--_line)" stroke-width="1" marker-end="url(#arrowhead)" />
+<polyline class="edge" data-from="B" data-to="R" data-style="solid" data-arrow-start="false" data-arrow-end="true" data-label="SQL 出错" points="437.44199999999995,161.8 437.44199999999995,266.1 575.1949999999999,266.1 575.1949999999999,419.30000000000007 591.4395,419.30000000000007 591.4395,431.30000000000007" fill="none" stroke="var(--_line)" stroke-width="1" marker-end="url(#arrowhead)" />
+<polyline class="edge" data-from="C" data-to="R" data-style="solid" data-arrow-start="false" data-arrow-end="true" data-label="SQL 出错" points="430.11766666666665,315 430.11766666666665,351 483.1336666666666,351 483.1336666666666,419.30000000000007 519.9051666666667,419.30000000000007 519.9051666666667,431.30000000000007" fill="none" stroke="var(--_line)" stroke-width="1" marker-end="url(#arrowhead)" />
+<polyline class="edge" data-from="C" data-to="D" data-style="solid" data-arrow-start="false" data-arrow-end="true" data-label="成功" points="341.5403333333333,315 341.5403333333333,351 325.2958333333333,351 325.2958333333333,431.30000000000007" fill="none" stroke="var(--_line)" stroke-width="1" marker-end="url(#arrowhead)" />
+<polyline class="edge" data-from="D" data-to="E" data-style="solid" data-arrow-start="false" data-arrow-end="true" points="325.2958333333333,468.20000000000005 325.2958333333333,516.2" fill="none" stroke="var(--_line)" stroke-width="1" marker-end="url(#arrowhead)" />
+<polyline class="edge" data-from="E" data-to="F" data-style="solid" data-arrow-start="false" data-arrow-end="true" points="325.2958333333333,553.1 325.2958333333333,601.1" fill="none" stroke="var(--_line)" stroke-width="1" marker-end="url(#arrowhead)" />
+<g class="edge-label" data-from="B" data-to="X" data-label="未匹配">
+  <rect x="105.4815" y="273.1" width="53.29" height="30.3" rx="2" ry="2" fill="var(--bg)" stroke="var(--_inner-stroke)" stroke-width="1" />
+  <text x="132.1265" y="288.25" text-anchor="middle" font-size="11" font-weight="400" fill="var(--_text-sec)" dy="3.8499999999999996">未匹配</text>
+</g>
+<g class="edge-label" data-from="B" data-to="C" data-label="命中">
+  <rect x="364.82899999999995" y="204.8" width="41.41" height="30.3" rx="2" ry="2" fill="var(--bg)" stroke="var(--_inner-stroke)" stroke-width="1" />
+  <text x="385.53399999999993" y="219.95000000000002" text-anchor="middle" font-size="11" font-weight="400" fill="var(--_text-sec)" dy="3.8499999999999996">命中</text>
+</g>
+<g class="edge-label" data-from="B" data-to="R" data-label="SQL 出错">
+  <rect x="542.6949999999999" y="358" width="64.576" height="30.3" rx="2" ry="2" fill="var(--bg)" stroke="var(--_inner-stroke)" stroke-width="1" />
+  <text x="574.983" y="373.15" text-anchor="middle" font-size="11" font-weight="400" fill="var(--_text-sec)" dy="3.8499999999999996">SQL 出错</text>
+</g>
+<g class="edge-label" data-from="C" data-to="R" data-label="SQL 出错">
+  <rect x="450.6336666666666" y="358" width="64.576" height="30.3" rx="2" ry="2" fill="var(--bg)" stroke="var(--_inner-stroke)" stroke-width="1" />
+  <text x="482.9216666666666" y="373.15" text-anchor="middle" font-size="11" font-weight="400" fill="var(--_text-sec)" dy="3.8499999999999996">SQL 出错</text>
+</g>
+<g class="edge-label" data-from="C" data-to="D" data-label="成功">
+  <rect x="304.2958333333333" y="358" width="41.41" height="30.3" rx="2" ry="2" fill="var(--bg)" stroke="var(--_inner-stroke)" stroke-width="1" />
+  <text x="325.0008333333333" y="373.15" text-anchor="middle" font-size="11" font-weight="400" fill="var(--_text-sec)" dy="3.8499999999999996">成功</text>
+</g>
+<g class="node" data-id="A" data-label="开始 SQLite 写事务" data-shape="rectangle">
+  <rect x="305.57399999999996" y="40" width="160.51" height="36.900000000000006" rx="0" ry="0" fill="var(--_node-fill)" stroke="var(--_node-stroke)" stroke-width="0.75" />
+  <text x="385.82899999999995" y="58.45" text-anchor="middle" font-size="13" font-weight="500" fill="var(--_text)" dy="4.55">开始 SQLite 写事务</text>
+</g>
+<g class="node" data-id="B" data-label="按会话 ID 和归属删除会话" data-shape="rectangle">
+  <rect x="282.60299999999995" y="124.9" width="206.452" height="36.900000000000006" rx="0" ry="0" fill="var(--_node-fill)" stroke="var(--_node-stroke)" stroke-width="0.75" />
+  <text x="385.82899999999995" y="143.35000000000002" text-anchor="middle" font-size="13" font-weight="500" fill="var(--_text)" dy="4.55">按会话 ID 和归属删除会话</text>
+</g>
+<g class="node" data-id="X" data-label="返回 404，不清理素材" data-shape="rectangle">
+  <rect x="40" y="346.4000000000001" width="184.96299999999997" height="36.900000000000006" rx="0" ry="0" fill="var(--_node-fill)" stroke="var(--_node-stroke)" stroke-width="0.75" />
+  <text x="132.48149999999998" y="364.8500000000001" text-anchor="middle" font-size="13" font-weight="500" fill="var(--_text)" dy="4.55">返回 404，不清理素材</text>
+</g>
+<g class="node" data-id="C" data-label="按同一会话 ID 和消息归属删除消息" data-shape="rectangle">
+  <rect x="252.96299999999997" y="278.1" width="265.73199999999997" height="36.900000000000006" rx="0" ry="0" fill="var(--_node-fill)" stroke="var(--_node-stroke)" stroke-width="0.75" />
+  <text x="385.82899999999995" y="296.55" text-anchor="middle" font-size="13" font-weight="500" fill="var(--_text)" dy="4.55">按同一会话 ID 和消息归属删除消息</text>
+</g>
+<g class="node" data-id="R" data-label="回滚，返回 500，保留素材" data-shape="rectangle">
+  <rect x="448.3708333333333" y="431.30000000000007" width="214.60299999999998" height="36.900000000000006" rx="0" ry="0" fill="var(--_node-fill)" stroke="var(--_node-stroke)" stroke-width="0.75" />
+  <text x="555.6723333333333" y="449.75000000000006" text-anchor="middle" font-size="13" font-weight="500" fill="var(--_text)" dy="4.55">回滚，返回 500，保留素材</text>
+</g>
+<g class="node" data-id="D" data-label="提交会话和消息的删除" data-shape="rectangle">
+  <rect x="230.2208333333333" y="431.30000000000007" width="190.14999999999998" height="36.900000000000006" rx="0" ry="0" fill="var(--_node-fill)" stroke="var(--_node-stroke)" stroke-width="0.75" />
+  <text x="325.2958333333333" y="449.75000000000006" text-anchor="middle" font-size="13" font-weight="500" fill="var(--_text)" dy="4.55">提交会话和消息的删除</text>
+</g>
+<g class="node" data-id="E" data-label="尝试清理素材，异常时记警告" data-shape="rectangle">
+  <rect x="207.99083333333328" y="516.2" width="234.60999999999999" height="36.900000000000006" rx="0" ry="0" fill="var(--_node-fill)" stroke="var(--_node-stroke)" stroke-width="0.75" />
+  <text x="325.2958333333333" y="534.6500000000001" text-anchor="middle" font-size="13" font-weight="500" fill="var(--_text)" dy="4.55">尝试清理素材，异常时记警告</text>
+</g>
+<g class="node" data-id="F" data-label="返回 200" data-shape="rectangle">
+  <rect x="277.2743333333333" y="601.1" width="96.04299999999999" height="36.900000000000006" rx="0" ry="0" fill="var(--_node-fill)" stroke="var(--_node-stroke)" stroke-width="0.75" />
+  <text x="325.2958333333333" y="619.5500000000001" text-anchor="middle" font-size="13" font-weight="500" fill="var(--_text)" dy="4.55">返回 200</text>
+</g>
+</svg>

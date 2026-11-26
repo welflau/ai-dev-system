@@ -1468,6 +1468,10 @@ CI 那组 flake8 规则 0 条。相关测试文件约 13 秒，改坏检查 129 
 <p>代码 <code>f9ca0c0</code>。<a href="../backend/api/chat/session_creation.py">两个 POST 路由</a>传入项目 ID 或 SQL <code>NULL</code>，<a href="../backend/services/chat/session_creation.py">共享服务</a>生成 ID 并写入会话。保留两个地址、默认标题和来源、响应三字段以及原有 Python 导入名。聊天入口 <strong>5,289 → 5,263 行</strong>，直接声明的路由 <strong>41 → 39</strong>。</p>
 <p>旧版 17 项创建用例通过，迁移后相关回归 77 项通过。Edge 中运行实际的前端新建函数，确认选中的 ID 与数据库、列表一致。测试基线修正、截图与复跑命令见<a href="../dev-notes/2026-11-26_26_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E4%BC%9A%E8%AF%9D%E5%88%9B%E5%BB%BA.html">系列 DevNote 26：会话创建</a>。</p>
 <p>后端全量 <strong>1,889 项通过（306.33 秒）</strong>，pytest 退出码 0。</p>
+<h3>2026-11-26：R3 拆分项目与全局单会话删除</h3>
+<p>拆分 <code>159d2b5</code>，修复 <code>b21aa5b</code>。<a href="../backend/api/chat/session_deletion.py">两个单会话 DELETE</a>共用<a href="../backend/services/chat/session_deletion.py">一个删除服务</a>。旧版可能在返回 500 时已删掉消息或素材；现在按归属在同一事务中删除会话和消息，提交后才清素材。保留 200/404 响应、批量清空的路由优先级；素材清理异常记录警告。聊天入口 <strong>5,263 → 5,241 行</strong>，直接声明的路由 <strong>39 → 37</strong>。</p>
+<p>旧版 11 项通过、4 项故障回滚用例失败；修复后这 15 项均通过，相关回归共 99 项通过。Edge 实测确认、取消、故障回滚和重试；截图、测试步骤及文件清理的限制见<a href="../dev-notes/2026-11-26_27_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E5%8D%95%E4%BC%9A%E8%AF%9D%E5%88%A0%E9%99%A4.html">系列 DevNote 27：单会话删除</a>。</p>
+<p>后端全量 <strong>1,904 项通过（305.93 秒）</strong>，pytest 退出码 0。</p>
 <hr>
 <h2 id="section-12">附：度量口径</h2>
 <ul>
