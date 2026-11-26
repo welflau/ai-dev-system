@@ -46,8 +46,28 @@ class Database:
         async with self._write_lock:
             await self._db.executescript(SCHEMA_SQL)
             await self._db.commit()
+        await self._migrate_blackboard_key()
         # 自动迁移：检测并添加缺失的列
         await self._auto_migrate()
+
+    async def _migrate_blackboard_key(self):
+        """旧黑板以会话为主键；保留每行原始内容，改为项目和会话联合主键。"""
+        async with self.write_transaction() as conn:
+            async with conn.execute("PRAGMA table_info(chat_blackboards)") as cursor:
+                cols = await cursor.fetchall()
+            key = [c["name"] for c in sorted(cols, key=lambda c: c["pk"]) if c["pk"]]
+            if key == ["project_id", "session_id"]:
+                return
+            if key != ["session_id"]:
+                raise RuntimeError("无法识别群聊黑板主键，未迁移")
+            await conn.execute("ALTER TABLE chat_blackboards RENAME TO chat_blackboards_legacy")
+            await conn.execute(BLACKBOARD_TABLE_SQL)
+            await conn.execute("""
+                INSERT INTO chat_blackboards(session_id, project_id, state_json, version, updated_at)
+                SELECT session_id, project_id, state_json, version, updated_at FROM chat_blackboards_legacy
+            """)
+            await conn.execute("DROP TABLE chat_blackboards_legacy")
+            await conn.execute(BLACKBOARD_INDEX_SQL)
 
     async def _auto_migrate(self):
         """自动检测并添加缺失的列（兼容旧数据库）"""
@@ -359,6 +379,17 @@ class Database:
 
 # ==================== 数据库 Schema ====================
 
+BLACKBOARD_TABLE_SQL = """
+CREATE TABLE IF NOT EXISTS chat_blackboards (
+    session_id  TEXT,
+    project_id  TEXT NOT NULL,
+    state_json  TEXT NOT NULL,
+    version     INTEGER NOT NULL DEFAULT 0,
+    updated_at  TEXT NOT NULL,
+    PRIMARY KEY(project_id, session_id)
+);"""
+BLACKBOARD_INDEX_SQL = "CREATE INDEX IF NOT EXISTS idx_chat_blackboards_project ON chat_blackboards(project_id);"
+
 SCHEMA_SQL = """
 -- ============================================================
 -- 项目表
@@ -646,14 +677,7 @@ CREATE TABLE IF NOT EXISTS chat_messages (
 -- ============================================================
 -- 多 Agent 群聊黑板表（Phase 1）：session 维度的共享分区状态
 -- ============================================================
-CREATE TABLE IF NOT EXISTS chat_blackboards (
-    session_id  TEXT PRIMARY KEY,
-    project_id  TEXT NOT NULL,
-    state_json  TEXT NOT NULL,          -- 六分区状态 {topic, facts, proposals, open_questions, decisions, artifacts}
-    version     INTEGER NOT NULL DEFAULT 0,
-    updated_at  TEXT NOT NULL
-);
-CREATE INDEX IF NOT EXISTS idx_chat_blackboards_project ON chat_blackboards(project_id);
+""" + BLACKBOARD_TABLE_SQL + BLACKBOARD_INDEX_SQL + """
 
 -- ============================================================
 -- BUG 表

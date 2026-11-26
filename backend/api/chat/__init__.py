@@ -18,7 +18,11 @@ from typing import Optional, List, Dict, Any, Union
 from database import db
 from utils import generate_id, now_iso
 from events import event_manager
+from services.chat.blackboard import (
+    empty_blackboard as _empty_board, load_blackboard as _load_blackboard, save_blackboard as _save_blackboard,
+)
 from services.chat.cli_task_reads import live_tasks as _CLI_TASKS
+from .blackboard import get_group_board as get_group_board, router as blackboard_router
 from .cli_task_reads import (
     global_router as global_cli_task_reads, project_router as project_cli_task_reads,
     list_cli_tasks as list_cli_tasks, get_cli_task as get_cli_task,
@@ -510,23 +514,6 @@ class GroupBoardRequest(BaseModel):
         return self
 
 
-def _empty_board(session_id: str, project_id: str, topic: str) -> dict:
-    return {
-        "session_id": session_id,
-        "project_id": project_id,
-        "version": 0,
-        "topic": topic,          # 当前话题标题
-        "goal": None,            # 当前话题目标 {goal, acceptance_criteria, participants}
-        "topic_nodes": [],       # 归档话题分支（换话题时旧话题快照归档于此）
-        "summary": [],           # 当前话题小结 [{author, content, ts}]
-        "facts": [],
-        "proposals": [],
-        "open_questions": [],
-        "decisions": [],
-        "artifacts": [],
-    }
-
-
 def _archive_current_topic(board: dict) -> None:
     """把当前话题的分区快照归档进 topic_nodes，并清空当前分区（换话题时调用）。
     当前话题没有任何实质内容（无 goal、分区全空）时不归档，避免产生空分支。"""
@@ -597,36 +584,6 @@ def _restore_topic_node(board: dict, node: dict) -> None:
     board["goal"] = node.get("goal")
     for _sec in _BOARD_SECTIONS + ["summary"]:
         board[_sec] = list(node.get(_sec) or [])
-
-
-async def _load_blackboard(session_id: str) -> Optional[dict]:
-    row = await db.fetch_one(
-        "SELECT state_json FROM chat_blackboards WHERE session_id = ?", (session_id,)
-    )
-    if not row:
-        return None
-    try:
-        return json.loads(row["state_json"])
-    except Exception:
-        return None
-
-
-async def _save_blackboard(board: dict) -> None:
-    """黑板快照 upsert（version 自增）"""
-    board["version"] = board.get("version", 0) + 1
-    await db.execute(
-        """INSERT INTO chat_blackboards (session_id, project_id, state_json, version, updated_at)
-           VALUES (?,?,?,?,?)
-           ON CONFLICT(session_id) DO UPDATE SET
-             state_json=excluded.state_json, version=excluded.version, updated_at=excluded.updated_at""",
-        (
-            board["session_id"],
-            board["project_id"],
-            json.dumps(board, ensure_ascii=False),
-            board["version"],
-            now_iso(),
-        ),
-    )
 
 
 def _apply_board_writes(board: dict, agent: str, writes: Any) -> set:
@@ -1009,11 +966,7 @@ async def group_board(project_id: str, req: GroupBoardRequest):
     )
 
 
-@router.get("/group/board")
-async def get_group_board(project_id: str, session_id: str):
-    """加载某场群聊的黑板快照（刷新还原用）"""
-    board = await _load_blackboard(session_id)
-    return {"board": board}
+router.include_router(blackboard_router)
 
 
 async def _group_board_generator(project_id: str, project: dict, req: GroupBoardRequest):
@@ -1029,7 +982,7 @@ async def _group_board_generator(project_id: str, project: dict, req: GroupBoard
         participating = _BOARD_DEFAULT_AGENTS
 
     # 黑板：优先读既有快照，否则新建（topic = 用户消息）
-    board = await _load_blackboard(_sid) or _empty_board(_sid, project_id, req.message[:80])
+    board = await _load_blackboard(project_id, _sid) or _empty_board(_sid, project_id, req.message[:80])
     # 主题跟随本轮消息：黑板跨轮累积，但 topic 停留在首条消息会误导（前端显示"主题: 你好"）
     board["topic"] = req.message[:80]
 
@@ -1183,7 +1136,7 @@ async def _group_board_pm_generator(project_id: str, project: dict, req: GroupBo
     if not participating:
         participating = _BOARD_DEFAULT_AGENTS
 
-    board = await _load_blackboard(_sid) or _empty_board(_sid, project_id, req.message[:80])
+    board = await _load_blackboard(project_id, _sid) or _empty_board(_sid, project_id, req.message[:80])
 
     yield _sse("turn_begin", {"turn_id": _turn_id})
     yield _sse("board_init", {"board": board})

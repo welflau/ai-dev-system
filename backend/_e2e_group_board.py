@@ -65,7 +65,7 @@ async def main():
         # 验证落库
         print("\n=== DB 验证 ===")
         bb = await db.fetch_one(
-            "SELECT version, state_json FROM chat_blackboards WHERE session_id=?", (sid,)
+            "SELECT version, state_json FROM chat_blackboards WHERE project_id=? AND session_id=?", (pid, sid)
         )
         if bb:
             state = json.loads(bb["state_json"])
