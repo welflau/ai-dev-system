@@ -4,14 +4,20 @@
 <title>代码重构：黑板已满时，恢复旧话题不应丢掉另一个分支 · ADS 文档</title><link rel="stylesheet" href="../docs/assets/refactor-docs/reader.css"></head>
 <body><nav class="bar" aria-label="主导航"><b>ADS · 开发文档</b><a href="../docs/%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E6%96%87%E6%A1%A3%E7%B4%A2%E5%BC%95.html">系列索引</a></nav>
 <main><header><p class="meta">开发笔记 · DevNote · <a href="2026-11-26_31_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E7%BE%A4%E8%81%8A%E8%AF%9D%E9%A2%98%E5%88%87%E6%8D%A2.md">Markdown 原稿</a></p>
-<h1>代码重构：黑板已满时，恢复旧话题不应丢掉另一个分支</h1></header><details><summary>本页目录（4 节）</summary><ol><li><a href="#section-1">一个会丢分支的例子</a></li><li><a href="#section-2">切换时保存什么</a></li><li><a href="#section-3">怎么验证</a></li><li><a href="#section-4">如何复跑</a></li></ol></details>
+<h1>代码重构：黑板已满时，恢复旧话题不应丢掉另一个分支</h1></header><details><summary>本页目录（5 节）</summary><ol><li><a href="#section-1">实际网页：从群聊输入框恢复话题</a></li><li><a href="#section-2">为什么会少一个分支：组件对照图</a></li><li><a href="#section-3">切换时保存什么</a></li><li><a href="#section-4">怎么验证</a></li><li><a href="#section-5">如何复跑</a></li></ol></details>
 <article><p>2026-11-26 · 代码 <code>6e4d25a</code> · <a href="2026-11-26_30_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E7%BE%A4%E8%81%8A%E9%BB%91%E6%9D%BF%E5%BF%AB%E7%85%A7.html">上期：群聊黑板快照</a> · <a href="../docs/20261124_01_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84%E6%96%B9%E6%A1%88.html">重构方案</a></p>
 <p>归档栏最多放八个话题。<strong>新开话题</strong>时，如果要将第九个话题放进归档，最早的一项应该退出；<strong>恢复旧话题</strong>时，所选分支离开归档，本来就能给当前话题腾出一个位置。这批把两种操作分清，并将归档、标题匹配、恢复和新目标初始化从聊天入口拆到<a href="../backend/services/chat/blackboard_topics.py">话题模块</a>。</p>
-<h2 id="section-1">一个会丢分支的例子</h2>
+<h2 id="section-1">实际网页：从群聊输入框恢复话题</h2>
+<p>以下两张是 Edge 打开产品 <code>/app</code> 后截取的完整网页视口（1440 × 900），点击图片可看原图。先从顶部项目选择器进入「绘本工作室」，点击「群聊」。左侧黑板显示「选择片尾配色」，已有 8 个话题分支，最早的是「片名字体」。</p>
+<p><a href="assets/2026-11-26_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E7%BE%A4%E8%81%8A%E8%AF%9D%E9%A2%98%E5%88%87%E6%8D%A2_%E7%BD%91%E9%A1%B5%E5%AE%9E%E6%B5%8B_01_%E6%81%A2%E5%A4%8D%E5%89%8D.png"><img src="assets/2026-11-26_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E7%BE%A4%E8%81%8A%E8%AF%9D%E9%A2%98%E5%88%87%E6%8D%A2_%E7%BD%91%E9%A1%B5%E5%AE%9E%E6%B5%8B_01_%E6%81%A2%E5%A4%8D%E5%89%8D.png" alt="实际网页 · 恢复前：绘本工作室的群聊、输入框，以及有八项归档的黑板"></a></p>
+<p>在输入框发送「回到开场分镜，确认第一幕怎么拍。」中间消息流出现「回到话题：开场分镜」，左侧最新归档变为「片尾配色」。点击最早的「片名字体」，仍能展开「沿用手写体」；左侧的分支数仍为 8。</p>
+<p><a href="assets/2026-11-26_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E7%BE%A4%E8%81%8A%E8%AF%9D%E9%A2%98%E5%88%87%E6%8D%A2_%E7%BD%91%E9%A1%B5%E5%AE%9E%E6%B5%8B_02_%E6%81%A2%E5%A4%8D%E5%90%8E.png"><img src="assets/2026-11-26_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E7%BE%A4%E8%81%8A%E8%AF%9D%E9%A2%98%E5%88%87%E6%8D%A2_%E7%BD%91%E9%A1%B5%E5%AE%9E%E6%B5%8B_02_%E6%81%A2%E5%A4%8D%E5%90%8E.png" alt="实际网页 · 恢复后：消息区显示回到开场分镜，黑板仍有八个分支，片名字体已展开"></a></p>
+<p><a href="assets/2026-11-26_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E7%BE%A4%E8%81%8A%E8%AF%9D%E9%A2%98%E5%88%87%E6%8D%A2_%E7%BD%91%E9%A1%B5%E5%AE%9E%E6%B5%8B.py">网页实测脚本</a>启动本机临时 HTTP 服务，加载仓库里的完整首页、JS 和 CSS。项目、会话、消息、黑板走产品接口和临时 SQLite；模型的话题判断与收敛答复使用固定样本。发送后验证实际 POST 返回 200 和 SSE 流：恢复事件中的黑板是 v2。收敛再保存一次；刷新网页、重新进入群聊，GET 读回 v3，当前话题与 8 个归档的顺序均正确。测试不使用开发库，不依赖真实模型。</p>
+<h2 id="section-2">为什么会少一个分支：组件对照图</h2>
 <p><img src="assets/2026-11-26_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E7%BE%A4%E8%81%8A%E8%AF%9D%E9%A2%98%E5%88%87%E6%8D%A2_%E6%88%AA%E5%9B%BE.png" alt="Edge 黑板恢复对照：片尾配色换为开场分镜，两侧均有八个归档，最早的片名字体仍可点开展示决定"></p>
 <p>图中当前话题是「片尾配色」，归档里已有八项。用户要回到归档中间的「开场分镜」。旧版先把「片尾配色」归档，触发上限并挤掉「片名字体」，然后才从归档移除「开场分镜」。恢复后只剩七项，被额外移除的「片名字体」与本次切换没有关系。</p>
 <p>现在先取出「开场分镜」，再把「片尾配色」追加为最新归档，最后恢复「开场分镜」的目标、分区和纪要。截图中左右都有八项；右侧点开最早的「片名字体」仍能读到「沿用手写体」，当前黑板也恢复了「采用远景开场」这条共识。已经被旧版删除且不在现存快照里的分支，不会被这次修复找回。</p>
-<h2 id="section-2">切换时保存什么</h2>
+<h2 id="section-3">切换时保存什么</h2>
 <div class="table-scroll"><table>
 <thead>
 <tr>
@@ -40,7 +46,7 @@
 </table></div>
 <p>用户强制「新话题」，或当前没有标题或目标时，按新建处理。请求恢复但找不到匹配的分支时也转为新建。标题先按原文精确匹配；找不到时，清理标点、转换英文大小写，将相邻两个字符组成不重复的字对。按共有字对数除以全部不同字对数计分，取最高分，<strong>0.5 即命中</strong>；并列时取归档顺序中最早的一个。例如 <code>abc</code> 和 <code>ABCDE</code> 有两对相同、共四种字对，恰好命中。</p>
 <figure><a href="../docs/assets/refactor-docs/2026-11-26_31_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E7%BE%A4%E8%81%8A%E8%AF%9D%E9%A2%98%E5%88%87%E6%8D%A2_%E5%9B%BE1.svg"><img src="../docs/assets/refactor-docs/2026-11-26_31_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E7%BE%A4%E8%81%8A%E8%AF%9D%E9%A2%98%E5%88%87%E6%8D%A2_%E5%9B%BE1.svg" alt="流程图：切换时保存什么"></a><figcaption>流程图：切换时保存什么 · <a href="../docs/assets/refactor-docs/2026-11-26_31_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E7%BE%A4%E8%81%8A%E8%AF%9D%E9%A2%98%E5%88%87%E6%8D%A2_%E5%9B%BE1.svg">查看原图</a></figcaption></figure>
-<h2 id="section-3">怎么验证</h2>
+<h2 id="section-4">怎么验证</h2>
 <p>先在旧提交 <code>aa1803d</code> 的独立检出运行<a href="../backend/tests/api/test_chat_topic_routes.py">17 项行为测试</a>。用例驱动真实 PM 生成器，给它固定的话题判断，记录保存和事件，到 <code>topic_route</code> 即停止。<strong>15 项通过、2 项失败（1.04 秒）</strong>：八项满额时，恢复第 4 项或第 8 项都会丢掉第 1 项。恢复第 1 项原本就能通过，这也是只测最早分支会漏掉此问题的原因。</p>
 <div class="table-scroll"><table>
 <thead>
@@ -76,11 +82,11 @@
 </tr>
 <tr>
 <td>HTML 离线阅读</td>
-<td>Edge 在 390 像素宽的窗口从索引打开本篇，再进入重构方案。截图和流程图都能加载，页面没有横向溢出，所有本地文件链接均有效。</td>
+<td>Edge 在 390 像素宽的窗口从索引打开本篇。两张网页原图、组件对照图和流程图均从本地加载；网页截图可点开查看原尺寸。</td>
 </tr>
 </tbody>
 </table></div>
-<h2 id="section-4">如何复跑</h2>
+<h2 id="section-5">如何复跑</h2>
 <p>在包含本篇的独立检出中运行下列命令。话题行为测试使用内存对象；截图另需 Playwright 和 Edge，不依赖运行中的服务，也不调用真实模型。</p>
 <pre><code class="language-powershell">Push-Location backend
 python -m pytest -p no:cacheprovider --tb=line tests/api/test_chat_topic_routes.py tests/api/test_chat_blackboard.py
@@ -88,8 +94,9 @@ python -m pytest -p no:cacheprovider --tb=line
 Pop-Location
 python scripts/check_layers.py
 python &quot;dev-notes/assets/2026-11-26_代码重构_群聊话题切换_截图.py&quot;
+python &quot;dev-notes/assets/2026-11-26_代码重构_群聊话题切换_网页实测.py&quot;
 npm --prefix scripts/docs-html run build
 npm --prefix scripts/docs-html run check
 </code></pre>
-<p><a href="../.github/workflows/ci.yml">后端 CI</a>通过全量 pytest 自动收集新增测试，<a href="../.github/workflows/docs-html.yml">文档 CI</a>检查 HTML 是否与原稿同步。下一批建议拆黑板分区写入与快照文本生成：先验证重复添加、移除不存在的内容、不同发言人写入相同文本时，哪些分区会被报告为已修改。</p>
+<p><a href="../.github/workflows/ci.yml">后端 CI</a>通过全量 pytest 自动收集新增测试，<a href="../.github/workflows/docs-html.yml">文档 CI</a>检查 HTML 是否与原稿同步。两条 Edge 截图脚本按需在本地运行，不包含在前述 1,959 项 pytest 计数中。下一批建议拆黑板分区写入与快照文本生成：先验证重复添加、移除不存在的内容、不同发言人写入相同文本时，哪些分区会被报告为已修改。</p>
 </article><nav class="adjacent" aria-label="相邻文档"><a href="2026-11-26_30_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E7%BE%A4%E8%81%8A%E9%BB%91%E6%9D%BF%E5%BF%AB%E7%85%A7.html">上一篇：代码重构：群聊刷新能否读回刚刚保存的黑板？</a></nav></main></body></html>
