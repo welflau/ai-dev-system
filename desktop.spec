@@ -129,6 +129,8 @@ hiddenimports = [
     "api.sop_config",
     "services.sop_config",
     "api.chat",
+    "api.chat.cli_task_reads",
+    "services.chat.cli_task_reads",
     "api.chat.project_history",
     "api.chat.session_creation",
     "api.chat.session_deletion",

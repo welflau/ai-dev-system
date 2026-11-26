@@ -18,6 +18,12 @@ from typing import Optional, List, Dict, Any, Union
 from database import db
 from utils import generate_id, now_iso
 from events import event_manager
+from services.chat.cli_task_reads import live_tasks as _CLI_TASKS
+from .cli_task_reads import (
+    global_router as global_cli_task_reads, project_router as project_cli_task_reads,
+    list_cli_tasks as list_cli_tasks, get_cli_task as get_cli_task,
+    global_list_cli_tasks as global_list_cli_tasks, global_get_cli_task as global_get_cli_task,
+)
 from .project_history import get_chat_history as get_chat_history, router as project_history_router
 from .session_creation import (
     global_router as global_session_creation, project_router as project_session_creation,
@@ -66,7 +72,6 @@ FEED_LOG_ACTIONS = {
 
 # CLI 工具后台任务存储：task_id → {title, tool, status, output_lines, created_at, duration_ms}
 # 仅在内存中，重启后清空，最多保留 200 条
-_CLI_TASKS: Dict[str, Dict] = {}
 _CLI_TASKS_MAX = 200
 
 def _cli_task_add(task_id: str, title: str, tool: str, project_id: str = "",
@@ -2414,77 +2419,7 @@ async def _load_session_history(
     return result
 
 
-@router.get("/cli-tasks")
-async def list_cli_tasks(project_id: str, session_id: str = ""):
-    """列出 CLI 工具任务，优先从 DB 读（含历史），兜底内存。
-    传 session_id 时只返回该会话的任务（会话级绑定）。"""
-    try:
-        if session_id:
-            rows = await db.fetch_all(
-                """SELECT id, project_id, title, tool, status, output, duration_ms, created_at, updated_at, session_key, session_label
-                   FROM cli_task_log WHERE project_id=? AND session_key=? ORDER BY created_at DESC LIMIT 100""",
-                (project_id, session_id),
-            )
-        else:
-            rows = await db.fetch_all(
-                """SELECT id, project_id, title, tool, status, output, duration_ms, created_at, updated_at, session_key, session_label
-                   FROM cli_task_log WHERE project_id=? ORDER BY created_at DESC LIMIT 100""",
-                (project_id,),
-            )
-        tasks = []
-        for r in rows:
-            lines = (r["output"] or "").splitlines()
-            mem = _CLI_TASKS.get(r["id"])
-            status = mem.get("status") if mem else ("success" if r["status"] == "running" else r["status"])
-            tasks.append({
-                "id": r["id"], "type": "cli_task",
-                "title": r["title"], "tool": r["tool"],
-                "status": status,
-                "output_lines": (mem.get("output_lines") if mem and mem.get("output_lines") else lines),
-                "created_at": r["created_at"],
-                "duration_ms": (mem.get("duration_ms") if mem else None) or r["duration_ms"],
-                "session_key": r["session_key"] or "",
-                "session_label": r["session_label"] or "",
-                "project_id": r["project_id"] or project_id or "",
-            })
-        # 补上内存中尚未落库的 running 任务
-        db_ids = {t["id"] for t in tasks}
-        for tid, t in _CLI_TASKS.items():
-            if tid in db_ids or t.get("project_id", "") != project_id:
-                continue
-            if session_id and t.get("session_key", "") != session_id:
-                continue
-            tasks.insert(0, {**t, "type": "cli_task"})
-        return {"tasks": tasks[:100]}
-    except Exception:
-        # 纯内存兜底
-        tasks = [
-            t for t in _CLI_TASKS.values()
-            if t.get("project_id", "") == project_id
-            and (not session_id or t.get("session_key", "") == session_id)
-        ]
-        return {"tasks": sorted(tasks, key=lambda t: t["created_at"], reverse=True)[:50]}
-
-
-@router.get("/cli-tasks/{task_id}")
-async def get_cli_task(project_id: str, task_id: str):
-    """获取单个 CLI 工具任务详情，优先内存（有实时输出），兜底 DB"""
-    t = _CLI_TASKS.get(task_id)
-    if t:
-        return t
-    try:
-        row = await db.fetch_one(
-            "SELECT * FROM cli_task_log WHERE id=? AND project_id=?", (task_id, project_id)
-        )
-        if row:
-            lines = (row["output"] or "").splitlines()
-            return {"id": row["id"], "type": "cli_task", "title": row["title"],
-                    "tool": row["tool"], "status": row["status"],
-                    "output_lines": lines, "created_at": row["created_at"],
-                    "duration_ms": row["duration_ms"]}
-    except Exception:
-        pass
-    raise HTTPException(status_code=404, detail="任务不存在")
+router.include_router(project_cli_task_reads)
 
 
 @router.post("/cli-tasks/{task_id}/cancel")
@@ -3713,69 +3648,7 @@ class GlobalChatResponse(BaseModel):
     actions: Optional[List[Dict[str, Any]]] = Field(default=None, description="批量操作卡片（文档分析等场景）")
 
 
-@global_chat_router.get("/cli-tasks")
-async def global_list_cli_tasks(session_id: str = ""):
-    """全局聊天：列出 CLI 工具任务（DB + 内存）。传 session_id 时按会话过滤。"""
-    try:
-        if session_id:
-            rows = await db.fetch_all(
-                """SELECT id, project_id, title, tool, status, output, duration_ms, created_at, session_key, session_label
-                   FROM cli_task_log WHERE project_id='' AND session_key=? ORDER BY created_at DESC LIMIT 100""",
-                (session_id,),
-            )
-        else:
-            rows = await db.fetch_all(
-                """SELECT id, project_id, title, tool, status, output, duration_ms, created_at, session_key, session_label
-                   FROM cli_task_log WHERE project_id='' ORDER BY created_at DESC LIMIT 100""",
-            )
-        tasks = []
-        for r in rows:
-            mem = _CLI_TASKS.get(r["id"])
-            status = mem.get("status") if mem else ("success" if r["status"] == "running" else r["status"])
-            tasks.append({
-                "id": r["id"], "type": "cli_task",
-                "title": r["title"], "tool": r["tool"],
-                "status": status,
-                "output_lines": (mem.get("output_lines") if mem and mem.get("output_lines") else (r["output"] or "").splitlines()),
-                "created_at": r["created_at"],
-                "duration_ms": (mem.get("duration_ms") if mem else None) or r["duration_ms"],
-                "session_key": r["session_key"] or "",
-                "session_label": r["session_label"] or "",
-                "project_id": r["project_id"] or "",
-            })
-        db_ids = {t["id"] for t in tasks}
-        for tid, t in _CLI_TASKS.items():
-            if tid in db_ids or t.get("project_id"):
-                continue
-            if session_id and t.get("session_key", "") != session_id:
-                continue
-            tasks.insert(0, {**t, "type": "cli_task"})
-        return {"tasks": tasks[:100]}
-    except Exception:
-        tasks = [
-            t for t in _CLI_TASKS.values()
-            if not t.get("project_id")
-            and (not session_id or t.get("session_key", "") == session_id)
-        ]
-        return {"tasks": sorted(tasks, key=lambda t: t["created_at"], reverse=True)[:50]}
-
-
-@global_chat_router.get("/cli-tasks/{task_id}")
-async def global_get_cli_task(task_id: str):
-    """全局聊天：获取单个 CLI 工具任务详情"""
-    t = _CLI_TASKS.get(task_id)
-    if t:
-        return t
-    try:
-        row = await db.fetch_one("SELECT * FROM cli_task_log WHERE id=?", (task_id,))
-        if row:
-            return {"id": row["id"], "type": "cli_task", "title": row["title"],
-                    "tool": row["tool"], "status": row["status"],
-                    "output_lines": (row["output"] or "").splitlines(),
-                    "created_at": row["created_at"], "duration_ms": row["duration_ms"]}
-    except Exception:
-        pass
-    raise HTTPException(status_code=404, detail="任务不存在")
+global_chat_router.include_router(global_cli_task_reads)
 
 
 @global_chat_router.post("/cli-tasks/{task_id}/cancel")
