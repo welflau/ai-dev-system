@@ -1,0 +1,104 @@
+<!doctype html>
+<!-- 由 scripts/docs-html/export.mjs 生成，请编辑 Markdown 原稿。 -->
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>代码重构：群聊正在生成的草稿也要保留引号和换行 · ADS 文档</title><link rel="stylesheet" href="../docs/assets/refactor-docs/reader.css"></head>
+<body><nav class="bar" aria-label="主导航"><b>ADS · 开发文档</b><a href="../docs/%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E6%96%87%E6%A1%A3%E7%B4%A2%E5%BC%95.html">系列索引</a></nav>
+<main><header><p class="meta">开发笔记 · DevNote · <a href="2026-11-26_33_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E7%BE%A4%E8%81%8A%E7%AD%94%E5%A4%8D%E8%A7%A3%E6%9E%90.md">Markdown 原稿</a></p>
+<h1>代码重构：群聊正在生成的草稿也要保留引号和换行</h1></header><details><summary>本页目录（4 节）</summary><ol><li><a href="#section-1">网页实测：同一句导演提示的三个时刻</a></li><li><a href="#section-2">代码改在哪里</a></li><li><a href="#section-3">测试与边界</a></li><li><a href="#section-4">如何复跑</a></li></ol></details>
+<article><p>2026-11-26 · 代码 <code>ef05933</code> · <a href="2026-11-26_32_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E9%BB%91%E6%9D%BF%E5%88%86%E5%8C%BA%E5%86%99%E5%85%A5.html">上期：黑板分区写入</a> · <a href="../docs/20261124_01_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84%E6%96%B9%E6%A1%88.html">重构方案</a> · <a href="2026-11-24_07_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E6%B5%8B%E8%AF%95%E6%B5%81%E7%A8%8B.html">测试与截图流程</a></p>
+<p>同一条群聊回复曾有两种读法：生成时用字符串查找拼草稿，生成后用 JSON 解码出最终发言。模型写出转义的中文字、引号或换行时，用户会先看到缺字或十六进制数字，稍后气泡才变正常。如果只截最终页面，就看不到这个问题。</p>
+<h2 id="section-1">网页实测：同一句导演提示的三个时刻</h2>
+<p>以下是 Edge 实际打开产品 <code>/app</code> 后截取的 1440 × 900 完整视口。点击任意图片可看原尺寸。项目、会话和模型分片为可重复的样本，操作发生在本机临时服务中。</p>
+<p><strong>① 发送前。</strong> 在「绘本工作室」选择群聊，输入框中已有「给开场镜头加一句导演提示，保留原来的引号和换行。」这时消息列表只有上一条用户消息，还没有 DevAgent 气泡。</p>
+<p><a href="assets/2026-11-26_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E7%BE%A4%E8%81%8A%E7%AD%94%E5%A4%8D%E8%A7%A3%E6%9E%90_%E7%BD%91%E9%A1%B5%E5%AE%9E%E6%B5%8B_01_%E5%8F%91%E9%80%81%E5%89%8D.png"><img src="assets/2026-11-26_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E7%BE%A4%E8%81%8A%E7%AD%94%E5%A4%8D%E8%A7%A3%E6%9E%90_%E7%BD%91%E9%A1%B5%E5%AE%9E%E6%B5%8B_01_%E5%8F%91%E9%80%81%E5%89%8D.png" alt="发送前：群聊输入框中已有导演提示请求，尚无成员答复"></a></p>
+<p><strong>② 草稿还在生成。</strong> 点击发送。看「Round 1 · 发散」下面虚线旁的两行字：第一行的 <code>&quot;先看远景&quot;</code> 有成对引号，第二行末尾有 🎬。脚本让模型流停在正文闭引号之前，确认此刻还没有最终气泡，才截图并放行下一块。样本里的嵌套备注没有混入正文。</p>
+<p><a href="assets/2026-11-26_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E7%BE%A4%E8%81%8A%E7%AD%94%E5%A4%8D%E8%A7%A3%E6%9E%90_%E7%BD%91%E9%A1%B5%E5%AE%9E%E6%B5%8B_02_%E6%B5%81%E5%BC%8F%E8%8D%89%E7%A8%BF.png"><img src="assets/2026-11-26_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E7%BE%A4%E8%81%8A%E7%AD%94%E5%A4%8D%E8%A7%A3%E6%9E%90_%E7%BD%91%E9%A1%B5%E5%AE%9E%E6%B5%8B_02_%E6%B5%81%E5%BC%8F%E8%8D%89%E7%A8%BF.png" alt="流式草稿：最终气泡出现前，导演提示的引号、换行和场记板表情已可见"></a></p>
+<p><strong>③ 刷新后。</strong> 等 PM 收敛，再刷新并进入同一群聊。DevAgent 气泡仍是相同两行，下面出现收敛结论，临时草稿已移除。</p>
+<p><a href="assets/2026-11-26_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E7%BE%A4%E8%81%8A%E7%AD%94%E5%A4%8D%E8%A7%A3%E6%9E%90_%E7%BD%91%E9%A1%B5%E5%AE%9E%E6%B5%8B_03_%E5%88%B7%E6%96%B0%E5%90%8E.png"><img src="assets/2026-11-26_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E7%BE%A4%E8%81%8A%E7%AD%94%E5%A4%8D%E8%A7%A3%E6%9E%90_%E7%BD%91%E9%A1%B5%E5%AE%9E%E6%B5%8B_03_%E5%88%B7%E6%96%B0%E5%90%8E.png" alt="刷新后的群聊：DevAgent 历史气泡保留两行导演提示，下面是收敛结论"></a></p>
+<p><a href="assets/2026-11-26_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E7%BE%A4%E8%81%8A%E7%AD%94%E5%A4%8D%E8%A7%A3%E6%9E%90_%E7%BD%91%E9%A1%B5%E5%AE%9E%E6%B5%8B.py">网页实测脚本</a>使用<a href="assets/%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E7%BE%A4%E8%81%8A%E7%BD%91%E9%A1%B5%E6%B5%8B%E8%AF%95%E5%B7%A5%E5%85%B7.py">共用的临时服务</a>，提供项目页面和本次涉及的产品路由。它用内存 SQLite 建立项目和会话，替代 PM 判断与外部 CLI 模型，让 JSON 每 5 个字符到达一块。浏览器真实发 POST、读取 SSE、渲染草稿；后端保存消息，刷新时从历史接口读回。脚本把 <strong>21 条正文增量</strong>拼回原文，同最终事件逐字比较；另行检查草稿 DOM 文本和刷新后气泡的可见文字，连换行一起比较。这次没有调用外部模型。</p>
+<h2 id="section-2">代码改在哪里</h2>
+<p>在<a href="../backend/services/chat/agent_reply.py">答复解析模块</a>集中处理两个阶段：</p>
+<div class="table-scroll"><table>
+<thead>
+<tr>
+<th>阶段</th>
+<th>本批规则</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>CLI 分片到达</td>
+<td>将尚未结束的顶层 JSON 对象交给 Pydantic 部分解析，只取顶层字符串 <code>public_message</code>。未收齐的转义等后续分片；只发从上次位置以后新解出的字符。正文闭合后继续收集原始答复，后续字段不再生成草稿。支持带 Markdown 代码围栏的 JSON。</td>
+</tr>
+<tr>
+<td>收到完整答复</td>
+<td>PM 模式和旧群聊模式共用同一个字段解析函数。字符串正文和思考各自去掉首尾空白；黑板指令须为列表。单个字段类型错误时忽略该字段，其他有效字段继续处理。直接回答一段文字时仍作为公开发言；没有正文时，由现有生成器显示「（本轮未给出观点）」。</td>
+</tr>
+</tbody>
+</table></div>
+<p>流式修复只作用于 PM 群聊使用 CLI 模型的路径。非 CLI 调用仍直接取完整 JSON；完整 CLI 响应也仍走原本的 JSON 解析、修复、纯文本回退流程。模型若返回无法修复的非空文本，最终公开发言仍可能是原始文本。网页仍按原有规则只展示最近 600 个草稿字符，本批没有改变显示长度。</p>
+<p><a href="../backend/requirements.txt">后端依赖</a>将 Pydantic 的最低版本从 2.6 调为 <strong>2.10.0</strong>，使用其支持未闭合字符串的 <code>validate_json</code> 接口。旧环境需要先更新后端依赖。新模块已加入<a href="../desktop.spec">桌面打包清单</a>，本批未重建安装包。</p>
+<h2 id="section-3">测试与边界</h2>
+<div class="table-scroll"><table>
+<thead>
+<tr>
+<th>检查</th>
+<th>实测结果</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>修复前</td>
+<td>在旧提交 <code>8178397</code> 的独立检出运行<a href="../backend/tests/api/test_chat_agent_reply.py">13 项新增测试</a>，<strong>6 项通过、7 项失败（1.08 秒）</strong>。四种分片宽度均丢失转义；嵌套同名字段被当作正文；两种错误类型触发 <code>.strip()</code> 异常。</td>
+</tr>
+<tr>
+<td>修复后</td>
+<td>本批与话题、快照、黑板分区回归合跑 <strong>58 项通过（2.38 秒）</strong>。另用 FastAPI 0.141.0 / Starlette 0.52.1 复跑，同组 <strong>58 项通过（2.73 秒）</strong>。</td>
+</tr>
+<tr>
+<td>后端全量</td>
+<td>在独立检出中运行全量 pytest，<strong>1,986 项通过（340.78 秒）</strong>，退出码 0，比上批增加本次的 13 项。浏览器验收不计入其中。</td>
+</tr>
+<tr>
+<td>最低依赖</td>
+<td>Python 3.12.13 / Pydantic 2.10.0：对一段含嵌套字段、中文、引号、换行和表情的 90 字符 JSON，分别按宽度 1 至 90 分片，90 次拼回的草稿都与完整解码结果一致。这是独立的版本检查，不计入 pytest。</td>
+</tr>
+<tr>
+<td>改动范围</td>
+<td><a href="../backend/api/chat/__init__.py">聊天入口</a> <strong>4,889 → 4,830 行</strong>，直接路由仍为 30。移出两个内部函数；修改 CLI 调用和旧群聊生成器，其余 106 个顶层函数和类的语法树未变。</td>
+</tr>
+<tr>
+<td>静态检查</td>
+<td>改动 Python 文件通过 CI 指定的 flake8 规则。分层扫描 545 个模块，86 条已有方向问题，新增 0，循环依赖组和解析失败均为 0。</td>
+</tr>
+<tr>
+<td>离线浏览</td>
+<td>Edge 断网后，以 390 像素宽的窗口从索引进入本篇，页面无横向溢出。逐张点击三张图，均打开本地 1440 × 900 PNG；本篇所有相对链接可解析。</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="section-4">如何复跑</h2>
+<p>在独立检出、已安装后端开发依赖的 Python 环境中运行。网页验收另需本机 Edge 和 Playwright；脚本会自行启动临时服务。为确保跨块转义真的经过解码，专项用例覆盖每次只到一个字符的情况，同时检查每条增量可单独以 UTF-8 编码。</p>
+<pre><code class="language-powershell">Push-Location backend
+python -m pytest -p no:cacheprovider --tb=line tests/api/test_chat_agent_reply.py tests/api/test_chat_board_sections.py tests/api/test_chat_topic_routes.py tests/api/test_chat_blackboard.py
+python -m pytest -p no:cacheprovider --tb=line
+Pop-Location
+python scripts/check_layers.py
+python &quot;dev-notes/assets/2026-11-26_代码重构_群聊答复解析_网页实测.py&quot;
+npm.cmd --prefix scripts/docs-html run build
+npm.cmd --prefix scripts/docs-html run check
+</code></pre>
+<p>如需专门复查最低依赖，在仅安装 Pydantic 2.10.0 的 Python 3.12 环境中，进入 <code>backend/</code>，用以下 Python 片段验证不同的切分位置：</p>
+<pre><code class="language-python">import json
+import pydantic
+from services.chat.agent_reply import AgentReplyStream
+
+assert pydantic.__version__ == &quot;2.10.0&quot;
+public = '镜头 &quot;A&quot;\n🎬'
+raw = json.dumps({&quot;meta&quot;: {&quot;public_message&quot;: &quot;note&quot;}, &quot;public_message&quot;: public})
+for width in range(1, len(raw) + 1):
+    stream = AgentReplyStream()
+    assert &quot;&quot;.join(stream.feed(raw[i:i + width]) for i in range(0, len(raw), width)) == public
+</code></pre>
+<p><a href="../.github/workflows/ci.yml">后端 CI</a>会收集专项用例；本地浏览器实测独立运行。<a href="../.github/workflows/docs-html.yml">文档 CI</a>检查离线 HTML 与原稿同步。下一批建议拆 PM 话题与决策提示的组装：先固定当前目标、归档标题和最近发言如何进入模型输入，再移动函数。</p>
+</article><nav class="adjacent" aria-label="相邻文档"><a href="2026-11-26_32_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E9%BB%91%E6%9D%BF%E5%88%86%E5%8C%BA%E5%86%99%E5%85%A5.html">上一篇：代码重构：群聊黑板只报告实际增删的分区</a></nav></main></body></html>
