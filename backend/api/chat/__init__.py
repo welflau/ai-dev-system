@@ -18,6 +18,7 @@ from typing import Optional, List, Dict, Any, Union
 from database import db
 from utils import generate_id, now_iso
 from events import event_manager
+from services.chat.agent_reply import AgentReplyStream, split_reply as _parse_agent_three_state
 from services.chat.blackboard import (
     empty_blackboard as _empty_board, load_blackboard as _load_blackboard, save_blackboard as _save_blackboard,
 )
@@ -561,19 +562,6 @@ def _board_converger_prompt(converger: str, cfg: dict, project: dict, board: dic
 _PM = "OrchestratorAgent"  # PM 角色固定为 OrchestratorAgent
 
 
-def _parse_agent_three_state(data: Any) -> tuple:
-    """三态输出统一解析：返回 (public, thought, writes)。JSON 失败降级为整段公开发言。"""
-    public = thought = ""
-    writes = []
-    if isinstance(data, dict):
-        public = (data.get("public_message") or "").strip()
-        thought = (data.get("thought") or "").strip()
-        writes = data.get("blackboard_writes") or []
-    elif isinstance(data, str) and data.strip():
-        public = data.strip()
-    return public, thought, writes
-
-
 def _pm_goal_prompt(pm_cfg: dict, project: dict, message: str, current_topic: str = "",
                     earlier_titles: list = None) -> str:
     cur = f"## 当前话题\n{current_topic}\n" if current_topic else "## 当前话题\n（无，这是本场讨论的第一条消息）\n"
@@ -733,41 +721,6 @@ async def _pm_decide(llm_client, project: dict, state_view: str, _turn_id: str):
         clear_llm_context()
 
 
-def _extract_public_message_delta(buf: str, state: dict) -> str:
-    """从流式累积的 JSON 文本里增量提取 public_message 字段值（容错转义引号）。
-    state 跨调用维护进度：{in_val, start, sent, done}。返回新增的正文增量。"""
-    if state.get("done"):
-        return ""
-    if not state.get("in_val"):
-        idx = buf.find('"public_message"')
-        if idx < 0:
-            return ""
-        colon = buf.find(":", idx + len('"public_message"'))
-        if colon < 0:
-            return ""
-        rest = buf[colon + 1:].lstrip()
-        if not rest.startswith('"'):
-            return ""
-        state["in_val"] = True
-        state["start"] = len(buf) - len(rest) + 1
-    i = state["start"]
-    out = []
-    while i < len(buf):
-        c = buf[i]
-        if c == "\\":
-            i += 2
-            continue
-        if c == '"':
-            state["done"] = True
-            break
-        out.append(c)
-        i += 1
-    new_text = "".join(out)
-    delta = new_text[state.get("sent", 0):]
-    state["sent"] = len(new_text)
-    return delta
-
-
 async def _pm_call_agent_stream(llm_client, project_id: str, agent_name: str, project: dict, board: dict,
                                 question: str, transcript_text: str, queue: asyncio.Queue,
                                 _turn_id: str) -> tuple:
@@ -785,8 +738,7 @@ async def _pm_call_agent_stream(llm_client, project_id: str, agent_name: str, pr
         if getattr(client, "api_format", "") != "cli":
             data = await llm_client.chat_json(messages, temperature=0.7, max_tokens=1200)
             return agent_name, data
-        parts: list = []
-        ext_state: dict = {}
+        stream = AgentReplyStream()
         try:
             async for ev in client._call_cli_stream(messages, 0.7, 1200):
                 et = ev.get("type", "")
@@ -797,15 +749,14 @@ async def _pm_call_agent_stream(llm_client, project_id: str, agent_name: str, pr
                 elif et == "text_delta":
                     d = ev.get("delta") or ""
                     if d:
-                        parts.append(d)
-                        pd = _extract_public_message_delta("".join(parts), ext_state)
+                        pd = stream.feed(d)
                         if pd:
                             await queue.put({"agent": agent_name, "kind": "content", "delta": pd})
                 elif et == "error":
                     break
         except Exception as e:
             logger.warning("PM %s 流式回复异常: %s", agent_name, e)
-        text = "".join(parts).strip()
+        text = stream.text.strip()
         if not text:
             return agent_name, None
         cleaned = text
@@ -911,17 +862,7 @@ async def _group_board_generator(project_id: str, project: dict, req: GroupBoard
 
         round_changed: set = set()
         for agent_name, data in results:
-            public = ""
-            thought = ""
-            writes = []
-            if isinstance(data, dict):
-                public = (data.get("public_message") or "").strip()
-                thought = (data.get("thought") or "").strip()
-                writes = data.get("blackboard_writes") or []
-            elif isinstance(data, str) and data.strip():
-                # JSON 解析失败兜底：整段当公开发言
-                public = data.strip()
-
+            public, thought, writes = _parse_agent_three_state(data)
             if not public:
                 public = "（本轮未给出观点）"
 

@@ -130,6 +130,7 @@ hiddenimports = [
     "services.sop_config",
     "api.chat",
     "api.chat.blackboard",
+    "services.chat.agent_reply",
     "services.chat.blackboard",
     "services.chat.blackboard_sections",
     "services.chat.blackboard_topics",
