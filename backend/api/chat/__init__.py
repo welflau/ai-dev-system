@@ -22,6 +22,10 @@ from .session_lists import (
     global_router as global_session_lists, project_router as project_session_lists,
     list_global_sessions as list_global_sessions, list_sessions as list_sessions,
 )
+from .session_messages import (
+    global_router as global_session_messages, project_router as project_session_messages,
+    get_global_session_messages as get_global_session_messages, get_session_messages as get_session_messages,
+)
 
 # 全局聊天思考日志：session_id → asyncio.Queue（fire-and-forget SSE 频道）
 _THINKING_QUEUES: Dict[str, asyncio.Queue] = {}
@@ -2530,65 +2534,7 @@ async def delete_session(project_id: str, session_id: str):
     return {"ok": True}
 
 
-async def _heal_pending_direct_ticket_card(project_id: str, msg: dict) -> None:
-    """历史草稿卡若工单已建但 action_state 仍 pending，按标题回填为 executed。"""
-    if msg.get("action_type") != "confirm_direct_ticket":
-        return
-    state = (msg.get("action_state") or "pending").strip() or "pending"
-    if state != "pending":
-        return
-    try:
-        ad = msg.get("action_data")
-        if isinstance(ad, str):
-            ad = json.loads(ad or "{}")
-        elif not isinstance(ad, dict):
-            ad = {}
-        title = (ad.get("title") or "").strip()
-        if not title:
-            return
-        ticket = await db.fetch_one(
-            """SELECT id, title, created_at FROM tickets
-               WHERE project_id = ? AND title = ? AND status != 'cancelled'
-               ORDER BY created_at DESC LIMIT 1""",
-            (project_id, title),
-        )
-        if not ticket:
-            return
-        ar = {"ticket_id": ticket["id"], "title": title, "at": ticket.get("created_at") or now_iso()}
-        await db.execute(
-            "UPDATE chat_messages SET action_state='executed', action_result=? WHERE id=?",
-            (json.dumps(ar, ensure_ascii=False), msg["id"]),
-        )
-        msg["action_state"] = "executed"
-        msg["action_result"] = ar
-        logger.info("heal confirm_direct_ticket: msg=%s → ticket=%s", msg["id"][:12], ticket["id"][:12])
-    except Exception as e:
-        logger.debug("heal confirm_direct_ticket 失败: %s", e)
-
-
-@router.get("/sessions/{session_id}/messages")
-async def get_session_messages(project_id: str, session_id: str, limit: int = 200):
-    """获取指定会话的消息列表"""
-    rows = await db.fetch_all(
-        """SELECT * FROM chat_messages
-           WHERE project_id = ? AND session_id = ?
-           ORDER BY created_at ASC, id ASC LIMIT ?""",
-        (project_id, session_id, limit),
-    )
-    messages = []
-    for row in rows:
-        msg = dict(row)
-        msg["images"] = json.loads(msg.pop("images_json", None) or "[]")
-        msg["thinking"] = json.loads(msg.pop("thinking_json", None) or "null") or []
-        raw_ar = msg.get("action_result")
-        if isinstance(raw_ar, str) and raw_ar:
-            try:
-                msg["action_result"] = json.loads(raw_ar)
-            except Exception:
-                pass
-        await _heal_pending_direct_ticket_card(project_id, msg)
-        messages.append(msg)
-    return {"messages": messages, "session_id": session_id}
+router.include_router(project_session_messages)
 
 
 @router.get("/sessions/{session_id}/trace")
@@ -4576,29 +4522,7 @@ async def delete_global_session(session_id: str):
     return {"ok": True}
 
 
-@global_chat_router.get("/sessions/{session_id}/messages")
-async def get_global_session_messages(session_id: str, limit: int = 200):
-    """获取全局会话消息"""
-    rows = await db.fetch_all(
-        """SELECT * FROM chat_messages
-           WHERE session_id = ? AND project_id = '__global__'
-           ORDER BY created_at ASC LIMIT ?""",
-        (session_id, limit),
-    )
-    messages = []
-    for row in rows:
-        msg = dict(row)
-        msg["images"] = json.loads(msg.pop("images_json", None) or "[]")
-        # thinking_json → thinking（与项目聊天 API 保持一致）
-        msg["thinking"] = json.loads(msg.pop("thinking_json", None) or "null") or []
-        raw_ar = msg.get("action_result")
-        if isinstance(raw_ar, str) and raw_ar:
-            try:
-                msg["action_result"] = json.loads(raw_ar)
-            except Exception:
-                pass
-        messages.append(msg)
-    return {"messages": messages, "session_id": session_id}
+global_chat_router.include_router(global_session_messages)
 
 
 @global_chat_router.get("/sessions/{session_id}/trace")
