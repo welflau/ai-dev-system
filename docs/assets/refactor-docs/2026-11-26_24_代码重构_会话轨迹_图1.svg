@@ -1,0 +1,77 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 614.27 757.31" width="614.27" height="757.31" style="--bg:#ffffff;--fg:#1d3839;--accent:#12645e;--border:#608781;background:var(--bg)">
+<style>
+
+  text { font-family: 'Microsoft YaHei', system-ui, sans-serif; }
+  svg {
+    /* Derived from --bg and --fg (overridable via --line, --accent, etc.) */
+    --_text:          var(--fg);
+    --_text-sec:      var(--muted, color-mix(in srgb, var(--fg) 60%, var(--bg)));
+    --_text-muted:    var(--muted, color-mix(in srgb, var(--fg) 40%, var(--bg)));
+    --_text-faint:    color-mix(in srgb, var(--fg) 25%, var(--bg));
+    --_line:          var(--line, color-mix(in srgb, var(--fg) 50%, var(--bg)));
+    --_arrow:         var(--accent, color-mix(in srgb, var(--fg) 85%, var(--bg)));
+    --_node-fill:     var(--surface, color-mix(in srgb, var(--fg) 3%, var(--bg)));
+    --_node-stroke:   var(--border, color-mix(in srgb, var(--fg) 20%, var(--bg)));
+    --_group-fill:    var(--bg);
+    --_group-hdr:     color-mix(in srgb, var(--fg) 5%, var(--bg));
+    --_inner-stroke:  color-mix(in srgb, var(--fg) 12%, var(--bg));
+    --_key-badge:     color-mix(in srgb, var(--fg) 10%, var(--bg));
+  }
+</style>
+<defs>
+  <marker id="arrowhead" markerWidth="8" markerHeight="5" refX="7" refY="2.5" orient="auto">
+    <polygon points="0 0, 8 2.5, 0 5" fill="var(--_arrow)" stroke="var(--_arrow)" stroke-width="0.75" stroke-linejoin="round" />
+  </marker>
+  <marker id="arrowhead-start" markerWidth="8" markerHeight="5" refX="1" refY="2.5" orient="auto-start-reverse">
+    <polygon points="8 0, 0 2.5, 8 5" fill="var(--_arrow)" stroke="var(--_arrow)" stroke-width="0.75" stroke-linejoin="round" />
+  </marker>
+</defs>
+<polyline class="edge" data-from="A" data-to="B" data-style="solid" data-arrow-start="false" data-arrow-end="true" points="188.24174999999997,76.9 188.24174999999997,124.9" fill="none" stroke="var(--_line)" stroke-width="1" marker-end="url(#arrowhead)" />
+<polyline class="edge" data-from="B" data-to="N" data-style="solid" data-arrow-start="false" data-arrow-end="true" data-label="否" points="157.4900833333333,278.6583333333333 157.4900833333333,430.30999999999995 95.28349999999998,430.30999999999995 95.28349999999998,510.61" fill="none" stroke="var(--_line)" stroke-width="1" marker-end="url(#arrowhead)" />
+<polyline class="edge" data-from="B" data-to="M" data-style="solid" data-arrow-start="false" data-arrow-end="true" data-label="是" points="218.99341666666663,278.6583333333333 218.99341666666663,345.40999999999997 281.19999999999993,345.40999999999997 281.19999999999993,425.71000000000004" fill="none" stroke="var(--_line)" stroke-width="1" marker-end="url(#arrowhead)" />
+<polyline class="edge" data-from="M" data-to="O" data-style="solid" data-arrow-start="false" data-arrow-end="true" points="281.19999999999993,462.61 281.19999999999993,486.61 142.48499999999999,486.61 142.48499999999999,595.51" fill="none" stroke="var(--_line)" stroke-width="1" marker-end="url(#arrowhead)" />
+<polyline class="edge" data-from="M" data-to="T" data-style="solid" data-arrow-start="false" data-arrow-end="true" points="281.19999999999993,462.61 281.19999999999993,486.61 419.91499999999996,486.61 419.91499999999996,510.61" fill="none" stroke="var(--_line)" stroke-width="1" marker-end="url(#arrowhead)" />
+<polyline class="edge" data-from="T" data-to="S" data-style="solid" data-arrow-start="false" data-arrow-end="true" points="419.91499999999996,547.51 419.91499999999996,595.51" fill="none" stroke="var(--_line)" stroke-width="1" marker-end="url(#arrowhead)" />
+<polyline class="edge" data-from="O" data-to="R" data-style="solid" data-arrow-start="false" data-arrow-end="true" points="142.48499999999999,632.41 142.48499999999999,656.41 281.19999999999993,656.41 281.19999999999993,680.41" fill="none" stroke="var(--_line)" stroke-width="1" marker-end="url(#arrowhead)" />
+<polyline class="edge" data-from="S" data-to="R" data-style="solid" data-arrow-start="false" data-arrow-end="true" points="419.9149999999999,632.41 419.9149999999999,656.41 281.19999999999993,656.41 281.19999999999993,680.41" fill="none" stroke="var(--_line)" stroke-width="1" marker-end="url(#arrowhead)" />
+<g class="edge-label" data-from="B" data-to="N" data-label="否">
+  <rect x="80.28349999999998" y="437.30999999999995" width="29.53" height="30.3" rx="2" ry="2" fill="var(--bg)" stroke="var(--_inner-stroke)" stroke-width="1" />
+  <text x="95.04849999999998" y="452.4599999999999" text-anchor="middle" font-size="11" font-weight="400" fill="var(--_text-sec)" dy="3.8499999999999996">否</text>
+</g>
+<g class="edge-label" data-from="B" data-to="M" data-label="是">
+  <rect x="266.19999999999993" y="352.40999999999997" width="29.53" height="30.3" rx="2" ry="2" fill="var(--bg)" stroke="var(--_inner-stroke)" stroke-width="1" />
+  <text x="280.9649999999999" y="367.55999999999995" text-anchor="middle" font-size="11" font-weight="400" fill="var(--_text-sec)" dy="3.8499999999999996">是</text>
+</g>
+<g class="node" data-id="A" data-label="项目或全局会话入口" data-shape="rectangle">
+  <rect x="100.57674999999998" y="40" width="175.32999999999998" height="36.900000000000006" rx="0" ry="0" fill="var(--_node-fill)" stroke="var(--_node-stroke)" stroke-width="0.75" />
+  <text x="188.24174999999997" y="58.45" text-anchor="middle" font-size="13" font-weight="500" fill="var(--_text)" dy="4.55">项目或全局会话入口</text>
+</g>
+<g class="node" data-id="B" data-label="会话属于当前范围" data-shape="diamond">
+  <polygon points="188.24174999999997,124.9 280.49674999999996,217.155 188.24174999999997,309.40999999999997 95.98674999999997,217.155" fill="var(--_node-fill)" stroke="var(--_node-stroke)" stroke-width="0.75" />
+  <text x="188.24174999999997" y="217.155" text-anchor="middle" font-size="13" font-weight="500" fill="var(--_text)" dy="4.55">会话属于当前范围</text>
+</g>
+<g class="node" data-id="N" data-label="返回 404" data-shape="rectangle">
+  <rect x="47.26199999999997" y="510.61" width="96.04299999999999" height="36.900000000000006" rx="0" ry="0" fill="var(--_node-fill)" stroke="var(--_node-stroke)" stroke-width="0.75" />
+  <text x="95.28349999999998" y="529.0600000000001" text-anchor="middle" font-size="13" font-weight="500" fill="var(--_text)" dy="4.55">返回 404</text>
+</g>
+<g class="node" data-id="M" data-label="读取本会话及本范围的消息" data-shape="rectangle">
+  <rect x="171.30499999999998" y="425.71000000000004" width="219.78999999999996" height="36.900000000000006" rx="0" ry="0" fill="var(--_node-fill)" stroke="var(--_node-stroke)" stroke-width="0.75" />
+  <text x="281.19999999999993" y="444.16" text-anchor="middle" font-size="13" font-weight="500" fill="var(--_text)" dy="4.55">读取本会话及本范围的消息</text>
+</g>
+<g class="node" data-id="O" data-label="未分轮的消息进入历史区" data-shape="rectangle">
+  <rect x="40" y="595.51" width="204.96999999999997" height="36.900000000000006" rx="0" ry="0" fill="var(--_node-fill)" stroke="var(--_node-stroke)" stroke-width="0.75" />
+  <text x="142.48499999999999" y="613.96" text-anchor="middle" font-size="13" font-weight="500" fill="var(--_text)" dy="4.55">未分轮的消息进入历史区</text>
+</g>
+<g class="node" data-id="T" data-label="按轮次归集可确定归属的模型和工具调用" data-shape="rectangle">
+  <rect x="265.55999999999995" y="510.61" width="308.71" height="36.900000000000006" rx="0" ry="0" fill="var(--_node-fill)" stroke="var(--_node-stroke)" stroke-width="0.75" />
+  <text x="419.91499999999996" y="529.0600000000001" text-anchor="middle" font-size="13" font-weight="500" fill="var(--_text)" dy="4.55">按轮次归集可确定归属的模型和工具调用</text>
+</g>
+<g class="node" data-id="S" data-label="取最早时间并汇总用量，单列结束标记" data-shape="rectangle">
+  <rect x="272.9699999999999" y="595.51" width="293.89" height="36.900000000000006" rx="0" ry="0" fill="var(--_node-fill)" stroke="var(--_node-stroke)" stroke-width="0.75" />
+  <text x="419.9149999999999" y="613.96" text-anchor="middle" font-size="13" font-weight="500" fill="var(--_text)" dy="4.55">取最早时间并汇总用量，单列结束标记</text>
+</g>
+<g class="node" data-id="R" data-label="返回会话轨迹" data-shape="rectangle">
+  <rect x="215.76499999999996" y="680.41" width="130.87" height="36.900000000000006" rx="0" ry="0" fill="var(--_node-fill)" stroke="var(--_node-stroke)" stroke-width="0.75" />
+  <text x="281.19999999999993" y="698.86" text-anchor="middle" font-size="13" font-weight="500" fill="var(--_text)" dy="4.55">返回会话轨迹</text>
+</g>
+</svg>

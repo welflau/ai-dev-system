@@ -1,0 +1,94 @@
+<!doctype html>
+<!-- 由 scripts/docs-html/export.mjs 生成，请编辑 Markdown 原稿。 -->
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>代码重构：拆出会话轨迹，按归属汇总每一轮调用 · ADS 文档</title><link rel="stylesheet" href="../docs/assets/refactor-docs/reader.css"></head>
+<body><nav class="bar" aria-label="主导航"><b>ADS · 开发文档</b><a href="../docs/%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E6%96%87%E6%A1%A3%E7%B4%A2%E5%BC%95.html">系列索引</a></nav>
+<main><header><p class="meta">开发笔记 · DevNote · <a href="2026-11-26_24_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E4%BC%9A%E8%AF%9D%E8%BD%A8%E8%BF%B9.md">Markdown 原稿</a></p>
+<h1>代码重构：拆出会话轨迹，按归属汇总每一轮调用</h1></header><details><summary>本页目录（3 节）</summary><ol><li><a href="#section-1">时间线上实际显示了什么</a></li><li><a href="#section-2">为什么不能只按轮次拼起来</a></li><li><a href="#section-3">验证经过</a></li></ol></details>
+<article><p>2026-11-26 · 代码 <code>99c134a</code> · <a href="2026-11-26_23_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E4%BC%9A%E8%AF%9D%E6%B6%88%E6%81%AF%E8%AF%A6%E6%83%85.html">上期：会话消息详情</a> · <a href="../docs/20261124_01_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84%E6%96%B9%E6%A1%88.html">重构方案</a></p>
+<p>打开「会话轨迹」，页面需要把消息、模型调用和工具调用排成时间线。之前这套查询和组装逻辑都在聊天包入口。现在<a href="../backend/api/chat/session_trace.py">两个入口</a>只确定要读的会话范围并处理 404，<a href="../backend/services/chat/session_trace.py">轨迹服务</a>负责查库和汇总。入口从 <strong>5,467 行减至 5,328 行</strong>，直接声明的路由从 <strong>44 个减至 42 个</strong>。其余 132 个顶层函数和类的语法树未变。</p>
+<h2 id="section-1">时间线上实际显示了什么</h2>
+<p>合成会话「分镜讨论」中，工具在 09:01 开始工作，「起草分镜」的消息到 09:04 才落库。这一轮按最早的工具时间排在 09:02 的「确认安排」之前。主模型调用用掉 30 个输入、8 个输出 token，压缩历史又用掉 120 个输入、12 个输出；第一轮合计 <strong>150 → 20</strong>。结束标记显示一次，不计作普通工具；没有轮次标识的「早期备忘」仍单独可见。</p>
+<p><img src="assets/2026-11-26_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E4%BC%9A%E8%AF%9D%E8%BD%A8%E8%BF%B9_%E6%88%AA%E5%9B%BE.png" alt="Edge 离线渲染的会话轨迹：两轮、150 个输入 token、20 个输出 token、一条未追踪消息"></p>
+<p><a href="assets/2026-11-26_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E4%BC%9A%E8%AF%9D%E8%BD%A8%E8%BF%B9_%E6%88%AA%E5%9B%BE.py">截图脚本</a>将<a href="../backend/tests/api/fixtures/chat_session_trace.sql">合成 SQL 样本</a>加载到只读内存库，通过实际路由取回响应，交给前端原有的轨迹组件和样式渲染。它验证该组件，不启动整个应用，也不访问开发服务器中的会话。</p>
+<h2 id="section-2">为什么不能只按轮次拼起来</h2>
+<p>会话表用空项目值表示全局，消息表则用 <code>__global__</code>。调用表记录轮次，却没有会话 ID，部分合法的旧模型或工具记录也没有项目值。把这些记录一律丢掉，会让旧的全局时间线缺少调用；只看轮次，又不足以判定每一行属于谁。</p>
+<div class="table-scroll"><table>
+<thead>
+<tr>
+<th>记录</th>
+<th>归集规则</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>会话与消息</td>
+<td>先确认请求范围与会话归属相符，再读取该范围内的消息。不存在或不属于当前入口的会话统一返回 404。</td>
+</tr>
+<tr>
+<td>调用有项目值</td>
+<td>项目必须匹配，且该轮次在此项目内只属于这个会话。</td>
+</tr>
+<tr>
+<td>调用无项目值</td>
+<td>该轮次在所有消息中都只能归属于当前会话。不能确定时保留消息，跳过归属不明的调用及其用量。</td>
+</tr>
+<tr>
+<td>空会话</td>
+<td>返回空时间线。兼容旧响应：空的全局会话返回 <code>project_id: null</code>，有消息的全局会话返回 <code>__global__</code>。</td>
+</tr>
+</tbody>
+</table></div>
+<figure><a href="../docs/assets/refactor-docs/2026-11-26_24_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E4%BC%9A%E8%AF%9D%E8%BD%A8%E8%BF%B9_%E5%9B%BE1.svg"><img src="../docs/assets/refactor-docs/2026-11-26_24_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E4%BC%9A%E8%AF%9D%E8%BD%A8%E8%BF%B9_%E5%9B%BE1.svg" alt="流程图：为什么不能只按轮次拼起来"></a><figcaption>流程图：为什么不能只按轮次拼起来 · <a href="../docs/assets/refactor-docs/2026-11-26_24_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E4%BC%9A%E8%AF%9D%E8%BD%A8%E8%BF%B9_%E5%9B%BE1.svg">查看原图</a></figcaption></figure>
+<p>HTTP 路径、参数、响应结构和两个旧 Python 导入名保留。旧脚本直接调用 <code>get_session_trace(session_id)</code> 时，仍能从会话表确定归属。没有修改数据库结构或回写已有记录。</p>
+<h2 id="section-3">验证经过</h2>
+<div class="table-scroll"><table>
+<thead>
+<tr>
+<th>检查</th>
+<th>实测</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>拆分前</td>
+<td>在 <code>4818b3b</code> 的独立检出中先跑 4 项特征用例，全部通过（1.20 秒）：轮次排序与用量、历史消息、合法全局调用、空会话和不存在的会话。</td>
+</tr>
+<tr>
+<td>拆分后</td>
+<td><a href="../backend/tests/api/test_chat_session_trace.py">轨迹回归</a>新增归属和歧义处理检查，共 7 项；连同消息详情、列表、主入口和运行路径，共 <strong>52 项通过（1.56 秒）</strong>。</td>
+</tr>
+<tr>
+<td>兼容</td>
+<td>两条 GET 各只注册一次。OpenAPI 只有说明文字更新；路径、操作 ID、参数和响应定义相同。在 FastAPI 0.141.0 / Starlette 0.52.1 下，轨迹、详情、列表合计 <strong>23 项通过（1.20 秒）</strong>。原有轨迹脚本在临时数据库中 <strong>19 项通过</strong>。</td>
+</tr>
+<tr>
+<td>静态与前端</td>
+<td>分层扫描 531 个模块，既有方向违规 86 条，新增违规、解析失败、循环依赖组均为 0。变更模块的指定 flake8 规则通过。日志跳转与素材面板两组 JS 检查分别通过 35 项、7 项。</td>
+</tr>
+<tr>
+<td>长会话</td>
+<td>在只读内存库中一次读取 1,200 轮和 1,200 条对应的模型调用，逐轮用量正确；起始时间相同的轮次按轮次 ID 稳定排序。这是正确性样本，不是性能基准。</td>
+</tr>
+<tr>
+<td>后端全量</td>
+<td>在独立检出中运行全量 pytest，<strong>1,864 项通过（308.05 秒）</strong>，进程退出码 0，比上一批新增 7 项。开发服务未重启。</td>
+</tr>
+<tr>
+<td>文档浏览</td>
+<td>Edge 断网、390 像素宽度实测，索引可打开本页，截图和 SVG 显示正常，本页与重构方案之间可双向跳转。</td>
+</tr>
+</tbody>
+</table></div>
+<p>主要复跑命令（仓库根目录；截图需要 Playwright 与 Edge）：</p>
+<pre><code class="language-powershell">Push-Location backend
+python -m pytest -p no:cacheprovider --tb=line tests/api/test_chat_session_trace.py tests/api/test_chat_session_messages.py tests/api/test_chat_session_lists.py tests/api/test_main_hardening.py tests/test_runtime_paths_and_time.py
+python -m pytest -p no:cacheprovider
+Pop-Location
+python scripts/check_layers.py
+python &quot;dev-notes/assets/2026-11-26_代码重构_会话轨迹_截图.py&quot;
+npm --prefix scripts/docs-html run build
+npm --prefix scripts/docs-html run check
+</code></pre>
+<p>下一批可拆项目历史消息入口：先锁定「取最近 N 条、返回时按时间正序」和旧消息的字段兼容，再把它与用于模型上下文的内部历史读取区分开。</p>
+</article><nav class="adjacent" aria-label="相邻文档"><a href="2026-11-26_23_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E4%BC%9A%E8%AF%9D%E6%B6%88%E6%81%AF%E8%AF%A6%E6%83%85.html">上一篇：代码重构：拆出会话消息详情，保留项目工单卡的回填行为</a></nav></main></body></html>
