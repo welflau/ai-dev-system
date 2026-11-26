@@ -99,4 +99,5 @@ npm --prefix scripts/docs-html run check
 </code></pre>
 <p>本次修复保证一次顺序保存成功后，内存与数据库的版本一致。两个并发请求从同一旧版本开始各自修改时，仍按最后一次写入保存；版本号不是并发冲突检测器。</p>
 <p>下一批建议拆<a href="../backend/api/chat/__init__.py">群聊的话题归档、查找和恢复</a>。基线应验证空话题不归档、第九个分支进入时淘汰最早一个、标题精确匹配优先于相似匹配（阈值 0.5），以及恢复后各分区与归档列表的内容。这些用例无需数据库或模型。</p>
-</article><nav class="adjacent" aria-label="相邻文档"><a href="2026-11-26_29_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_CLI%E4%BB%BB%E5%8A%A1%E6%9F%A5%E8%AF%A2.html">上一篇：代码重构：CLI 任务列表和详情如何读取实时进度与历史记录</a></nav></main></body></html>
+</article><nav class="adjacent" aria-label="相邻文档"><a href="2026-11-26_29_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_CLI%E4%BB%BB%E5%8A%A1%E6%9F%A5%E8%AF%A2.html">上一篇：代码重构：CLI 任务列表和详情如何读取实时进度与历史记录</a>
+<a href="2026-11-26_31_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E7%BE%A4%E8%81%8A%E8%AF%9D%E9%A2%98%E5%88%87%E6%8D%A2.html">下一篇：代码重构：黑板已满时，恢复旧话题不应丢掉另一个分支</a></nav></main></body></html>
