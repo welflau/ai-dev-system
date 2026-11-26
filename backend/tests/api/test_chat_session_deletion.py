@@ -1,0 +1,88 @@
+"""通过完整路由删除内存库中的会话；素材文件只写入本用例的临时目录。"""
+import asyncio
+from pathlib import Path
+from unittest.mock import AsyncMock
+
+import httpx
+import pytest
+import pytest_asyncio
+
+import main
+from database import db
+from materials import registry
+
+PROJECT = "/api/projects/alpha/chat/sessions"
+GLOBAL = "/api/chat/sessions"
+SEED = Path(__file__).with_name("fixtures") / "chat_session_deletion.sql"
+pytestmark = pytest.mark.asyncio
+
+
+@pytest_asyncio.fixture
+async def client(monkeypatch, tmp_path):
+    monkeypatch.setattr(db, "db_path", ":memory:")
+    monkeypatch.setattr(db, "_db", None)
+    monkeypatch.setattr(db, "_write_lock", asyncio.Lock())
+    monkeypatch.setattr(registry, "MATERIALS_ROOT", tmp_path / "materials")
+    await db.connect()
+    try:
+        await db.init_tables()
+        await db._db.executescript(SEED.read_text(encoding="utf8"))
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=main.app), base_url="http://test") as c:
+            yield c
+    finally:
+        await db.disconnect()
+
+
+async def ids(table):
+    return {row["id"] for row in await db.fetch_all(f"SELECT id FROM {table}")}
+
+
+@pytest.mark.parametrize("base,sid,removed", [(PROJECT, "a", {"ma", "ma2"}), (GLOBAL, "g", {"mg"})])
+async def test_delete_only_owned_session_messages_and_temporary_files(client, base, sid, removed):
+    async def attach(session, **kwargs):
+        rec = await registry.material_registry.attach(session_id=session, name="sample.txt", **kwargs)
+        return rec["id"], registry.abs_from_rel(rec["rel_path"])
+
+    _, scratch_file = await attach(sid, content=b"draft")
+    _, promoted_file = await attach(sid, content=b"keep", status="promoted")
+    kept, kept_file = await attach("a-keep", content=b"other")
+    sessions, messages = await ids("chat_sessions"), await ids("chat_messages")
+    response = await client.delete(f"{base}/{sid}")
+    assert response.status_code == 200 and response.json() == {"ok": True}
+    assert await ids("chat_sessions") == sessions - {sid}
+    assert await ids("chat_messages") == messages - removed
+    assert await ids("session_materials") == {kept}
+    assert not scratch_file.exists() and promoted_file.read_bytes() == b"keep" and kept_file.read_bytes() == b"other"
+    again = await client.delete(f"{base}/{sid}")
+    assert again.status_code == 404 and again.json() == {"detail": "会话不存在"}
+
+
+@pytest.mark.parametrize("url", [PROJECT + "/g", GLOBAL + "/a", "/api/projects/beta/chat/sessions/a",
+                                 PROJECT + "/missing", GLOBAL + "/missing"])
+async def test_wrong_owner_or_missing_session_has_no_side_effects(client, monkeypatch, url):
+    cleanup = AsyncMock()
+    monkeypatch.setattr(registry.material_registry, "delete_session", cleanup)
+    sessions, messages = await ids("chat_sessions"), await ids("chat_messages")
+    response = await client.delete(url)
+    assert response.status_code == 404 and response.json() == {"detail": "会话不存在"}
+    cleanup.assert_not_awaited()
+    assert await ids("chat_sessions") == sessions and await ids("chat_messages") == messages
+
+
+@pytest.mark.parametrize("base,sid,removed", [(PROJECT, "a", {"ma", "ma2"}), (GLOBAL, "g", {"mg"})])
+async def test_cleanup_error_still_allows_chat_deletion(client, monkeypatch, base, sid, removed):
+    cleanup = AsyncMock(side_effect=OSError("temporary cleanup failure"))
+    monkeypatch.setattr(registry.material_registry, "delete_session", cleanup)
+    sessions, messages = await ids("chat_sessions"), await ids("chat_messages")
+    response = await client.delete(f"{base}/{sid}")
+    cleanup.assert_awaited_once_with(sid)
+    assert response.status_code == 200 and response.json() == {"ok": True}
+    assert await ids("chat_sessions") == sessions - {sid} and await ids("chat_messages") == messages - removed
+
+
+@pytest.mark.parametrize("base,removed", [(PROJECT, {"a", "a-keep"}), (GLOBAL, {"g", "default_global"})])
+async def test_literal_all_still_reaches_bulk_handler(client, base, removed):
+    sessions = await ids("chat_sessions")
+    response = await client.delete(f"{base}/all")
+    assert response.status_code == 200 and response.json() == {"deleted": len(removed)}
+    assert await ids("chat_sessions") == sessions - removed

@@ -24,6 +24,10 @@ from .session_creation import (
     SessionCreateRequest as SessionCreateRequest,
     create_global_session as create_global_session, create_session as create_session,
 )
+from .session_deletion import (
+    global_router as global_session_deletion, project_router as project_session_deletion,
+    delete_global_session as delete_global_session, delete_session as delete_session,
+)
 from .session_lists import (
     global_router as global_session_lists, project_router as project_session_lists,
     list_global_sessions as list_global_sessions, list_sessions as list_sessions,
@@ -2510,20 +2514,7 @@ async def delete_all_sessions(project_id: str):
     return {"deleted": deleted}
 
 
-@router.delete("/sessions/{session_id}")
-async def delete_session(project_id: str, session_id: str):
-    """删除单个会话及其消息"""
-    row = await db.fetch_one("SELECT id FROM chat_sessions WHERE id = ? AND project_id = ?", (session_id, project_id))
-    if not row:
-        raise HTTPException(404, "会话不存在")
-    try:
-        from materials.registry import material_registry
-        await material_registry.delete_session(session_id)
-    except Exception:
-        pass
-    await db.delete("chat_messages", "session_id = ? AND project_id = ?", (session_id, project_id))
-    await db.delete("chat_sessions", "id = ?", (session_id,))
-    return {"ok": True}
+router.include_router(project_session_deletion)
 
 
 router.include_router(project_session_messages)
@@ -4310,20 +4301,7 @@ async def delete_all_global_sessions():
     return {"deleted": deleted}
 
 
-@global_chat_router.delete("/sessions/{session_id}")
-async def delete_global_session(session_id: str):
-    """删除单个全局会话"""
-    row = await db.fetch_one("SELECT id FROM chat_sessions WHERE id = ? AND project_id IS NULL", (session_id,))
-    if not row:
-        raise HTTPException(404, "会话不存在")
-    try:
-        from materials.registry import material_registry
-        await material_registry.delete_session(session_id)
-    except Exception:
-        pass
-    await db.delete("chat_messages", "session_id = ? AND project_id = '__global__'", (session_id,))
-    await db.delete("chat_sessions", "id = ?", (session_id,))
-    return {"ok": True}
+global_chat_router.include_router(global_session_deletion)
 
 
 global_chat_router.include_router(global_session_messages)
