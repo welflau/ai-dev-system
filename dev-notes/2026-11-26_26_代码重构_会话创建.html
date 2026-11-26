@@ -1,0 +1,90 @@
+<!doctype html>
+<!-- 由 scripts/docs-html/export.mjs 生成，请编辑 Markdown 原稿。 -->
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>代码重构：项目与全局共用会话创建逻辑 · ADS 文档</title><link rel="stylesheet" href="../docs/assets/refactor-docs/reader.css"></head>
+<body><nav class="bar" aria-label="主导航"><b>ADS · 开发文档</b><a href="../docs/%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E6%96%87%E6%A1%A3%E7%B4%A2%E5%BC%95.html">系列索引</a></nav>
+<main><header><p class="meta">开发笔记 · DevNote · <a href="2026-11-26_26_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E4%BC%9A%E8%AF%9D%E5%88%9B%E5%BB%BA.md">Markdown 原稿</a></p>
+<h1>代码重构：项目与全局共用会话创建逻辑</h1></header><details><summary>本页目录（4 节）</summary><ol><li><a href="#section-1">新建后，前端切到了哪条记录</a></li><li><a href="#section-2">对外约定</a></li><li><a href="#section-3">先测旧版，再迁移</a></li><li><a href="#section-4">如何复跑</a></li></ol></details>
+<article><p>2026-11-26 · 代码 <code>f9ca0c0</code> · <a href="2026-11-26_25_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E9%A1%B9%E7%9B%AE%E5%8E%86%E5%8F%B2%E6%B6%88%E6%81%AF.html">上期：项目历史消息</a> · <a href="../docs/20261124_01_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84%E6%96%B9%E6%A1%88.html">重构方案</a></p>
+<p>聊天面板点击「新建会话」后，前端会根据当前是否打开项目，选择不同的 POST 地址，再用响应中的 ID 切换会话。原先两个处理函数各自生成 ID、填默认值、写表和组装响应；现在<a href="../backend/api/chat/session_creation.py">两个路由</a>只传入各自的归属，<a href="../backend/services/chat/session_creation.py">一个服务</a>负责创建。首次发消息时补建会话、自动取标题，仍由原来的消息流程处理。</p>
+<h2 id="section-1">新建后，前端切到了哪条记录</h2>
+<p><img src="assets/2026-11-26_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E4%BC%9A%E8%AF%9D%E5%88%9B%E5%BB%BA_%E6%88%AA%E5%9B%BE.png" alt="Edge 实测：前端选中的两个会话 ID 对应项目 alpha 与全局 NULL，各自列表中的新会话消息数均为零"></p>
+<p><a href="assets/2026-11-26_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E4%BC%9A%E8%AF%9D%E5%88%9B%E5%BB%BA_%E6%88%AA%E5%9B%BE.py">截图脚本</a>在 Edge 执行产品的 <code>newChatSession</code>、地址选择和请求函数；欢迎页、素材刷新等与会话创建无关的回调以空函数替代。两个 POST 都发送 <code>{}</code>，都返回 200。脚本取前端选中的两个 ID，各查一次内存 SQLite，再用两个 GET 验证只在所属列表找到对应的新记录。图中是本次运行的结果表；ID 和时间随运行变化。</p>
+<h2 id="section-2">对外约定</h2>
+<div class="table-scroll"><table>
+<thead>
+<tr>
+<th>输入或观察点</th>
+<th>旧版与迁移后均实测的行为</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>项目与全局入口</td>
+<td><code>POST /api/projects/{project_id}/chat/sessions</code> 写入路径中的项目 ID；<code>POST /api/chat/sessions</code> 写入 SQL <code>NULL</code>。</td>
+</tr>
+<tr>
+<td>标题与来源</td>
+<td>发送 <code>{}</code>，或字段值为 <code>null</code>、空字符串时，缺省标题是「新对话」，缺省来源是 <code>chat</code>。指定的群聊来源 <code>group</code>、自定义来源及标题前后的空格都保留。</td>
+</tr>
+<tr>
+<td>成功响应</td>
+<td>状态 200，只包含 <code>id</code>、<code>title</code> 和 <code>created_at</code>。同一行的 <code>updated_at</code> 与创建时间完全相同；创建时没有消息。</td>
+</tr>
+<tr>
+<td>无效请求</td>
+<td>不发送请求体，或给标题传数组、给来源传对象，均返回 422，会话表与请求前相同。</td>
+</tr>
+</tbody>
+</table></div>
+<p>服务沿用已有的 ID 生成器。截图中 <code>sess--</code> 的双连字符来自旧调用传入的 <code>sess-</code> 和生成器追加的分隔符，这次没有调整 ID 格式。两个地址的完整 OpenAPI 定义（含 GET/POST）和请求模型与迁移前一致；两处 GET 和 POST 各只注册一次。原 <code>api.chat</code> 包仍可导入请求模型和两个处理函数。</p>
+<h2 id="section-3">先测旧版，再迁移</h2>
+<figure><a href="../docs/assets/refactor-docs/2026-11-26_26_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E4%BC%9A%E8%AF%9D%E5%88%9B%E5%BB%BA_%E5%9B%BE1.svg"><img src="../docs/assets/refactor-docs/2026-11-26_26_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E4%BC%9A%E8%AF%9D%E5%88%9B%E5%BB%BA_%E5%9B%BE1.svg" alt="流程图：先测旧版，再迁移"></a><figcaption>流程图：先测旧版，再迁移 · <a href="../docs/assets/refactor-docs/2026-11-26_26_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E4%BC%9A%E8%AF%9D%E5%88%9B%E5%BB%BA_%E5%9B%BE1.svg">查看原图</a></figcaption></figure>
+<p>从 <code>caf2eb0</code> 单独检出代码，用内存 SQLite 跑<a href="../backend/tests/api/test_chat_session_creation.py">新增的 17 项 HTTP 用例</a>。第一轮 17 项都因测试假定「新建库没有会话」而失败：正式迁移会预置一条 <code>default_global</code> 历史对话。保留这条记录，改用返回 ID 核对写入，并在无效请求前后比较整张会话表。修正后的用例在<strong>未改动的旧版上 17 项通过（2.49 秒）</strong>。</p>
+<div class="table-scroll"><table>
+<thead>
+<tr>
+<th>迁移后检查</th>
+<th>结果</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>聊天、主入口和运行路径回归</td>
+<td>77 项通过（3.67 秒）；本机 FastAPI 0.135.1 / Starlette 1.0.0。</td>
+</tr>
+<tr>
+<td>符合项目依赖范围的框架组合</td>
+<td>FastAPI 0.141.0 / Starlette 0.52.1，五组聊天用例 48 项通过（3.10 秒）。</td>
+</tr>
+<tr>
+<td>后端全量</td>
+<td>独立检出中 <strong>1,889 项通过（306.33 秒）</strong>，退出码 0；比上一批多 17 项。</td>
+</tr>
+<tr>
+<td>代码范围</td>
+<td>聊天入口 5,289 → 5,263 行，直接声明的路由 41 → 39。除移出的请求类及两个函数外，其余 128 个顶层函数和类的语法树不变。</td>
+</tr>
+<tr>
+<td>静态检查与桌面打包清单</td>
+<td>分层扫描报告已有 86 条方向违规，新增 0、解析失败 0、循环依赖组 0。改动的后端 Python 文件通过指定 flake8 规则。<code>desktop.spec</code> 使用 PyInstaller 注入的名字，已另外核对两项新模块登记及对应源文件，未重建安装包。</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="section-4">如何复跑</h2>
+<p>向 <code>main</code>、<code>develop</code> 推送或提交以它们为目标的 PR 时，<a href="../.github/workflows/ci.yml">后端 CI</a>会在 Ubuntu / Python 3.12 运行全量 pytest，自动收集这 17 项用例；相关文档有变化时，<a href="../.github/workflows/docs-html.yml">文档 CI</a>也会检查 HTML 同步。本轮记录的是本地实跑结果。截图需要 Playwright 和 Edge，单独运行。</p>
+<p>本地复跑可从含本篇的提交创建独立检出。检出目录不含本机未跟踪的配置和业务库；下列测试不向开发服务发请求。</p>
+<pre><code class="language-powershell">$checkout = Join-Path $env:TEMP (&quot;ads-session-create-&quot; + [guid]::NewGuid())
+git worktree add --detach $checkout HEAD
+Push-Location (Join-Path $checkout 'backend')
+python -m pytest -p no:cacheprovider --tb=line tests/api/test_chat_session_creation.py
+python -m pytest -p no:cacheprovider --tb=line
+Pop-Location
+Push-Location $checkout
+python scripts/check_layers.py
+python &quot;dev-notes/assets/2026-11-26_代码重构_会话创建_截图.py&quot;
+Pop-Location
+</code></pre>
+<p>文档在已装好导出依赖的仓库根目录运行 <code>npm --prefix scripts/docs-html run build</code> 和 <code>npm --prefix scripts/docs-html run check</code>，即可生成并核对离线 HTML。本篇已用 Edge 从本地索引打开，390 像素宽度下页面无横向溢出，截图和流程图均正常加载。</p>
+<p>下一批建议拆项目与全局的<strong>单会话删除</strong>：先在临时库核对不存在的会话、错误归属、消息删除范围及素材清理回调。批量清空有不同的返回值和循环行为，单独验证。</p>
+</article><nav class="adjacent" aria-label="相邻文档"><a href="2026-11-26_25_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E9%A1%B9%E7%9B%AE%E5%8E%86%E5%8F%B2%E6%B6%88%E6%81%AF.html">上一篇：代码重构：拆出项目历史消息，让一条旧记录不再阻断整页</a></nav></main></body></html>

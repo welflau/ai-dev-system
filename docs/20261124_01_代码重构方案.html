@@ -1464,6 +1464,10 @@ CI 那组 flake8 规则 0 条。相关测试文件约 13 秒，改坏检查 129 
 <p>代码 <code>97571fa</code>。项目历史回退迁入<a href="../backend/api/chat/project_history.py">独立路由</a>和<a href="../backend/services/chat/project_history.py">查询服务</a>，保留跨会话选择最近消息、按正序显示及本页计数。修复空正文助手消息遇到旧纯文本或数组动作数据时整页返回 500 的问题。聊天入口 <strong>5,328 → 5,289 行</strong>，直接声明的路由 <strong>42 → 41</strong>。</p>
 <p>迁移后相关回归 60 项通过，项目声明的框架版本下聊天回归 31 项通过。旧版失败样本、测试脚本修正、Edge 截图及复跑命令见<a href="../dev-notes/2026-11-26_25_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E9%A1%B9%E7%9B%AE%E5%8E%86%E5%8F%B2%E6%B6%88%E6%81%AF.html">系列 DevNote 25：项目历史消息</a>。</p>
 <p>后端全量 <strong>1,872 项通过（287.67 秒）</strong>，pytest 退出码 0。</p>
+<h3>2026-11-26：R3 拆分项目与全局会话创建</h3>
+<p>代码 <code>f9ca0c0</code>。<a href="../backend/api/chat/session_creation.py">两个 POST 路由</a>传入项目 ID 或 SQL <code>NULL</code>，<a href="../backend/services/chat/session_creation.py">共享服务</a>生成 ID 并写入会话。保留两个地址、默认标题和来源、响应三字段以及原有 Python 导入名。聊天入口 <strong>5,289 → 5,263 行</strong>，直接声明的路由 <strong>41 → 39</strong>。</p>
+<p>旧版 17 项创建用例通过，迁移后相关回归 77 项通过。Edge 中运行实际的前端新建函数，确认选中的 ID 与数据库、列表一致。测试基线修正、截图与复跑命令见<a href="../dev-notes/2026-11-26_26_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E4%BC%9A%E8%AF%9D%E5%88%9B%E5%BB%BA.html">系列 DevNote 26：会话创建</a>。</p>
+<p>后端全量 <strong>1,889 项通过（306.33 秒）</strong>，pytest 退出码 0。</p>
 <hr>
 <h2 id="section-12">附：度量口径</h2>
 <ul>
