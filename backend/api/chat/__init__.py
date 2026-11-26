@@ -18,6 +18,7 @@ from typing import Optional, List, Dict, Any, Union
 from database import db
 from utils import generate_id, now_iso
 from events import event_manager
+from .project_history import get_chat_history as get_chat_history, router as project_history_router
 from .session_lists import (
     global_router as global_session_lists, project_router as project_session_lists,
     list_global_sessions as list_global_sessions, list_sessions as list_sessions,
@@ -2544,47 +2545,7 @@ router.include_router(project_session_messages)
 router.include_router(project_trace_router)
 
 
-@router.get("/history")
-async def get_chat_history(project_id: str, limit: int = 50):
-    """获取项目全局聊天历史"""
-    # 校验项目存在
-    project = await db.fetch_one("SELECT * FROM projects WHERE id = ?", (project_id,))
-    if not project:
-        raise HTTPException(404, "项目不存在")
-
-    rows = await db.fetch_all(
-        """SELECT * FROM chat_messages
-           WHERE project_id = ?
-           ORDER BY created_at DESC, id DESC
-           LIMIT ?""",
-        (project_id, limit),
-    )
-    # 倒序返回（最新在底部）
-    rows.reverse()
-    # 解析 images_json 为列表；修复旧记录中 content 为空的问题
-    messages = []
-    for row in rows:
-        msg = dict(row)
-        msg["images"] = json.loads(msg.pop("images_json", None) or "[]")
-        msg["thinking"] = json.loads(msg.pop("thinking_json", None) or "null") or []
-        # v0.19.1 action_result JSON → dict 给前端直接用
-        raw_ar = msg.get("action_result")
-        if isinstance(raw_ar, str) and raw_ar:
-            try:
-                msg["action_result"] = json.loads(raw_ar)
-            except Exception:
-                pass  # 保持字符串，前端容错
-        # 旧记录 assistant content 可能为空（历史 bug），用 action_data 的 message 填充
-        if msg["role"] == "assistant" and not (msg.get("content") or "").strip():
-            action_data = json.loads(msg.get("action_data") or "{}")
-            if action_data.get("type") == "document_generated":
-                msg["content"] = f"文档「{action_data.get('title', action_data.get('path', '文档'))}」已生成。"
-            elif action_data.get("message"):
-                msg["content"] = action_data["message"]
-            else:
-                msg["content"] = "操作已完成。"
-        messages.append(msg)
-    return {"messages": messages, "total": len(messages)}
+router.include_router(project_history_router)
 
 
 # ==================== 附件上传 ====================

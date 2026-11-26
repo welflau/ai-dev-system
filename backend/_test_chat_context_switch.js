@@ -37,7 +37,7 @@ function extract(sig) {
     const start = app.indexOf(sig);
     if (start < 0) throw new Error(`找不到 ${sig}`);
     // 从函数头开始数花括号，取到配平为止
-    let i = app.indexOf('{', start), depth = 0;
+    let i = app.indexOf('{', start + sig.length), depth = 0;
     for (let j = i; j < app.length; j++) {
         if (app[j] === '{') depth++;
         else if (app[j] === '}') { depth--; if (depth === 0) return app.slice(start, j + 1); }
@@ -268,9 +268,9 @@ check('群聊容器也清（loadGroupChat 只看 children.length）',
 check('hasContent 检查时顺手推进代号',
     /function _chatMessagesHasContent\(\)[\s\S]{0,300}_chatCtxTick\(\);/.test(app));
 check('openRight 补载走 _reloadChatForCurrentMode',
-    /function openRight[\s\S]{0,1800}_reloadChatForCurrentMode\(\)/.test(app));
+    extract('function openRight(opts = {})').includes('_reloadChatForCurrentMode();'));
 check('setRightTab 补载走 _reloadChatForCurrentMode',
-    /function setRightTab[\s\S]{0,900}_reloadChatForCurrentMode\(\)/.test(app));
+    extract('function setRightTab(tab)').includes('_reloadChatForCurrentMode();'));
 // 原来这两处写着 chatMode === 'global' 才补载，停在工单 Tab 时切项目就不刷新
 check('openRight / setRightTab 不再只在 global 模式下补载',
     !/chatMode === 'global'\s*\n\s*&& typeof loadChatHistory === 'function'/.test(app));

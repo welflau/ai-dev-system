@@ -4,21 +4,9 @@ import logging
 
 from database import db
 from utils import now_iso
+from .message_fields import decode_message
 
 logger = logging.getLogger("chat")
-
-
-def _decode_message(row: dict) -> dict:
-    msg = dict(row)
-    msg["images"] = json.loads(msg.pop("images_json", None) or "[]")
-    msg["thinking"] = json.loads(msg.pop("thinking_json", None) or "null") or []
-    raw = msg.get("action_result")
-    if isinstance(raw, str) and raw:
-        try:
-            msg["action_result"] = json.loads(raw)
-        except (ValueError, RecursionError):
-            pass  # 历史纯文本结果按原值返回。
-    return msg
 
 
 async def fetch_project_messages(project_id: str, session_id: str, limit: int):
@@ -30,7 +18,7 @@ async def fetch_project_messages(project_id: str, session_id: str, limit: int):
     )
     messages = []
     for row in rows:
-        msg = _decode_message(row)
+        msg = decode_message(row)
         await _heal_pending_direct_ticket_card(project_id, msg)
         messages.append(msg)
     return messages
@@ -43,7 +31,7 @@ async def fetch_global_messages(session_id: str, limit: int):
            ORDER BY created_at ASC LIMIT ?""",
         (session_id, limit),
     )
-    return [_decode_message(row) for row in rows]
+    return [decode_message(row) for row in rows]
 
 
 async def _heal_pending_direct_ticket_card(project_id: str, msg: dict) -> None:

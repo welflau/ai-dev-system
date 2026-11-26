@@ -1,5 +1,5 @@
 """
-v0.19.1 action state 持久化 —— smoke test（不依赖活的后端，直接调模块函数）
+v0.19.1 action state 持久化 —— smoke test（使用临时 SQLite，不依赖活的后端）
 
 验证：
   1. _auto_migrate 会加上 chat_messages.action_state / action_result 两列
@@ -15,6 +15,7 @@ from __future__ import annotations
 import asyncio
 import json
 import sys
+import tempfile
 from pathlib import Path
 
 sys.path.insert(0, ".")
@@ -28,6 +29,19 @@ def _banner(msg: str):
 
 
 async def main():
+    from database import db
+
+    previous_path = db.db_path
+    with tempfile.TemporaryDirectory(prefix="ads-action-state-") as directory:
+        db.db_path = str(Path(directory) / "smoke.sqlite")
+        try:
+            return await _check_action_state()
+        finally:
+            await db.disconnect()
+            db.db_path = previous_path
+
+
+async def _check_action_state():
     passed, failed = 0, 0
 
     def check(name: str, ok: bool, detail: str = ""):
