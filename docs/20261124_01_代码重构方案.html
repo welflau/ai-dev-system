@@ -1472,6 +1472,10 @@ CI 那组 flake8 规则 0 条。相关测试文件约 13 秒，改坏检查 129 
 <p>拆分 <code>159d2b5</code>，修复 <code>b21aa5b</code>。<a href="../backend/api/chat/session_deletion.py">两个单会话 DELETE</a>共用<a href="../backend/services/chat/session_deletion.py">一个删除服务</a>。旧版可能在返回 500 时已删掉消息或素材；现在按归属在同一事务中删除会话和消息，提交后才清素材。保留 200/404 响应、批量清空的路由优先级；素材清理异常记录警告。聊天入口 <strong>5,263 → 5,241 行</strong>，直接声明的路由 <strong>39 → 37</strong>。</p>
 <p>旧版 11 项通过、4 项故障回滚用例失败；修复后这 15 项均通过，相关回归共 99 项通过。Edge 实测确认、取消、故障回滚和重试；截图、测试步骤及文件清理的限制见<a href="../dev-notes/2026-11-26_27_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E5%8D%95%E4%BC%9A%E8%AF%9D%E5%88%A0%E9%99%A4.html">系列 DevNote 27：单会话删除</a>。</p>
 <p>后端全量 <strong>1,904 项通过（305.93 秒）</strong>，pytest 退出码 0。</p>
+<h3>2026-11-26：R3 拆分批量清空会话</h3>
+<p>代码 <code>eaec9c5</code>。项目与全局的 <code>/sessions/all</code> 迁入<a href="../backend/api/chat/session_deletion.py">会话删除模块</a>。<a href="../backend/services/chat/session_deletion.py">共享服务</a>在同一事务内读取目标、删除同归属消息和会话，提交后清理素材。解决中途失败已删掉部分会话、两个并发请求重复报告计数的问题。聊天入口 <strong>5,241 → 5,207 行</strong>，直接声明的路由 <strong>37 → 35</strong>。</p>
+<p>旧版 10 项批量检查中 4 项通过、6 项失败；修复后删除模块 23 项通过，相关回归 107 项通过。Edge 截图、故障和并发样本、测试命令见<a href="../dev-notes/2026-11-26_28_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E6%89%B9%E9%87%8F%E6%B8%85%E7%A9%BA%E4%BC%9A%E8%AF%9D.html">系列 DevNote 28：批量清空会话</a>。</p>
+<p>后端全量 <strong>1,912 项通过（301.80 秒）</strong>，pytest 退出码 0。</p>
 <hr>
 <h2 id="section-12">附：度量口径</h2>
 <ul>
