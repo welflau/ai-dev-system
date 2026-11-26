@@ -131,8 +131,10 @@ hiddenimports = [
     "api.chat",
     "api.chat.session_lists",
     "api.chat.session_messages",
+    "api.chat.session_trace",
     "services.chat.session_lists",
     "services.chat.session_messages",
+    "services.chat.session_trace",
     "api.projects",
     "api.project_preview",
     # pywebview 后端

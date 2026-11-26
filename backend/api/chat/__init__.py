@@ -26,6 +26,10 @@ from .session_messages import (
     global_router as global_session_messages, project_router as project_session_messages,
     get_global_session_messages as get_global_session_messages, get_session_messages as get_session_messages,
 )
+from .session_trace import (
+    global_router as global_trace_router, project_router as project_trace_router,
+    get_global_session_trace as get_global_session_trace, get_session_trace as get_session_trace,
+)
 
 # 全局聊天思考日志：session_id → asyncio.Queue（fire-and-forget SSE 频道）
 _THINKING_QUEUES: Dict[str, asyncio.Queue] = {}
@@ -2537,142 +2541,7 @@ async def delete_session(project_id: str, session_id: str):
 router.include_router(project_session_messages)
 
 
-@router.get("/sessions/{session_id}/trace")
-async def get_session_trace(session_id: str, project_id: Optional[str] = None):
-    """按 turn 聚合本 session 的对话轨迹。
-
-    每个 turn 包含：
-      - user/assistant 两条消息（或若干条，异常时可能只有 user）
-      - 属于这轮的所有 LLM 调用（含 Compaction 这种嵌套调用）
-      - 属于这轮的所有工具调用（含 SESSION_END 的 query_engine:done）
-    未挂 turn_id 的旧消息落进 turn_id=None 的「未追踪」分组，不丢。
-
-    project_id 可选：不给就按 chat_messages 里的实际 project_id 反查
-    （聊天可能是 __global__，也可能是某个具体项目）。
-    """
-    sess = await db.fetch_one("SELECT id, project_id, title FROM chat_sessions WHERE id = ?", (session_id,))
-    if not sess:
-        raise HTTPException(404, "会话不存在")
-
-    msg_rows = await db.fetch_all(
-        """SELECT id, project_id, role, content, action_type, action_data,
-                  thinking_json, turn_id, api_format, cli_type, llm_model, created_at
-             FROM chat_messages
-            WHERE session_id = ?
-            ORDER BY created_at ASC, id ASC""",
-        (session_id,),
-    )
-    if not msg_rows:
-        return {"session_id": session_id, "title": sess.get("title") or "",
-                "project_id": sess.get("project_id"), "turns": [], "orphan_messages": []}
-
-    # project_id 兜底：session 表里的 project_id 全局会话是 NULL，用消息里的
-    eff_pid = project_id or sess.get("project_id") or next(
-        (m["project_id"] for m in msg_rows if m.get("project_id")), None
-    )
-
-    # 本 session 涉及的 turn_id 集合
-    turn_ids = sorted({m["turn_id"] for m in msg_rows if m.get("turn_id")})
-
-    llm_by_turn: Dict[str, list] = {}
-    tools_by_turn: Dict[str, list] = {}
-    if turn_ids:
-        # SQLite 参数化：拼 ?,?,? 的 IN 子句
-        placeholders = ",".join("?" * len(turn_ids))
-        llm_rows = await db.fetch_all(
-            f"""SELECT id, agent_type, action, model, input_tokens, output_tokens,
-                       duration_ms, cost_usd, status, tools_json,
-                       turn_id, started_at, created_at
-                  FROM llm_conversations
-                 WHERE turn_id IN ({placeholders})
-                 ORDER BY COALESCE(started_at, created_at) ASC, id ASC""",
-            tuple(turn_ids),
-        )
-        for r in llm_rows:
-            d = dict(r)
-            if d.get("tools_json"):
-                try:
-                    d["tools"] = json.loads(d["tools_json"]) or []
-                except (json.JSONDecodeError, TypeError):
-                    d["tools"] = []
-            d.pop("tools_json", None)
-            llm_by_turn.setdefault(d["turn_id"], []).append(d)
-
-        tool_rows = await db.fetch_all(
-            f"""SELECT id, tool_name, agent_type, duration_ms, success,
-                       input_summary, output_summary, error_msg,
-                       turn_id, started_at, created_at
-                  FROM tool_audit_log
-                 WHERE turn_id IN ({placeholders})
-                 ORDER BY COALESCE(started_at, created_at) ASC, id ASC""",
-            tuple(turn_ids),
-        )
-        for r in tool_rows:
-            tools_by_turn.setdefault(r["turn_id"], []).append(dict(r))
-
-    def _decode_msg(row) -> dict:
-        m = dict(row)
-        try:
-            m["thinking"] = json.loads(m.pop("thinking_json", None) or "null") or []
-        except (json.JSONDecodeError, TypeError):
-            m["thinking"] = []
-        raw = m.pop("action_data", None)
-        if raw:
-            try:
-                m["action"] = json.loads(raw)
-            except (json.JSONDecodeError, TypeError):
-                m["action"] = None
-        return m
-
-    # 按 turn_id 分组消息；orphan（无 turn_id）挑出来单独列
-    msgs_by_turn: Dict[str, list] = {}
-    orphans: list = []
-    for row in msg_rows:
-        m = _decode_msg(row)
-        tid = m.get("turn_id")
-        (msgs_by_turn.setdefault(tid, []) if tid else orphans).append(m)
-
-    def _first_ts(items: list) -> str:
-        return min((i.get("started_at") or i.get("created_at") or "" for i in items), default="")
-
-    turns = []
-    for tid in turn_ids:
-        msgs = msgs_by_turn.get(tid, [])
-        llms = llm_by_turn.get(tid, [])
-        tools = tools_by_turn.get(tid, [])
-        # 排序基准：取消息、LLM、工具三者里最早的时间戳作为 turn 起点
-        started_at = min(
-            (t for t in (
-                msgs[0].get("created_at") if msgs else None,
-                _first_ts(llms),
-                _first_ts(tools),
-            ) if t),
-            default="",
-        )
-        # SESSION_END（query_engine:done）单独拎出来当结束标记
-        session_end = next(
-            (t for t in tools if t.get("tool_name") == "query_engine:done"), None
-        )
-        turns.append({
-            "turn_id": tid,
-            "started_at": started_at,
-            "messages": msgs,
-            "llm_calls": llms,
-            "tool_calls": [t for t in tools if t.get("tool_name") != "query_engine:done"],
-            "session_end": session_end,
-            "total_input_tokens":  sum((l.get("input_tokens")  or 0) for l in llms),
-            "total_output_tokens": sum((l.get("output_tokens") or 0) for l in llms),
-            "total_cost_usd":      round(sum((l.get("cost_usd") or 0) for l in llms), 6),
-        })
-    turns.sort(key=lambda t: t["started_at"])
-
-    return {
-        "session_id": session_id,
-        "title": sess.get("title") or "",
-        "project_id": eff_pid,
-        "turns": turns,
-        "orphan_messages": orphans,
-    }
+router.include_router(project_trace_router)
 
 
 @router.get("/history")
@@ -4525,15 +4394,7 @@ async def delete_global_session(session_id: str):
 global_chat_router.include_router(global_session_messages)
 
 
-@global_chat_router.get("/sessions/{session_id}/trace")
-async def get_global_session_trace(session_id: str):
-    """全局会话的 trace。
-
-    routing 隔离：project_id 路由 (/api/projects/{pid}/chat/*) 和全局路由
-    (/api/chat/*) 是两套独立注册，`get_session_trace` 只挂在项目路由上，
-    全局这边不加一份就会 404。这里薄薄一层，实现共用。
-    """
-    return await get_session_trace(session_id, project_id="__global__")
+global_chat_router.include_router(global_trace_router)
 
 
 # ---- 确认创建项目端点 ----
