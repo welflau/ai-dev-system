@@ -1480,6 +1480,10 @@ CI 那组 flake8 规则 0 条。相关测试文件约 13 秒，改坏检查 129 
 <p>代码 <code>632df8e</code>。<a href="../backend/api/chat/cli_task_reads.py">四个只读接口</a>共用<a href="../backend/services/chat/cli_task_reads.py">查询服务</a>，按项目或全局归属读取数据库与实时任务，列表可继续按会话过滤。保留列表和详情原有的状态展示差异、100/50 条窗口及原响应字段。聊天入口 <strong>5,207 → 5,080 行</strong>，直接声明的路由 <strong>35 → 31</strong>。</p>
 <p>旧版 11 项行为用例通过，迁移后专项 16 项、相关回归 123 项通过。数据来源、回退规则、Edge 截图和复跑命令见<a href="../dev-notes/2026-11-26_29_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_CLI%E4%BB%BB%E5%8A%A1%E6%9F%A5%E8%AF%A2.html">系列 DevNote 29：CLI 任务查询</a>。</p>
 <p>后端全量 <strong>1,928 项通过（309.77 秒）</strong>，pytest 退出码 0。</p>
+<h3>2026-11-26：R3 拆分群聊黑板快照</h3>
+<p>代码 <code>e926002</code>。<a href="../backend/api/chat/blackboard.py">刷新 GET</a>与<a href="../backend/services/chat/blackboard.py">黑板快照服务</a>分离。快照以项目和会话为联合主键，两个项目的默认会话可分别保存；写库成功后才更新内存版本。旧表按原值在事务内迁移。聊天入口 <strong>5,080 → 5,033 行</strong>，直接声明的路由 <strong>31 → 30</strong>。</p>
+<p>旧版 6 项基线中 4 项通过，两个保存失败用例暴露版本提前递增；修复后专项 14 项全部通过，覆盖两种群聊模式的快照恢复、旧数据升级、迁移回滚和重试。升级与回退注意事项、刷新截图和测试流程见<a href="../dev-notes/2026-11-26_30_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E7%BE%A4%E8%81%8A%E9%BB%91%E6%9D%BF%E5%BF%AB%E7%85%A7.html">系列 DevNote 30：群聊黑板快照</a>。</p>
+<p>后端全量 <strong>1,942 项通过（297.83 秒）</strong>，pytest 退出码 0。</p>
 <hr>
 <h2 id="section-12">附：度量口径</h2>
 <ul>

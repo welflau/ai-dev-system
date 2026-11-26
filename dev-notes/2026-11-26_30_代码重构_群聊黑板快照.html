@@ -1,0 +1,102 @@
+<!doctype html>
+<!-- 由 scripts/docs-html/export.mjs 生成，请编辑 Markdown 原稿。 -->
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>代码重构：群聊刷新能否读回刚刚保存的黑板？ · ADS 文档</title><link rel="stylesheet" href="../docs/assets/refactor-docs/reader.css"></head>
+<body><nav class="bar" aria-label="主导航"><b>ADS · 开发文档</b><a href="../docs/%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E6%96%87%E6%A1%A3%E7%B4%A2%E5%BC%95.html">系列索引</a></nav>
+<main><header><p class="meta">开发笔记 · DevNote · <a href="2026-11-26_30_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E7%BE%A4%E8%81%8A%E9%BB%91%E6%9D%BF%E5%BF%AB%E7%85%A7.md">Markdown 原稿</a></p>
+<h1>代码重构：群聊刷新能否读回刚刚保存的黑板？</h1></header><details><summary>本页目录（5 节）</summary><ol><li><a href="#section-1">刷新前后看到了什么</a></li><li><a href="#section-2">拆出了什么</a></li><li><a href="#section-3">旧库如何升级</a></li><li><a href="#section-4">测试证据</a></li><li><a href="#section-5">如何复跑</a></li></ol></details>
+<article><p>2026-11-26 · 代码 <code>e926002</code> · <a href="2026-11-26_29_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_CLI%E4%BB%BB%E5%8A%A1%E6%9F%A5%E8%AF%A2.html">上期：CLI 任务查询</a> · <a href="../docs/20261124_01_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84%E6%96%B9%E6%A1%88.html">重构方案</a></p>
+<p>黑板按<strong>项目和会话</strong>保存。同一项目刷新后能读回上次成功提交的快照；两个项目都使用默认会话 <code>default</code>，也各自保留一份。修复了一个容易误判保存结果的问题：原来只要开始保存，内存里的版本号就会增加，即便 SQLite 拒绝写入；现在只有数据库提交成功才更新版本。</p>
+<h2 id="section-1">刷新前后看到了什么</h2>
+<p><img src="assets/2026-11-26_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E7%BE%A4%E8%81%8A%E9%BB%91%E6%9D%BF%E5%BF%AB%E7%85%A7_%E6%88%AA%E5%9B%BE.png" alt="两次保存后分别刷新：v1 只有提案，v2 多出“采用第二张草图”的共识"></p>
+<p><a href="assets/2026-11-26_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E7%BE%A4%E8%81%8A%E9%BB%91%E6%9D%BF%E5%BF%AB%E7%85%A7_%E6%88%AA%E5%9B%BE.py">截图脚本</a>把合成的“分镜评审”黑板写入内存 SQLite。每次成功保存后，Edge 调一次真实的黑板 GET，由前端的 <code>_renderGroupBoardCard</code> 和 <code>_renderBoardSummary</code> 渲染内容。脚本断言返回的版本依次为 1、2，且新增的共识只出现在第二张卡里。并排排版用于比较两次刷新，不是整个应用的截图。</p>
+<h2 id="section-2">拆出了什么</h2>
+<p><a href="../backend/api/chat/blackboard.py">刷新路由</a>仍接收项目路径和必填的 <code>session_id</code>，响应仍是 <code>{&quot;board&quot;: ...}</code>。<a href="../backend/services/chat/blackboard.py">快照服务</a>负责创建空黑板、加载和保存。PM 与固定回合两种群聊模式复用这三个函数；这批只调整它们传给读取函数的项目参数，没有迁移模型调用、消息写入或 SSE 调度。聊天入口从 <strong>5,080 行减至 5,033 行</strong>，直接声明的路由从 <strong>31 个减至 30 个</strong>。</p>
+<div class="table-scroll"><table>
+<thead>
+<tr>
+<th>场景</th>
+<th>现在的结果</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>读取成功</td>
+<td>按项目和会话查库，并校验 JSON 内的两项归属，返回持久化的黑板。</td>
+</tr>
+<tr>
+<td>记录不存在、JSON 损坏或内容归属不符</td>
+<td>刷新接口返回 200，内容为 <code>{&quot;board&quot;: null}</code>；缺少必填会话参数仍为 422。数据库查询异常本身不会被当作空黑板。</td>
+</tr>
+<tr>
+<td>顺序保存</td>
+<td>从调用方当前版本计算下一版，序列化并写库。事务提交后才将新版本写回调用方。</td>
+</tr>
+<tr>
+<td>保存失败后重试</td>
+<td>序列化失败或 SQLite 拒写会向上报告错误，调用方的版本不变。修正后重试只增加一次。</td>
+</tr>
+</tbody>
+</table></div>
+<figure><a href="../docs/assets/refactor-docs/2026-11-26_30_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E7%BE%A4%E8%81%8A%E9%BB%91%E6%9D%BF%E5%BF%AB%E7%85%A7_%E5%9B%BE1.svg"><img src="../docs/assets/refactor-docs/2026-11-26_30_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E7%BE%A4%E8%81%8A%E9%BB%91%E6%9D%BF%E5%BF%AB%E7%85%A7_%E5%9B%BE1.svg" alt="流程图：拆出了什么"></a><figcaption>流程图：拆出了什么 · <a href="../docs/assets/refactor-docs/2026-11-26_30_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E7%BE%A4%E8%81%8A%E9%BB%91%E6%9D%BF%E5%BF%AB%E7%85%A7_%E5%9B%BE1.svg">查看原图</a></figcaption></figure>
+<h2 id="section-3">旧库如何升级</h2>
+<p>旧表只有会话主键，无法同时表示两个项目的同名会话。新库直接建联合主键；旧库在<a href="../backend/database.py">初始化数据库</a>时识别旧主键，在一个事务中重建表、按列复制记录并重建原项目索引。迁移不解析或重写历史 JSON，也不改动原版本和时间戳；已经是联合主键的库再次启动会跳过转换。已被旧版覆盖的历史内容无法从现存行还原。</p>
+<p>升级现有服务时应先停旧写入端并备份数据库。旧版本的保存语句仅以会话作为冲突条件，不能与新结构混用；若要回退旧程序，需要同时恢复升级前的数据库，并考虑升级后新增的快照。本批只在临时数据库上演练迁移，未操作开发服务的数据。</p>
+<h2 id="section-4">测试证据</h2>
+<p>在 <code>df0f0a0</code> 的独立检出先跑 6 项基线：正常的连续保存与刷新、缺失记录、损坏 JSON、缺少查询参数共 4 项通过。两个故障用例均失败：用 SQLite 触发器拒绝更新，或放入无法序列化的值，都会使内存版本提前变成 2，而期望是 1。修复前基线用时 1.27 秒。</p>
+<div class="table-scroll"><table>
+<thead>
+<tr>
+<th>检查</th>
+<th>结果</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><a href="../backend/tests/api/test_chat_blackboard.py">快照专项</a></td>
+<td><strong>14 项通过（1.08 秒）</strong>。包括上面的失败重试、两项目默认会话共存、无效历史内容、两种流式模式从保存的黑板发出 <code>board_init</code>。流测试只读前两条事件，不调用模型。</td>
+</tr>
+<tr>
+<td>迁移演练（已计入专项）</td>
+<td>连续两次从初始化入口打开数据库，原行逐列相等，旧 v7 可继续保存为 v8。另在复制时注入故障，验证原表、主键和数据仍在，再次启动能迁移成功。</td>
+</tr>
+<tr>
+<td>磁盘重新打开</td>
+<td>额外用一个临时 SQLite 文件升级旧 v4，保存为 v5 后断开、重新连接，再初始化。v5 仍能读回，项目索引存在，SQLite 完整性检查返回 <code>ok</code>。</td>
+</tr>
+<tr>
+<td>接口兼容</td>
+<td>与基线逐项比较，同路径 GET、POST 的完整 OpenAPI 定义以及 POST 请求模型一致。</td>
+</tr>
+<tr>
+<td>另一套框架版本</td>
+<td>FastAPI 0.141.0 / Starlette 0.52.1 下，黑板和上期 CLI 查询 <strong>30 项通过（1.95 秒）</strong>。</td>
+</tr>
+<tr>
+<td>后端全量</td>
+<td>独立检出中 <strong>1,942 项通过（297.83 秒）</strong>，pytest 退出码 0。较上期增加 14 项，均为本批新增用例。</td>
+</tr>
+<tr>
+<td>静态检查</td>
+<td>分层检查 542 个模块，86 条既有依赖方向违规，新增 0、解析失败 0、循环依赖组 0。改动的后端代码通过 CI 指定的 flake8 错误规则；新模块已登记到桌面打包清单，未重建安装包。</td>
+</tr>
+<tr>
+<td>HTML 离线浏览</td>
+<td>390 像素宽的 Edge 窗口中，系列索引可打开本篇并跳到重构方案；截图和流程图正常加载，页面没有横向溢出，相对链接均指向现存文件。</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="section-5">如何复跑</h2>
+<p>在包含本篇的独立检出中运行下列命令。专项和截图使用临时数据，不依赖开发服务；截图另需 Playwright 与 Edge。后端全量由<a href="../.github/workflows/ci.yml">后端 CI</a>自动收集和执行。</p>
+<pre><code class="language-powershell">Push-Location backend
+python -m pytest -p no:cacheprovider --tb=line tests/api/test_chat_blackboard.py
+python -m pytest -p no:cacheprovider --tb=line
+Pop-Location
+python scripts/check_layers.py
+python &quot;dev-notes/assets/2026-11-26_代码重构_群聊黑板快照_截图.py&quot;
+npm --prefix scripts/docs-html run build
+npm --prefix scripts/docs-html run check
+</code></pre>
+<p>本次修复保证一次顺序保存成功后，内存与数据库的版本一致。两个并发请求从同一旧版本开始各自修改时，仍按最后一次写入保存；版本号不是并发冲突检测器。</p>
+<p>下一批建议拆<a href="../backend/api/chat/__init__.py">群聊的话题归档、查找和恢复</a>。基线应验证空话题不归档、第九个分支进入时淘汰最早一个、标题精确匹配优先于相似匹配（阈值 0.5），以及恢复后各分区与归档列表的内容。这些用例无需数据库或模型。</p>
+</article><nav class="adjacent" aria-label="相邻文档"><a href="2026-11-26_29_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_CLI%E4%BB%BB%E5%8A%A1%E6%9F%A5%E8%AF%A2.html">上一篇：代码重构：CLI 任务列表和详情如何读取实时进度与历史记录</a></nav></main></body></html>

@@ -99,4 +99,5 @@ Pop-Location
 </code></pre>
 <p><a href="../.github/workflows/ci.yml">后端 CI</a>的全量 pytest 自动收集本批用例。文档在已安装导出依赖的仓库根目录使用 <code>npm --prefix scripts/docs-html run build</code> 生成 HTML，使用 <code>npm --prefix scripts/docs-html run check</code> 检查同步；<a href="../.github/workflows/docs-html.yml">文档 CI</a>会在对应推送和 PR 上执行检查。</p>
 <p>下一批建议拆群聊黑板的状态读取和持久化。<a href="../backend/api/chat/__init__.py">聊天入口</a>里的 <code>_load_blackboard</code> 将记录缺失和 JSON 解析失败都返回为 <code>None</code>；<code>_save_blackboard</code> 在写库前先递增传入快照的版本。先用测试记录这两种读取结果、版本在写入成功和失败时的变化，以及项目和会话归属，再迁移存取函数。流式生成流程单独处理。</p>
-</article><nav class="adjacent" aria-label="相邻文档"><a href="2026-11-26_28_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E6%89%B9%E9%87%8F%E6%B8%85%E7%A9%BA%E4%BC%9A%E8%AF%9D.html">上一篇：代码重构：批量清空会话，失败时整批保留</a></nav></main></body></html>
+</article><nav class="adjacent" aria-label="相邻文档"><a href="2026-11-26_28_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E6%89%B9%E9%87%8F%E6%B8%85%E7%A9%BA%E4%BC%9A%E8%AF%9D.html">上一篇：代码重构：批量清空会话，失败时整批保留</a>
+<a href="2026-11-26_30_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E7%BE%A4%E8%81%8A%E9%BB%91%E6%9D%BF%E5%BF%AB%E7%85%A7.html">下一篇：代码重构：群聊刷新能否读回刚刚保存的黑板？</a></nav></main></body></html>
