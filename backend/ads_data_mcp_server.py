@@ -35,7 +35,7 @@ DB_PATH = os.environ.get(
 )
 
 # ADS 后端地址，用于 confirm_requirement 等需要推 SSE 的工具
-ADS_BASE_URL = os.environ.get("ADS_BASE_URL", "http://localhost:8000")
+ADS_BASE_URL = os.environ.get("ADS_BASE_URL", f"http://127.0.0.1:{os.environ.get('PORT', '8008')}")
 
 # 当前会话的项目 ID（由 llm_client 注入，避免 DeepSeek 搜索 project_id）
 ADS_PROJECT_ID = os.environ.get("ADS_PROJECT_ID", "")

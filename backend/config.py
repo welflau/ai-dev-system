@@ -6,6 +6,8 @@ import sys
 from pathlib import Path
 from dotenv import load_dotenv, dotenv_values
 
+_LAUNCH_PORT = os.environ.get("PORT")
+
 # PyInstaller 打包后：资源在 sys._MEIPASS，可写数据放 exe 旁
 _FROZEN = getattr(sys, "frozen", False)
 if _FROZEN:
@@ -31,7 +33,7 @@ ENV_PATH = (_APP_DIR if _FROZEN else BASE_DIR) / ".env"
 try:
     _dotenv = dotenv_values(str(ENV_PATH))
     for _k, _v in _dotenv.items():
-        if _v:
+        if _v and not (_k == "PORT" and _LAUNCH_PORT):
             os.environ[_k] = _v
 except Exception:
     pass
@@ -59,7 +61,7 @@ class Settings:
     # 驱动 Agent 跑 shell 的接口开放给整个局域网。确实要给其他机器访问时，
     # 在 backend/.env 里显式写 HOST=0.0.0.0（并自行保证网络环境可信）。
     HOST: str = os.getenv("HOST", "127.0.0.1")
-    PORT: int = int(os.getenv("PORT", "8000"))
+    PORT: int = int(os.getenv("PORT", "8008"))
     DEBUG: bool = os.getenv("DEBUG", "true").lower() == "true"
 
     # 额外允许的跨域来源，逗号分隔，如 http://192.168.1.10:5173。
@@ -153,7 +155,7 @@ class Settings:
     MINIMAX_H3_QUEUE_WAIT_TIMEOUT: float = float(os.getenv("MINIMAX_H3_QUEUE_WAIT_TIMEOUT", "900"))  # 排队超时→blocked
 
     # VideoClaw sidecar（独立进程，REST + SSE；见 plugins/videoclaw/）
-    # 8100 避开 ADS 自身的 8000；ENABLED=false 时插件直接判 env_missing → blocked。
+    # 8100 避开 ADS 自身的 8008；ENABLED=false 时插件直接判 env_missing → blocked。
     # 视频生成是分钟级长任务，超时不能复用 LLM_TIMEOUT(120s)。
     VIDEOCLAW_BASE_URL: str = os.getenv("VIDEOCLAW_BASE_URL", "http://127.0.0.1:8100")
     VIDEOCLAW_TIMEOUT: int = int(os.getenv("VIDEOCLAW_TIMEOUT", "600"))

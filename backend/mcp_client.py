@@ -32,6 +32,8 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+from config import settings
+
 logger = logging.getLogger("mcp_client")
 
 _CONFIG_PATH = Path(__file__).parent / "mcp_servers.json"
@@ -197,7 +199,7 @@ _SNIFFED_MCP_CACHE: Dict[str, Dict[str, Any]] = {}
 
 
 def _collect_candidate_mcp_ports(repo_path: str) -> List[int]:
-    """收集项目可能挂载 /mcp 端点的本机开发端口列表（排除 ADS 自身 8000 端口）。"""
+    """收集项目可能挂载 /mcp 端点的本机开发端口列表（排除 ADS 自身端口）。"""
     ports: List[int] = []
     if not repo_path:
         return ports
@@ -210,7 +212,7 @@ def _collect_candidate_mcp_ports(repo_path: str) -> List[int]:
         info = _detect_launch_entries(root)
         for entry in info.get("launch_entries") or []:
             p = int(entry.get("port") or 0)
-            if p > 0 and p != 8000 and p not in ports:
+            if p > 0 and p != settings.PORT and p not in ports:
                 ports.append(p)
     except Exception as e:
         logger.debug("提取项目 launch_entries 端口失败: %s", e)
@@ -240,7 +242,7 @@ def _collect_candidate_mcp_ports(repo_path: str) -> List[int]:
             txt = fp.read_text(encoding="utf-8", errors="replace")[:16000]
             for m in re.finditer(r"https?://(?:127\.0\.0\.1|localhost):(\d{2,5})(?:/mcp\b)?", txt):
                 p = int(m.group(1))
-                if p > 0 and p != 8000 and p not in ports:
+                if p > 0 and p != settings.PORT and p not in ports:
                     ports.append(p)
         except OSError:
             continue

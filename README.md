@@ -174,7 +174,7 @@ pip install pywebview pystray
 python desktop.py
 ```
 
-启动后自动弹出原生窗口，系统托盘常驻，支持最小化到后台。桌面版后端端口 **18000**（与开发服务 8000 不冲突）。
+启动后自动弹出原生窗口，系统托盘常驻，支持最小化到后台。桌面版后端端口 **18000**（与源码服务 **8008** 分开）。
 
 ### 打包为 exe
 
@@ -250,7 +250,7 @@ cd backend
 python main.py
 ```
 
-访问 **http://localhost:8000**
+默认访问 **http://127.0.0.1:8008/app**。如已有配置仍指定旧端口，可从仓库根目录运行 `python start_server.py --port 8008`（Windows 也可运行 `start-backend.bat --port 8008`），显式覆盖服务端口。
 
 > 服务默认只监听 `127.0.0.1`。接口没有鉴权，需要让局域网内其他机器访问时，在 `backend/.env` 里显式设置 `HOST=0.0.0.0`，并确认所在网络可信。
 

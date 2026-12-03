@@ -111,9 +111,9 @@ python main.py
 不要用 `uvicorn main:app --reload`：reload 模式在 Windows 下有路径污染问题，代码改动可能不生效（见 README「启动」一节）。服务默认只监听 `127.0.0.1`，需要对外时在 `backend/.env` 里设置 `HOST=0.0.0.0`。
 
 ### 访问系统
-- 前端界面：http://localhost:8000/app
-- API 文档：http://localhost:8000/docs
-- 健康检查：http://localhost:8000/api/health
+- 前端界面：http://127.0.0.1:8008/app
+- API 文档：http://127.0.0.1:8008/docs
+- 健康检查：http://127.0.0.1:8008/api/health
 
 ### 运行测试
 ```bash
@@ -232,7 +232,7 @@ DeployAgent → 部署配置（Dockerfile + docker-compose + CI/CD + Nginx）
 | GET | /tools | 查看已注册的开发工具 |
 | GET | /app | 前端主页面 |
 
-完整接口文档访问：http://localhost:8000/docs
+完整接口文档访问：http://127.0.0.1:8008/docs
 
 ## 前端页面
 

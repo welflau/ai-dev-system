@@ -28,7 +28,7 @@ if sys.platform == "win32":
     sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8", errors="replace")
     sys.stderr = io.TextIOWrapper(sys.stderr.buffer, encoding="utf-8", errors="replace")
 
-API_BASE = os.environ.get("AIDCS_API", "http://localhost:8000/api")
+API_BASE = os.environ.get("AIDCS_API", f"http://127.0.0.1:{os.environ.get('PORT', '8008')}/api")
 
 
 def _get(path: str) -> dict:
@@ -197,7 +197,7 @@ def cmd_start(_):
         stderr=subprocess.STDOUT,
     )
     print("后台已启动，日志: backend/server.log")
-    print("访问: http://localhost:8000/app")
+    print("访问: 查看启动日志中的工作台地址（默认 http://127.0.0.1:8008/app）")
 
 
 # ── 主入口 ────────────────────────────────────────────────
