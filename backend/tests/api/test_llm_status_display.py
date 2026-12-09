@@ -12,7 +12,6 @@ import asyncio
 from types import SimpleNamespace
 
 import pytest
-from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from llm_client import llm_client
@@ -33,15 +32,8 @@ def app_client(monkeypatch, tmp_path):
         "LLM_CLI_CMD=codebuddy\n",
         encoding="utf-8",
     )
-    app = FastAPI()
-    # 只挂需要的端点，避免把整个 main 的 lifespan 拉起来
-    from fastapi.routing import APIRoute
-    for route in main_mod.app.routes:
-        if isinstance(route, APIRoute) and route.path in (
-            "/api/llm/status", "/api/llm/config",
-        ):
-            app.router.routes.append(route)
-    return TestClient(app), tmp_path
+    # 不进入 TestClient 上下文，不启动 lifespan；请求走主应用实际挂载的路由。
+    return TestClient(main_mod.app), tmp_path
 
 
 def _snapshot():

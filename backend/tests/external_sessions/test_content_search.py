@@ -1,6 +1,8 @@
 """外部会话搜索要能命中消息正文，不能只看标题。"""
 import json
 import sqlite3
+
+import pytest
 from pathlib import Path
 
 from external_sessions.base import contains_query, match_snippet
@@ -112,3 +114,23 @@ def test_codebuddy_and_claude_search_message_body(tmp_path: Path):
     hit = cl.list_sessions(["F:/demo"], query="RefactorInputVector")
     assert [s.id for s in hit] == ["s2"]
     assert "RefactorInputVector" in hit[0].extra["match_snippet"]
+
+
+@pytest.mark.parametrize(("provider_class", "event"), [
+    (ClaudeProvider, {"type": "user", "message": {"content": "still searchable"}}),
+    (CodeBuddyProvider, {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "still searchable"}]}),
+])
+def test_invalid_records_do_not_hide_later_messages(tmp_path, provider_class, event):
+    folder = tmp_path / "projects" / "demo"
+    folder.mkdir(parents=True)
+    junk = b"null\n[]\n{bad}\n\xff\n"
+    valid = json.dumps(dict(event, cwd="F:/demo")).encode()
+    (folder / "s1.jsonl").write_bytes(junk + valid + b"\n" + junk + valid)
+    (tmp_path / "history.jsonl").write_bytes(junk + b'{"display":"Saved title","sessionId":"s1"}')
+    provider = provider_class(tmp_path)
+    hit, = provider.list_sessions(["F:/demo"], query="searchable")
+    assert hit.id == "s1"
+    if provider_class is ClaudeProvider:
+        assert hit.title == "Saved title"
+    detail = provider.get_session(hit.id, candidate_roots=["F:/demo"])
+    assert [m.content for m in detail.messages] == ["still searchable"] * 2

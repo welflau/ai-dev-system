@@ -80,7 +80,7 @@ def test_counts_and_total(tmp_db):
             for _ in range(n):
                 await agt.record_task(kind="video", provider="minimax_h3", status=st)
         c = await agt.counts()
-        assert c == {"waiting": 2, "running": 3, "done": 4, "failed": 1}
+        assert c == {"waiting": 2, "running": 3, "done": 4, "failed": 1, "tracking_lost": 0}
         assert await agt.total() == 10
     _scenario(tmp_db, body)
 
@@ -117,7 +117,7 @@ def test_record_failure_is_silent(tmp_db, monkeypatch):
         tid = await agt.record_task(kind="image", provider="lightai")
         assert tid == ""
         assert await agt.update_task("whatever", status="done") is False
-        assert await agt.counts() == {"waiting": 0, "running": 0, "done": 0, "failed": 0}
+        assert await agt.counts() == {"waiting": 0, "running": 0, "done": 0, "failed": 0, "tracking_lost": 0}
     _scenario(tmp_db, body)
 
 
@@ -129,20 +129,20 @@ def test_api_list_and_summary(tmp_db):
     app.include_router(router)
 
     async def body():
-        for st in ("waiting", "running", "done"):
+        for st in ("waiting", "running", "done", "tracking_lost"):
             await agt.record_task(kind="video", provider="minimax_h3", status=st,
                                   prompt="cat video")
         async with AsyncClient(transport=ASGITransport(app), base_url="http://test") as client:
             d = (await client.get("/api/ai-gen-tasks")).json()
-            assert d["total"] == 3 and d["active"] == 2
-            assert d["counts"] == {"waiting": 1, "running": 1, "done": 1, "failed": 0}
-            assert len(d["tasks"]) == 3
+            assert d["total"] == 4 and d["active"] == 2
+            assert d["counts"] == {"waiting": 1, "running": 1, "done": 1, "failed": 0, "tracking_lost": 1}
+            assert len(d["tasks"]) == 4
             assert d["tasks"][0]["prompt"] == "cat video"
             s = (await client.get("/api/ai-gen-tasks/summary")).json()
-            assert s["total"] == 3 and s["done"] == 1
+            assert s["total"] == 4 and s["done"] == 1 and s["tracking_lost"] == 1
             assert "tasks" not in s
             d2 = (await client.get("/api/ai-gen-tasks?limit=1")).json()
-            assert len(d2["tasks"]) == 1 and d2["total"] == 3
+            assert len(d2["tasks"]) == 1 and d2["total"] == 4
     _scenario(tmp_db, body)
 
 

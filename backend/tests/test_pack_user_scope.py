@@ -100,3 +100,19 @@ def test_install_packs_user_scope(fake_home):
     results = pi.install_packs(["git-workflow", "code-quality"], "", {}, scope="user")
     assert len(results) == 2
     assert all(r["success"] and r["scope"] == "user" for r in results), results
+
+def test_malformed_local_settings_is_preserved_and_other_files_install(tmp_path, monkeypatch):
+    pack = tmp_path / "packs" / "review"
+    (pack / "claude").mkdir(parents=True)
+    (pack / "pack.json").write_text('{"targets":["claude"]}', encoding="utf8")
+    (pack / "claude" / "settings.json").write_text('{"theme":"new"}', encoding="utf8")
+    (pack / "claude" / "note.md").write_text("installed", encoding="utf8")
+    monkeypatch.setattr(pi, "_PACKS_DIR", pack.parent)
+    project = tmp_path / "project"
+    dest = project / ".claude" / "packs" / "review"
+    dest.mkdir(parents=True)
+    (dest / "settings.json").write_text("{unfinished", encoding="utf8")
+    result = pi.install_pack("review", str(project))
+    assert (dest / "settings.json").read_text("utf8") == "{unfinished"
+    assert result["errors"] and "settings.json" in result["errors"][0]
+    assert (dest / "note.md").read_text("utf8") == "installed"

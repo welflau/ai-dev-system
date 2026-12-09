@@ -302,3 +302,10 @@ def test_generate_video_poll_timeout(_enabled, monkeypatch, _no_sleep):
     with pytest.raises(cv.CloudVideoError, match="轮询超时") as e:
         _run(cv.generate_video(prompt="x"))
     assert "T5" in str(e.value)     # 保留 task_id 供后续自行查
+def test_kling_multi_ref_request_has_primary_image_and_sound():
+    from cloud_video.lightai import _build_payload
+    refs = ["https://example.invalid/frodo.png", "https://example.invalid/ring.png"]
+    req = _build_payload({"engine": "kling", "prompt": "旁白", "ref_images": refs, "sound": True})
+    assert req["api_name"] == "image_to_video"
+    body = req["task_query"]["json"]
+    assert body["image"] == refs[0] and body["image_list"] == refs and body["sound"] == "on"

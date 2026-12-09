@@ -20,14 +20,11 @@ def test_redispatch_at_skill_write(tmp_path, monkeypatch, outcome, host):
         await update("tickets", {"active_run_id": "A"}, "id = ?", (TICKET_ID,))
         writes = []
 
-        async def redispatch_first(table, changes, where, params=()):
-            if table == "tickets" and "result" in changes and not writes:
-                # B 接单后的状态与 A 相同；在 A 的真实 SQL 执行前安排 B 赢得写入权。
-                await update("tickets", {"active_run_id": "B", "result": "B 的进度",
-                                         "diagnosis": "B 的诊断"}, "id = ?", (TICKET_ID,))
-                writes.append(True)
-            return await update(table, changes, where, params)
-        monkeypatch.setattr(db, "update", redispatch_first)
+        from .transaction_race import before_next_transaction
+        async def redispatch_first():
+            await update("tickets", {"active_run_id":"B","result":"B 的进度","diagnosis":"B 的诊断"}, "id=?", (TICKET_ID,))
+            writes.append(True)
+        before_next_transaction(monkeypatch, db, redispatch_first)
 
         applied = await _call_via_dispatcher(orch, skill_result(outcome), agent_name=host, run_id="A")
         row = await db.fetch_one("SELECT status,result,diagnosis,active_run_id FROM tickets WHERE id=?",

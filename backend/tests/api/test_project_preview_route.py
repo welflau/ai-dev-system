@@ -48,7 +48,7 @@ async def test_builtin_fallback_environment_uses_its_own_page(monkeypatch):
         response = await client.get("/api/projects/example/preview")
     assert response.status_code == 200
     assert response.json() == {
-        "preview_url": "http://localhost:18003/api/projects/example/preview/test/index.html",
+        "preview_url": "/api/projects/example/preview/test/index.html",
         "port": 18003, "env": "test",
     }
 
@@ -69,7 +69,7 @@ async def test_builtin_lookup_returns_the_deployed_page(tmp_path, monkeypatch):
     monkeypatch.setattr(DeployAgent, "_preview_servers", {})
 
     deployed = await DeployAgent.deploy_env(project_id, "dev", branch="fixture")
-    assert deployed == f"http://localhost:18541/api/projects/{project_id}/preview/dev/index.html"
+    assert deployed == f"/api/projects/{project_id}/preview/dev/index.html"
     assert db.insert.await_args.args[1]["url"] == deployed
     db.fetch_one.return_value = {"id": project_id}
     async with http() as client:

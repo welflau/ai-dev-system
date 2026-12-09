@@ -51,13 +51,8 @@ def test_new_dispatch_owns_same_status(tmp_path, monkeypatch, timing):
                     await redispatch()
             env.orch._handle_git_files = git
         else:
-            update = env.db.update
-
-            async def concurrent_update(table, changes, where, params=()):
-                if table == "tickets" and "result" in changes and changes["result"] != "keep" and b is None:
-                    await redispatch()
-                return await update(table, changes, where, params)
-            monkeypatch.setattr(env.db, "update", concurrent_update)
+            from .transaction_race import before_next_transaction
+            before_next_transaction(monkeypatch, env.db, redispatch)
             if timing == "error-update":
                 a.result["status"] = "error"
 
@@ -68,8 +63,33 @@ def test_new_dispatch_owns_same_status(tmp_path, monkeypatch, timing):
         assert env.calls["cp_boundary"] == env.calls["diagnose"] == []
         assert await handle_result(b) is None
         assert json.loads((await _ticket(env))["result"])["message"] == "B"
+        records = await env.db.fetch_all(
+            "SELECT action,detail FROM ticket_logs WHERE ticket_id=? ORDER BY rowid", (TICKET_ID,))
+        assert [(d["dispatch_run_id"], d["task_action"]) for r in records if r["action"] == "assign"
+                for d in [json.loads(r["detail"])]] == [(a.run_id, "develop"), (b.run_id, "develop")]
+        assert [json.loads(r["detail"])["dispatch_run_id"] for r in records if r["action"] == "complete"] == [b.run_id]
         assert len(env.calls["cp_boundary"]) == 1
     _run(body, tmp_path, monkeypatch)
+
+
+def test_concurrent_model_calls_keep_dispatch_identity():
+    from llm.context import _LLMContext, conversation_run, dispatch_scope
+
+    async def worker(ticket, rid):
+        ctx = _LLMContext()
+        ctx.project_id, ctx.ticket_id, ctx.agent_type, ctx.action = "p", ticket, "SkillAgent", "skill_test"
+        assert conversation_run(ctx) is None
+        with dispatch_scope("p", ticket, "SkillAgent", "skill_test", rid):
+            await asyncio.sleep(0)
+            assert conversation_run(ctx) == rid
+            ctx.action = "different-action"
+            assert conversation_run(ctx) is None
+            ctx.action = "skill_test"
+        assert conversation_run(ctx) is None
+
+    async def both():
+        await asyncio.gather(worker("ticket1", "r1"), worker("ticket2", "r2"))
+    asyncio.run(both())
 
 
 def test_legacy_ticket_survives_migration_and_restart(tmp_path):

@@ -67,6 +67,24 @@ def run(coro):
     return json.loads(asyncio.run(coro))
 
 
+def test_h3_mcp_trial_and_batch_preserve_media_without_lightai_defaults(tmp_path, monkeypatch):
+    mod = load_server(SKILL_REPO=str(tmp_path), SKILL_TOOLS="gen_video,gen_video_batch")
+
+    async def capture(name, args):
+        return json.dumps(args)
+
+    monkeypatch.setattr(mod, "_run_backend_action", capture)
+    trial = run(mod.gen_video("shot", "clip01.mp4", backend="minimax_h3",
+                              ref_images='["role.png"]', ref_audio='["voice.wav"]'))
+    assert trial["ref_audio"] == ["voice.wav"] and trial["ref_images"] == ["role.png"]
+    assert "engine" not in trial and "sound" not in trial
+    clip = {"filename": "clip02.mp4", "prompt": "shot", "ref_audio": ["voice.wav"], "ref_images": ["role.png"]}
+    batch = run(mod.gen_video_batch(json.dumps([clip]), backend="minimax_h3", resolution="768p",
+                                    allow_cost_unlock=True))
+    assert batch["clips"] == [clip] and batch["backend"] == trial["backend"]
+    assert batch["allow_cost_unlock"] and "sound" not in batch
+
+
 # ════════════════════ write_output ════════════════════
 
 def test_write_lands_in_output_root(env):

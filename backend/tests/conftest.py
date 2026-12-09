@@ -35,7 +35,7 @@ def isolate_builtin_skills(request, tmp_path_factory, monkeypatch):
         yield
         return
 
-    import skills.executable_loader as loader
+    import repositories.workflow_catalog as loader
     empty = tmp_path_factory.mktemp("empty_builtin_skills")
     monkeypatch.setattr(loader, "_BUILTIN_ROOT", empty)
     yield

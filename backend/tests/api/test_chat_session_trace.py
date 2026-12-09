@@ -109,3 +109,37 @@ async def test_reused_turn_in_same_project_keeps_messages_without_guessing_calls
     art = next(t for t in r.json()["turns"] if t["turn_id"] == "art")
     assert [m["id"] for m in art["messages"]] == ["msg-1", "msg-2"]
     assert art["llm_calls"] == art["tool_calls"] == [] and art["session_end"] is None
+
+
+async def test_info_counts_latest_user_turn_and_keeps_media_and_usage_in_scope(sample):
+    client, conn = sample
+    await conn.executescript("""
+        INSERT INTO projects VALUES ('alpha', 'F:/work/demo');
+        UPDATE chat_messages SET llm_model='demo-model', api_format='cli', cli_type='cursor' WHERE id='msg-2';
+        UPDATE chat_messages SET created_at='09:07' WHERE id='msg-3';
+        INSERT INTO ai_gen_tasks VALUES
+            ('owned','alpha','draft','image','lightai','gemini','running','09:00','not in summary'),
+            ('other-owner','beta','draft','image','lightai','gemini','done','09:01',''),
+            ('other-session','alpha','empty','video','lightai','','done','09:02',''),
+            ('global-owned',NULL,'global','video','lightai','kling','failed','09:03','');
+        PRAGMA query_only=ON;
+    """)
+    response = await client.get(PROJECT + "/draft/info")
+    assert response.status_code == 200
+    data = response.json()
+    assert (data["title"], data["directory"], data["model"], data["transport"]) == (
+        "分镜讨论", "F:/work/demo", "demo-model", "cursor")
+    assert data["context"] == {"messages": 4, "turns": 2, "last_input_tokens": 30}
+    assert data["usage"]["turn"] == {"calls": 0, "input_tokens": None, "output_tokens": None, "estimated_cost_usd": None}
+    assert data["usage"]["session"]["input_tokens"] == 150
+    assert data["usage"]["session"]["output_tokens"] == 20
+    assert data["media"] == [{"id": "owned", "kind": "image", "provider": "lightai", "engine": "gemini", "status": "running"}]
+    assert (await client.get(GLOBAL + "/draft/info")).status_code == 404
+    assert (await client.get(PROJECT + "/global/info")).status_code == 404
+    global_info = (await client.get(GLOBAL + "/global/info")).json()
+    assert global_info["usage"]["turn"]["input_tokens"] == 10
+    assert global_info["usage"]["session"]["estimated_cost_usd"] is None
+    assert [task["id"] for task in global_info["media"]] == ["global-owned"]
+    empty = (await client.get(GLOBAL + "/g-empty/info")).json()
+    assert empty["context"] == {"messages": 0, "turns": 0, "last_input_tokens": None}
+    assert empty["usage"]["session"]["input_tokens"] is None

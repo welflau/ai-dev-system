@@ -1,9 +1,11 @@
 """通过 ASGI 验证全局保存；客户端、配置、项目和用户目录均为测试专用。"""
 import json
+import runpy
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
+import dotenv
 import pytest
 from fastapi.testclient import TestClient
 
@@ -29,6 +31,7 @@ def editor(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "settings", settings)
     monkeypatch.setattr(main, "settings", settings)
     monkeypatch.setattr(llm, "llm_client", runtime)
+    monkeypatch.setattr(llm, "_agent_clients", {"Demo": object()})
     monkeypatch.setattr(database, "db", SimpleNamespace(fetch_all=query))
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
     file = tmp_path / ".env"
@@ -67,6 +70,33 @@ def test_api_to_cli_and_back(editor):
     assert values["LLM_BASE_URL"] == "https://example.invalid" and values["LLM_MAX_RETRIES"] == "4"
     assert values["LIGHTAI_IMAGE_TIMEOUT"] == "300" and e.settings.LIGHTAI_IMAGE_ENGINE == "gemini"
     e.query.assert_not_awaited()
+
+
+def test_switch_to_agy_does_not_reuse_another_cli_command_or_model(editor):
+    e = editor
+    assert e.http.post(URL, json={"api_format": "cli", "cli_type": "agy"}).status_code == 200
+    assert (e.client.cli_type, e.client.cli_cmd, e.client.cli_model) == ("agy", "agy", "")
+    values = stored(e)
+    assert values["LLM_CLI_CMD"] == "agy" and values["LLM_CLI_MODEL"] == ""
+    assert e.http.get("/api/llm/status").json()["display_model"] == "agy 默认模型"
+    assert not llm._agent_clients
+
+
+@pytest.mark.parametrize("command,saved_model", [("codebuddy", "deepseek-old"), ("agy", "")])
+def test_startup_recovers_agy_default_from_legacy_settings(monkeypatch, command, saved_model):
+    for key, val in {"LLM_CLI_TYPE": "codebuddy", "LLM_CLI_CMD": "codebuddy",
+                     "LLM_CLI_MODEL": "deepseek-old", "LLM_API_FORMAT": "cli"}.items():
+        monkeypatch.setenv(key, val)
+    monkeypatch.setattr(dotenv, "load_dotenv", lambda *a, **k: False)
+    monkeypatch.setattr(dotenv, "dotenv_values", lambda *a, **k: {
+        "LLM_CLI_TYPE": "agy", "LLM_CLI_CMD": command, "LLM_CLI_MODEL": saved_model,
+    })
+    settings = runpy.run_path(config.__file__)["settings"]
+    monkeypatch.setattr(llm, "settings", settings)
+    active = llm.LLMClient()
+    assert active.is_configured
+    assert active.cli_cmd == "agy" and active.cli_model == ""
+    assert active.config_snapshot.display_model == "agy 默认模型"
 
 
 @pytest.mark.parametrize("reason", ["invalid-number", "write-denied"])

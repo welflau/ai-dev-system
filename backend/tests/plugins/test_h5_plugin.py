@@ -36,6 +36,27 @@ def test_h5_typecheck_skill_is_loadable():
     assert "typecheck_log.json" in skill.output_globs
 
 
+@pytest.mark.asyncio
+async def test_static_project_checks_real_scripts_without_a_build(tmp_path):
+    from plugins.h5.actions.h5_typecheck import H5TypecheckAction
+    from plugins.h5.actions.static_site import static_scripts
+    import shutil
+    if not shutil.which("node"):
+        pytest.skip("requires Node.js")
+    (tmp_path / "package.json").write_text('{"scripts":{"test":"node --test"}}')
+    (tmp_path / "index.html").write_text('<script src="app.js"></script>')
+    script = tmp_path / "app.js"
+    script.write_text("const broken = ;")
+    action = H5TypecheckAction()
+    failure = await action.run({"repo_path": str(tmp_path)})
+    assert not failure.success and failure.data["errors"][0]["file"] == "app.js"
+    script.write_text("const fixed = 1;")
+    passed = await action.run({"repo_path": str(tmp_path)})
+    assert passed.success and passed.data["validation"] == "javascript_syntax"
+    (tmp_path / "package.json").write_text('{"scripts":{"build":"vite build"}}')
+    assert static_scripts(tmp_path) is None
+
+
 def test_h5_typecheck_skill_is_discoverable():
     found = {wf.skill_id: wf for wf in discover_workflow_skills()}
     assert "h5-typecheck" in found
@@ -43,6 +64,22 @@ def test_h5_typecheck_skill_is_discoverable():
     assert wf.stage_id == "h5_typecheck"
     assert "typecheck_log" in wf.produce_kinds
     assert wf.required_traits == {"any_of": ["framework:phaser"]}
+
+
+@pytest.mark.asyncio
+async def test_canvas_ticket_cannot_pass_on_a_static_placeholder(tmp_path, monkeypatch):
+    from plugins.h5.actions import h5_playtest
+    from unittest.mock import AsyncMock
+    (tmp_path / "index.html").write_text("<html><h1>placeholder</h1></html>")
+    browse = AsyncMock(return_value={"has_canvas": False, "errors": []})
+    monkeypatch.setattr(h5_playtest, "browse_and_collect", browse)
+    result = await h5_playtest.H5PlaytestAction().run({
+        "repo_path": str(tmp_path), "traits": ["platform:web", "category:game"],
+        "ticket_description": "交付 Canvas 应用",
+    })
+    assert not result.success and result.data["status"] == "playtest_failed"
+    assert result.data["errors"][0]["source"] == "canvas"
+    assert browse.await_args.args[0].startswith("http://127.0.0.1:")
 
 
 def test_compose_sop_does_not_duplicate_h5_typecheck():
@@ -352,7 +389,7 @@ def test_resolve_tsc_cmd_npx_uses_typescript_package(tmp_path):
         assert "typescript" in cmd
 
 
-def test_reflection_builds_h5_failure_signal(monkeypatch):
+def test_reflection_builds_h5_failure_signal():
     from actions.reflection import ReflectionAction
 
     seen_prompts = []
@@ -361,8 +398,8 @@ def test_reflection_builds_h5_failure_signal(monkeypatch):
         seen_prompts.append(messages[-1]["content"])
         return '{"root_cause":"tsc 报错 TS2345","strategy_change":"颜色传 number","specific_changes":["改 levelBuilder.ts"],"confidence":0.9}'
 
-    monkeypatch.setattr("actions.reflection.llm_client.chat", fake_chat)
-    res = asyncio.run(ReflectionAction().run({
+    from types import SimpleNamespace
+    res = asyncio.run(ReflectionAction(llm_client=SimpleNamespace(chat=fake_chat)).run({
         "ticket_description": "搭建关卡",
         "failure_type": "h5_typecheck_failed",
         "compile_errors": [{"file": "src/level/levelBuilder.ts", "line": 98, "column": 7, "code": "TS2345", "msg": "Argument of type string is not assignable to number"}],
@@ -498,6 +535,7 @@ async def test_h5_acceptance_evidence_provider():
     ev = await build_plugin_acceptance_evidence(ctx)
     assert ev is not None
     assert "H5 / Phaser 插件自动化验收证据" in ev["evidence_markdown"]
+    assert "没有本轮实际试玩通过记录" in ev["evidence_markdown"] and "已通过" not in ev["evidence_markdown"]
     assert "src/level/levelBuilder.ts" in ev["evidence_markdown"]
     assert len(ev["extra_check_items"]) >= 2
     assert "严禁因为无法直接用工具读取本地截图文件而判 0 分" in ev["acceptance_rules"]
@@ -508,4 +546,31 @@ async def test_h5_acceptance_evidence_provider():
 
 
 
+
+def test_flat_coordinate_fix_requires_exact_test_diagnostic(tmp_path):
+    from plugins.h5.reflection import apply_deterministic_fixes
+    src = "const p = [car.position.x, car.position.z, scene.position.z];\n"
+    shape = "Property 'position' does not exist on type '{ x: number; z: number; }'."
+    errs = [{"file": "drive.test.ts", "code": "TS2339", "line": 1, "column": i+1, "msg": shape}
+            for i in (src.index("position"),src.index("position",src.index("position")+1))]
+    fix = lambda errors, path: apply_deterministic_fixes("h5_typecheck_failed", str(tmp_path),
+                                  [{**e, "file": path} for e in errors], {path: src})
+    assert fix(errs, "drive.test.ts") == {"drive.test.ts": "const p = [car.x, car.z, scene.position.z];\n"}
+    assert not fix(errs, "drive.ts")
+    assert not fix([{**errs[0], "msg": shape.replace("x: number", "x: string")}], "drive.test.ts")
+
+
+@pytest.mark.asyncio
+async def test_h5_review_includes_earlier_ticket_writes_but_not_deleted_or_private_paths(tmp_path):
+    from plugins.h5.acceptance import _ticket_sources
+    from unittest.mock import AsyncMock
+    (tmp_path / "race").mkdir()
+    (tmp_path / "index.html").write_text("<main>new entry</main>")
+    (tmp_path / "race/view.ts").write_text("export const camera = 1")
+    fake = AsyncMock()
+    names = ["race/missing.ts","race/view.ts","../outside.ts","node_modules/lib.js","index.html","index.html"]
+    fake.fetch_all.return_value = [{"command": "写入文件: " + name} for name in names]
+    result = await _ticket_sources(fake, "proj", "ticket", tmp_path)
+    assert set(result) == {"index.html","race/view.ts"} and result["index.html"]=="<main>new entry</main>"
+    assert fake.fetch_all.await_args.args[1] == ("proj","ticket")
 

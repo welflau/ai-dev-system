@@ -9,6 +9,7 @@ import pytest_asyncio
 import database
 import llm_client as llm
 import main
+from services.chat.message_recording import snapshot_model
 
 
 @pytest_asyncio.fixture
@@ -68,6 +69,28 @@ async def test_save_update_and_restore_inheritance(editor):
     assert "Demo" not in llm._agent_clients and llm._agent_clients["Other"] is other
     assert await llm.get_effective_llm_client() is llm.llm_client
     assert await db.fetch_one("SELECT id FROM agent_llm_config WHERE agent_type='Demo'") is None
+
+
+@pytest.mark.asyncio
+async def test_agy_agent_can_use_cli_defaults_independently_of_global_provider(editor):
+    client, _ = editor
+    assert (await client.post(URL, json={"api_format": "cli", "cli_type": "agy"})).status_code == 200
+    effective = await llm.get_effective_llm_client()
+    assert (effective.cli_type, effective.cli_cmd, effective.cli_model) == ("agy", "agy", "")
+    assert llm.llm_client.cli_cmd == "demo-cli"
+
+
+@pytest.mark.asyncio
+async def test_legacy_agy_override_uses_agy_and_records_its_default_model(editor):
+    client, db = editor
+    assert (await client.post(URL, json={"api_format": "cli", "cli_type": "agy"})).status_code == 200
+    await db.execute("UPDATE agent_llm_config SET cli_cmd=?, cli_model=? WHERE agent_type='Demo'",
+                     ("codebuddy", "deepseek-old"))
+    effective = await llm.get_effective_llm_client()
+    assert effective.is_configured and effective.cli_cmd == "agy" and effective.cli_model == ""
+    assert await snapshot_model("assistant") == {
+        "api_format": "cli", "cli_type": "agy", "llm_model": "agy 默认模型",
+    }
 
 
 @pytest.mark.asyncio

@@ -452,6 +452,40 @@ def test_execute_result_shape(tmp_path, monkeypatch):
     _run(body, tmp_path)
 
 
+def test_trial_requires_registered_nonempty_clip(tmp_path, monkeypatch):
+    async def body(db, repo):
+        from skills import runner as runner_mod
+        outputs = []
+        async def partial(self, ctx, on_tool=None):
+            return SkillRunResult(status="partial", outputs=outputs, rounds=1, message="ended")
+        monkeypatch.setattr(runner_mod.SkillRunner, "is_available", lambda self, ctx: _true())
+        monkeypatch.setattr(runner_mod.SkillRunner, "execute", partial)
+        from skills.executable_loader import ExecutableSkill
+        monkeypatch.setattr("skills.executable_loader.load_executable_skill",
+                            lambda sid, repo_path="": ExecutableSkill(
+                                skill_id=sid, name=sid, description="", body="", source_path=Path("SKILL.md")))
+        ctx = {"project_id": PROJECT_ID, "ticket_id": TICKET_ID,
+               "repo_path": str(repo), "requirement_id": REQ_ID, "sop_config": sop_config("director_clip_trial")}
+        import json
+        package = Path(repo) / "works" / "film"
+        package.mkdir(parents=True)
+        plan = package / "video_brief.json"
+        plan.write_text(json.dumps({"ticket_id":"someone_else","total_clips":2}))
+        assert (await SkillAgent()._run_skill(ctx))["skill_status"] == "missing_ticket_package"
+        plan.write_text(json.dumps({"ticket_id":TICKET_ID,"total_clips":2}))
+        for data in (None, b"", b"registered clip"):
+            outputs[:] = fake_outputs(repo, ("clip_trial", "clip01.mp4", data)) if data is not None else []
+            result = await SkillAgent()._run_skill(ctx)
+            if data:
+                assert result["status"] != "error" and result["artifacts"][0]["size"] == len(data)
+                ctx["sop_config"]["_ready_status"] = "director_clip_trial_ready"
+                gated = await SkillAgent()._run_skill(ctx)
+                assert gated["skill_status"] == "missing_gate" and "success_status" not in gated
+            else:
+                assert result["skill_status"] == "missing_trial" and "success_status" not in result
+    _run(body, tmp_path)
+
+
 def test_waiting_human_result_includes_gate_payload(tmp_path, monkeypatch):
     """人审回传必须带 waiting_human（确认卡 message_id / preview），orchestrator 才能写链接。"""
     async def body(db, repo):

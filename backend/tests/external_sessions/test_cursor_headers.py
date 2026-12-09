@@ -1,6 +1,8 @@
 """新版 Cursor 把消息顺序拆到 composerConvHeaders 分片，详情不能再读成空会话。"""
 import json
 import sqlite3
+
+import pytest
 from pathlib import Path
 
 from external_sessions.cursor import CursorProvider
@@ -101,3 +103,38 @@ def test_multi_root_code_workspace_matches_project_roots(tmp_path: Path):
     sessions = CursorProvider(tmp_path).list_sessions(["I:\\A_Works\\OG2\\P4\\UE5\\"])
     assert [s.id for s in sessions] == ["cid-multi"]
 
+
+
+def test_malformed_cursor_entries_do_not_hide_another_bubble(tmp_path):
+    _db(tmp_path, {"fullConversationHeadersOnly": [
+        None, {"bubbleId": "bad"}, {"bubbleId": "ok"},
+    ]}, {"bubbleId:cid-1:bad": ["not an object"], "bubbleId:cid-1:ok": {"type": 1, "text": "survives"}})
+    conn = sqlite3.connect(tmp_path / "globalStorage" / "state.vscdb")
+    with conn:
+        conn.execute("INSERT INTO composerHeaders VALUES (?,?,?,?,?)", ("cid-2", "ws1", 2, 3, "null"))
+    conn.close()
+    provider = CursorProvider(tmp_path)
+    assert {s.id for s in provider.list_sessions(["F:/demo"])} >= {"cid-1"}
+    detail = provider.get_session("cid-1", ["F:/demo"])
+    assert [m.content for m in detail.messages] == ["survives"]
+
+@pytest.mark.parametrize("in_scope", [True, False])
+def test_cursor_detail_closes_database_even_on_early_return(tmp_path, monkeypatch, in_scope):
+    import external_sessions.cursor as cursor
+    root = tmp_path / "profile #1"
+    _db(root, {}, {"bubbleId:cid-1:b1": {"type": 1, "text": "found"}})
+    connections = []
+    connect = cursor._ro_connect
+    def track(path):
+        conn = connect(path)
+        connections.append(conn)
+        return conn
+    monkeypatch.setattr(cursor, "_ro_connect", track)
+    detail = CursorProvider(root).get_session("cid-1", ["F:/demo" if in_scope else "F:/unrelated"])
+    if in_scope:
+        assert detail and [m.content for m in detail.messages] == ["found"]
+    else:
+        assert detail is None
+    assert len(connections) == 1
+    with pytest.raises(sqlite3.ProgrammingError, match="closed"):
+        connections[0].execute("SELECT 1")

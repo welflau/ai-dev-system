@@ -104,9 +104,10 @@ async def _env(tmp_path, monkeypatch, *, initial_status="pending"):
         return 0
     monkeypatch.setattr(fl_module.failure_library, "mark_resolved", fake_mark_resolved)
 
-    import api.milestones as milestones_module
+    from services import milestone_planning as milestones_module
 
-    async def fake_refresh(pid):
+    async def fake_refresh(pid, *, store):
+        assert store is test_db
         env.calls["milestones"].append(pid)
     monkeypatch.setattr(milestones_module, "refresh_all_milestones", fake_refresh)
 
@@ -249,6 +250,87 @@ def _assert_no_tail(env):
     """结果在分支里收尾：不发状态事件，也不在这里继续派单。"""
     assert _status_events(env) == []
     assert env.dispatched == []
+
+
+@pytest.mark.parametrize("agent", ["PlannerAgent", "ArtAgent", "UXAgent", "ArtistAgent", "UEEditorAgent"])
+def test_content_result_loses_ownership_while_persisting_files(tmp_path, monkeypatch, agent):
+    async def body(env):
+        async def start_new_run():
+            await env.db.update("tickets", {"active_run_id": "next"}, "id=?", (TICKET_ID,))
+        env.on_git = start_new_run
+        await _call(env, agent, "produce", {"status": "success", "assets_total": 1})
+        row = await _ticket(env)
+        assert (row["status"], row["active_run_id"], row["result"]) == ("pending", "next", None)
+        assert not await _artifacts(env) and not await _logs(env) and not await _comments(env)
+        assert not env.sse
+    _run(body, tmp_path, monkeypatch)
+
+
+def test_content_result_rolls_back_with_failed_audit(tmp_path, monkeypatch):
+    import sqlite3
+
+    async def body(env):
+        await env.db.execute("CREATE TRIGGER fail_log BEFORE INSERT ON ticket_logs "
+                             "BEGIN SELECT RAISE(ABORT, 'sample log failure'); END")
+        with pytest.raises(sqlite3.IntegrityError, match="sample log failure"):
+            await _call(env, "PlannerAgent", "produce", {"status": "success", "prd_content": "sample"})
+        row = await _ticket(env)
+        assert row["status"] == "pending" and row["result"] is None
+        assert not await _artifacts(env) and not await _comments(env) and not env.sse
+    _run(body, tmp_path, monkeypatch)
+
+
+def test_content_result_consumes_only_the_assigned_run(tmp_path, monkeypatch):
+    async def body(env):
+        await env.db.update("tickets", {"active_run_id": "one"}, "id=?", (TICKET_ID,))
+        ticket = await _ticket(env)
+        async def complete(assigned):
+            return await env.orch._handle_agent_result(
+                PROJECT_ID, TICKET_ID, ticket, "ArtAgent", "produce", {"status": "success"},
+                assigned_status=assigned, run_id="one",
+            )
+        assert not await complete("other")
+        assert not await _artifacts(env)
+        assert await complete("pending")
+        assert not await complete("pending")
+        assert (await _ticket(env))["active_run_id"] is None
+        assert len(await _artifacts(env)) == len(await _logs(env)) == len(await _comments(env)) == 1
+    _run(body, tmp_path, monkeypatch)
+
+
+@pytest.mark.parametrize("agent,action,result", [
+    ("ReviewAgent", "code_review", {"score": 5}),
+    ("ProductAgent", "acceptance_review", {"status": "acceptance_passed"}),
+    ("ProductAgent", "acceptance_review", {"degraded": True}),
+    ("DeployAgent", "run_ci_deploy", {"deploy_result": {}}),
+    ("TestAgent", "run_tests", {"status": "testing_done"}),
+    ("TestAgent", "run_h5_playtest", {"status": "success"}),
+])
+def test_delivery_result_cannot_overwrite_replacement_run(tmp_path, monkeypatch, agent, action, result):
+    async def body(env):
+        async def replace():
+            await env.db.update("tickets", {"active_run_id": "new"}, "id=?", (TICKET_ID,))
+        env.on_git = replace
+        await _call(env, agent, action, result)
+        row = await _ticket(env)
+        assert (row["active_run_id"], row["status"], row["result"], row["completed_at"]) == ("new", "pending", None, None)
+        assert not await _artifacts(env) and not await _logs(env) and not env.sse and not env.dispatched
+        assert not any(env.calls[name] for name in ("distill", "req_completion", "dependents", "openspec", "fl_resolved"))
+    _run(body, tmp_path, monkeypatch)
+
+
+def test_failed_screenshot_rolls_back_report_log_and_run(tmp_path, monkeypatch):
+    import sqlite3
+    async def body(env):
+        await env.db.execute("CREATE TRIGGER reject_screenshot BEFORE INSERT ON artifacts WHEN NEW.type='screenshot' "
+                             "BEGIN SELECT RAISE(ABORT, 'screenshot unavailable'); END")
+        with pytest.raises(sqlite3.IntegrityError, match="screenshot unavailable"):
+            await _call(env, "TestAgent", "run_tests", {"status": "testing_done", "test_result": {
+                "screenshots": [{"label": "sample", "url": "/sample.png"}]}})
+        assert (await _ticket(env))["status"] == "pending"
+        assert not await _artifacts(env) and not await _logs(env) and not env.sse and not env.dispatched
+        assert not env.calls["fl_resolved"]
+    _run(body, tmp_path, monkeypatch)
 
 
 # ════════════════ 公共前置：终态门闩 / error 止血 / 媒体 / closeout ════════════════
@@ -750,20 +832,15 @@ def test_dev_agent_drops_result_when_ticket_moved_on(tmp_path, monkeypatch, race
 def test_stale_dev_result_loses_at_write(tmp_path, monkeypatch, action, result, winner):
     """在真正的 UPDATE 之前让另一操作先赢：单独 SELECT 再无条件写也必须变红。"""
     async def body(env):
-        update = env.db.update
+        from .transaction_race import before_next_transaction
         raced = []
-
-        async def concurrent_write(table, data, where, params=()):
-            if table == "tickets" and "result" in data and not raced:
-                raced.append(True)
-                if winner is None:
-                    await env.db.delete("tickets", "id = ?", (TICKET_ID,))
-                else:
-                    await update("tickets", {"status": winner, "result": "newer", "updated_at": TS},
-                                 "id = ?", (TICKET_ID,))
-            return await update(table, data, where, params)
-
-        monkeypatch.setattr(env.db, "update", concurrent_write)
+        async def concurrent_write():
+            raced.append(True)
+            if winner is None:
+                await env.db.delete("tickets", "id=?", (TICKET_ID,))
+            else:
+                await env.db.update("tickets", {"status":winner,"result":"newer","updated_at":TS}, "id=?", (TICKET_ID,))
+        before_next_transaction(monkeypatch, env.db, concurrent_write)
         await _call(env, "DevAgent", action, result)
         assert raced
         row = await _ticket(env)
@@ -1065,6 +1142,15 @@ def test_test_agent_passed(tmp_path, monkeypatch, raw_status, stage, status):
     _run(body, tmp_path, monkeypatch, initial_status="acceptance_passed")
 
 
+def test_legacy_screenshot_url_is_saved_with_report(tmp_path, monkeypatch):
+    async def body(env):
+        await _call(env, "TestAgent", "run_tests", {"test_result": {"screenshots": ["/legacy.png"]}})
+        report, shot = await _artifacts(env)
+        assert (report["type"], shot["type"], shot["path"]) == ("test", "screenshot", "/legacy.png")
+        assert (await _logs(env))[0]["detail"]["screenshots"] == ["/legacy.png"]
+    _run(body, tmp_path, monkeypatch, initial_status="acceptance_passed")
+
+
 def test_test_agent_failed(tmp_path, monkeypatch):
     async def body(env):
         # 声明了 success_status 也不影响失败结果
@@ -1132,3 +1218,52 @@ def test_deploy_agent_deployed(tmp_path, monkeypatch, action):
         assert env.calls["dependents"] == [(PROJECT_ID, TICKET_ID)]
         _assert_tail(env, "smoke_test_passed", "deployed", "DeployAgent")
     _run(body, tmp_path, monkeypatch, initial_status="smoke_test_passed")
+
+
+@pytest.mark.parametrize("scenario", ["new_run", "artifact_failure"])
+def test_architecture_completion_is_atomic_and_current(tmp_path, monkeypatch, scenario):
+    import sqlite3
+    async def body(env):
+        async def new_run():
+            await env.db.update("tickets", {"active_run_id": "replacement"}, "id=?", (TICKET_ID,))
+        result = {"architecture": "候选方案", "estimated_hours": 7,
+                  "_consistency_vote": {"n_candidates": 2, "best_index": 0}}
+        if scenario == "new_run":
+            env.on_git = new_run
+            await _call(env, "ArchitectAgent", "design_architecture", result)
+        else:
+            await env.db.execute("CREATE TRIGGER no_art BEFORE INSERT ON artifacts BEGIN SELECT RAISE(ABORT,'no art'); END")
+            with pytest.raises(sqlite3.IntegrityError, match="no art"):
+                await _call(env, "ArchitectAgent", "design_architecture", result)
+        current = await _ticket(env)
+        assert current["status"] == "architecture_in_progress"
+        assert current["result"] is None and current["estimated_completion"] is None
+        assert current["active_run_id"] == ("replacement" if scenario == "new_run" else None)
+        assert not await _logs(env) and not await _comments(env) and not await _artifacts(env)
+        assert not env.calls["memory"] and not env.sse
+    _run(body, tmp_path, monkeypatch, initial_status="architecture_in_progress")
+
+@pytest.mark.parametrize("agent,action,result",[
+    ("DevAgent","fix_issues",{"status":"error","message":"failed"}),
+    ("DevAgent","develop",{"status":"success","files":{"file.py":"pass"}}),
+    ("DevAgent","write_html_prototype",{"status":"success","html_content":"sample"}),
+    ("DevAgent","build_fragment",{"status":"success"}),
+    ("DevAgent","build_fragment",{"status":"failure"}),
+])
+def test_result_audit_failure_does_not_consume_run(tmp_path,monkeypatch,agent,action,result):
+    import sqlite3
+    async def body(env):
+        if action == "build_fragment":
+            async def stages(*_):
+                return [{"id":"build","action":action,"closeout":"status","success_status":"built","reject_status":"failed"}]
+            env.orch._sop_stages_for=stages
+        await env.db.execute("UPDATE tickets SET active_run_id='first'")
+        await env.db.execute("CREATE TRIGGER no_logs BEFORE INSERT ON ticket_logs BEGIN SELECT RAISE(ABORT,'audit'); END")
+        ticket=await _ticket(env)
+        with pytest.raises(sqlite3.IntegrityError,match="audit"):
+            await env.orch._handle_agent_result(PROJECT_ID,TICKET_ID,ticket,agent,action,result,
+                                                assigned_status=ticket["status"],run_id="first")
+        row=await _ticket(env)
+        assert (row["status"],row["active_run_id"],row["result"]) == (ticket["status"],"first",None)
+        assert not await _artifacts(env) and not env.sse and not env.dispatched
+    _run(body,tmp_path,monkeypatch)

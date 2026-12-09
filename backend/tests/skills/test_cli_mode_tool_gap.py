@@ -4,8 +4,8 @@
 
 `QueryEngine.run` 的 CLI 分支**根本不传 tools**：
   1. `LLMClient._call_cli_stream` 的签名里没有 tools
-  2. CLI 分支（165 行）里 `tools` 出现 0 次
-  3. `tools` 唯一的消费者是 API 分支的 `_call_anthropic_tools_stream`
+  2. CLI 请求只包含原始消息和流式选项
+  3. HTTP 分支将调用方给出的工具声明交给模型适配器
 
 这部分**没修**，也不打算在 QueryEngine 层修 —— CLI 的工具循环由 CLI 自己
 控制（见 docs/20260802 §六.5），ADS 没法把 Python 侧的 callable 塞进去。
@@ -25,7 +25,6 @@ MCP server 进程，LLM 只给文件名。这正是原生 Write 出问题的地�
 """
 import inspect
 import json
-import re
 from pathlib import Path
 
 import pytest
@@ -51,12 +50,6 @@ def _clean_skill_io():
     set_skill_io_context()
     yield
     set_skill_io_context()
-
-
-def _cli_branch_source() -> str:
-    src = inspect.getsource(QueryEngine.run)
-    start = src.index('if getattr(self.llm, "api_format", "anthropic") == "cli":')
-    return src[start:src.index("else:", start)]
 
 
 def _settings_servers(cli_type="codebuddy", cwd="F:/fake-repo") -> dict:
@@ -85,13 +78,34 @@ def test_cli_stream_still_has_no_tools_param():
     )
 
 
-def test_cli_branch_never_references_tools():
-    assert len(re.findall(r"\btools\b", _cli_branch_source())) == 0
+@pytest.mark.asyncio
+@pytest.mark.parametrize("api_format", ["cli", "anthropic"])
+async def test_only_http_receives_python_tool_schemas(api_format):
+    """回放两种协议的实际请求；CLI 的消息和选项都不得包含 Python 工具声明。"""
+    messages = [{"role": "user", "content": "example"}]
+    schema = [{"name": "example_schema", "input_schema": {"type": "object"}}]
+    requests = []
 
+    class Replay:
+        is_configured = True
 
-def test_tools_only_reach_api_branch():
-    src = inspect.getsource(QueryEngine.run)
-    assert "current_messages, tools, system" in src, "tools 的传递点变了"
+        async def _call_cli_stream(self, messages, *, temperature, max_tokens, resume_session_id, timeout_override):
+            requests.append(("cli", messages))
+            yield {"type": "stop"}
+
+        async def _iter_tool_chunks(self, messages, tools, system, **kwargs):
+            requests.append(("http", messages, tools, system))
+            yield {"type": "stop"}
+
+    model = Replay()
+    model.api_format = api_format
+    stream = QueryEngine(model, object()).run(messages, "system", schema, {})
+    events = [e async for e in stream]
+    assert events[-1].rounds == 1
+    if api_format == "cli":
+        assert requests == [("cli", [{"role": "system", "content": "system"}, *messages])]
+    else:
+        assert requests == [("http", messages, schema, "system")]
 
 
 # ════════════════ 修复：MCP server 本体 ════════════════
@@ -219,21 +233,19 @@ def test_runner_enters_and_exits_context():
     ctx = {"repo_path": "F:/r", "req_short": "aaa111", "ticket_short": "bbb222"}
     root = runner._output_root(ctx)
 
-    runner._enter_skill_io_context(root, ctx)
-    io = _llm_ctx.skill_io
-    assert io is not None
-    assert io["output_root"].replace("\\", "/").endswith("cover_image")
-    assert io["image_subdir"] == "images", "gen_image:images 的子目录没解析出来"
-
-    runner._exit_skill_io_context()
+    with runner._skill_io_scope(root, ctx):
+        io = _llm_ctx.skill_io
+        assert io is not None
+        assert io["output_root"].replace("\\", "/").endswith("cover_image")
+        assert io["image_subdir"] == "images", "gen_image:images 的子目录没解析出来"
     assert _llm_ctx.skill_io is None
 
 
 def test_runner_skips_context_without_output_root():
     """只读 skill（无 outputs.root）不需要 write_output，不该注入。"""
     runner = SkillRunner(load_executable_skill("openspec-validate"))
-    runner._enter_skill_io_context(None, {"repo_path": "F:/r"})
-    assert _llm_ctx.skill_io is None
+    with runner._skill_io_scope(None, {"repo_path": "F:/r"}):
+        assert _llm_ctx.skill_io is None
 
 
 def test_execute_clears_context_on_exception():

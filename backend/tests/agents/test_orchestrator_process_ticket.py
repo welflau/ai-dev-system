@@ -17,6 +17,7 @@ Agent 忙闲标记都真跑；规则表、上下文构建、结果处理、Git�
 import asyncio
 import inspect
 import json
+from unittest.mock import AsyncMock
 from collections import defaultdict
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
@@ -208,6 +209,8 @@ async def _env(tmp_path, monkeypatch, *, status="pending", ticket_extra=None):
 
     async def fake_repair(pid, ticket, current_status):
         env.calls["repair"].append(current_status)
+        if env.repaired:
+            await test_db.update("tickets", {"status": env.repaired}, "project_id=? AND id=?", (pid, ticket["id"]))
         return env.repaired
     orch._repair_status_outside_sop = fake_repair
 
@@ -253,11 +256,12 @@ async def _env(tmp_path, monkeypatch, *, status="pending", ticket_extra=None):
         return env.forward_jump
     orch._is_forward_jump = fake_forward_jump
 
-    async def fake_rewind(tid, pid, cur, target, reason):
+    async def fake_rewind(tid, pid, cur, target, reason, *, expected_run=None):
         env.calls["rewind"].append({
             "from": cur, "to": target, "reason": reason,
             "claimed": tid in orch._processing,
         })
+        return True
     orch._apply_status_rewind = fake_rewind
 
     async def fake_diagnose(**kw):
@@ -331,6 +335,40 @@ def _assert_dispatched(env, executor="DevAgent", action="develop"):
     assert len(env.calls["result"]) == 1
     _assert_released(env)
     return env.calls["execute"][0]
+
+
+@pytest.mark.parametrize("step", ["check_global_circuit_breaker", "check_stage_retry_limit",
+                                  "skip_inapplicable_stage", "ensure_agent_registered", "assign_ticket"])
+def test_old_dispatch_snapshot_cannot_replace_cancellation(tmp_path, monkeypatch, step):
+    async def body(env):
+        ticket = await _ticket(env)
+        run = ticket_pipeline.TicketRun(env.orch, env.db, PROJECT_ID, TICKET_ID, ticket=ticket,
+                                        current_status="pending", next_status=IN_PROGRESS, action="develop",
+                                        agent_name="absent", rule=_rework_rule())
+        env.orch._reject_count_since_reset = AsyncMock(return_value=9)
+        env.orch._consecutive_same_failure = AsyncMock(return_value=(0, ""))
+        env.stages = {"develop": COMPILE_STAGE}
+        await env.db.update("tickets", {"status": "cancelled"}, "id=?", (TICKET_ID,))
+        await getattr(ticket_pipeline, step)(run)
+        assert (await _ticket(env))["status"] == "cancelled"
+        assert await _logs(env) == [] and env.sse == [] and not env.calls["ready"]
+        assert not env.orch._agent_status and not env.calls["diagnose"]
+    _run(body, tmp_path, monkeypatch, ticket_extra={"title": NONCODE_TITLE})
+
+
+def test_assignment_audit_failure_does_not_leave_running_ticket(tmp_path, monkeypatch):
+    async def body(env):
+        import sqlite3
+        run = ticket_pipeline.TicketRun(env.orch, env.db, PROJECT_ID, TICKET_ID, ticket=await _ticket(env),
+                                        current_status="pending", next_status=IN_PROGRESS, action="develop", agent_name="DevAgent")
+        await env.db.execute("CREATE TRIGGER fail_assign BEFORE INSERT ON ticket_logs "
+                             "BEGIN SELECT RAISE(ABORT,'audit unavailable'); END")
+        with pytest.raises(sqlite3.IntegrityError, match="audit unavailable"):
+            await ticket_pipeline.assign_ticket(run)
+        row = await _ticket(env)
+        assert row["status"] == "pending" and row["active_run_id"] is None and row["assigned_agent"] is None
+        assert not env.orch._agent_status and not env.sse
+    _run(body, tmp_path, monkeypatch)
 
 
 # =====================================================================

@@ -12,7 +12,7 @@ BACKEND = Path(__file__).resolve().parents[1]
 
 def chat_sources():
     yield from (BACKEND / "api" / "chat").rglob("*.py")
-    yield BACKEND / "agents" / "chat_assistant.py"
+    yield from (BACKEND / "agents").glob("chat_*.py")
 
 
 def test_utc_now_z_keeps_the_old_string_format():
@@ -49,6 +49,6 @@ def test_chat_modules_compile_without_syntax_warning():
 
 def test_prompts_do_not_embed_the_dev_machine_install_path():
     pattern = re.compile(r"[A-Za-z]:[\\/]+A_Works[\\/]+ai-dev-system[\\/]+backend", re.IGNORECASE)
-    for path in chat_sources():
+    for path in [*chat_sources(), *(BACKEND / "templates" / "chat").glob("*.md")]:
         source = path.read_text(encoding="utf-8")
         assert pattern.search(source) is None, path

@@ -661,6 +661,15 @@ def test_budget_exceeded_with_partial_produces_still_blocks(tmp_path, monkeypatc
     _run(body, tmp_path, monkeypatch)
 
 
+def test_timeout_cannot_satisfy_a_human_gate_by_collecting_files(tmp_path, monkeypatch):
+    async def body(orch, db, sse, dispatched):
+        cfg = sop_config(produces=[{"kind": "clip_trial", "glob": "*.mp4"}])
+        cfg["_human_gate"] = True
+        await _call(orch, skill_result("budget_exceeded", sop_cfg=cfg, artifacts=[{"kind": "clip_trial"}]))
+        assert await _status(db) == TicketStatus.BLOCKED.value
+    _run(body, tmp_path, monkeypatch)
+
+
 def test_produces_satisfied_requires_declaration():
     """没有 produces 声明（老 skill）→ 不豁免。
 
@@ -993,3 +1002,16 @@ def test_waiting_human_ready_status_prefers_sop_config(tmp_path, monkeypatch):
         assert await _status(db) == "result_ready"
         assert dispatched == []
     _run(body, tmp_path, monkeypatch)
+
+
+def test_skill_blocked_diagnosis_rolls_back_if_audit_fails(tmp_path,monkeypatch):
+    import sqlite3
+    async def body(orch,db,sse,dispatched):
+        before = await _status(db)
+        await db.execute("CREATE TRIGGER no_logs BEFORE INSERT ON ticket_logs BEGIN SELECT RAISE(ABORT,'audit'); END")
+        with pytest.raises(sqlite3.IntegrityError,match="audit"):
+            await _call_via_dispatcher(orch,skill_result("failed"))
+        assert await db.fetch_one("SELECT status, result, diagnosis FROM tickets WHERE id=?",(TICKET_ID,)) == {
+            "status":before,"result":None,"diagnosis":None}
+        assert not sse and not dispatched
+    _run(body,tmp_path,monkeypatch)

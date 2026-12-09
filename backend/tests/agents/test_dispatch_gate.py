@@ -4,7 +4,12 @@ write_prd 漏了 in_progress 时，工单一直停在 pending，轮询当成新�
 界面上就只剩「调用模型」占位。claim 集合拦不住「已占槽又 create_task」这条路。
 """
 from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock
 
+import pytest
+
+from database import Database
+from orchestration.poll_cycle import poll_once
 from orchestrator import TicketOrchestrator
 
 
@@ -130,11 +135,31 @@ def test_director_visual_in_progress_is_zombie_candidate():
     assert not TicketOrchestrator._status_is_executing("pending")
 
 
-def test_poll_once_scans_dynamic_in_progress_statuses():
-    """视频 SOP 的 *_in_progress 不在 trigger 集合里，必须靠 GLOB 扫到才能僵尸回收。"""
-    import inspect
-    from orchestration import poll_cycle
-    src = inspect.getsource(poll_cycle.poll_once)
-    assert "GLOB '*_in_progress'" in src
-    assert "_status_is_executing" in src
-    assert "僵尸工单无法回退" in src
+@pytest.mark.asyncio
+async def test_poll_once_scans_dynamic_in_progress_statuses():
+    """未注册的执行态也要检查回退；未注册的就绪态不应被轮询派发。"""
+    db = Database(":memory:")
+    await db.connect()
+    try:
+        await db.init_tables()
+        dates = dict(created_at="2020-01-01T00:00:00", updated_at="2020-01-01T00:00:00")
+        await db.insert("projects", dict(id="p", name="video", **dates))
+        await db.insert("requirements", dict(id="r", project_id="p", title="r", description="", **dates))
+        statuses = {"old": "director_visual_in_progress", "idle": "director_visual_ready"}
+        for tid, status in statuses.items():
+            await db.insert("tickets", dict(id=tid, title=tid, status=status, project_id="p",
+                                            requirement_id="r", **dates))
+        orch = SimpleNamespace(
+            _get_all_actionable_statuses=AsyncMock(return_value=["pending"]),
+            _ticket_held_by_this_process=Mock(return_value=False),
+            _status_is_executing=TicketOrchestrator._status_is_executing,
+            _zombie_rewind_status=AsyncMock(return_value=None), _enqueue_ticket=Mock(),
+            _poll_open_bugs=AsyncMock(), _resume_stuck_analyses=AsyncMock(),
+        )
+        await poll_once(orch, db)
+        orch._ticket_held_by_this_process.assert_called_once_with("old")
+        orch._zombie_rewind_status.assert_awaited_once_with("old", statuses["old"])
+        orch._enqueue_ticket.assert_not_called()
+        assert {row["id"]: row["status"] for row in await db.fetch_all("SELECT id, status FROM tickets")} == statuses
+    finally:
+        await db.disconnect()

@@ -22,8 +22,175 @@ def _clear_sop_cache():
 VIDEO = ["category:video", "pipeline:video"]
 
 
+def test_batch_preserves_clip_references_and_stops_at_first_failure(monkeypatch):
+    from actions.base import ActionResult
+    from plugins.director.actions.gen_video_batch import GenVideoAction, GenVideoBatchAction
+    seen = []
+
+    async def generate(self, ctx):
+        seen.append(ctx)
+        return ActionResult(success=ctx["filename"] == "片段02.mp4")
+
+    monkeypatch.setattr(GenVideoAction, "run", generate)
+    result = asyncio.run(GenVideoBatchAction().run({
+        "repo_path": "project", "sound": True,
+        "clips": [
+            {"filename": "片段01.mp4"},
+            {"filename": "片段02.mp4", "first_frame": "sam.png", "ref_audio": ["voice.wav"], "repo_path": "other"},
+            {"filename": "片段03.mp4", "ref_images": ["ring.png"], "engine": "kling"},
+            {"filename": "片段04.mp4"},
+        ],
+    }))
+    assert not result.success and [c["filename"] for c in seen] == ["片段02.mp4", "片段03.mp4"]
+    assert seen[0]["repo_path"] == "project" and seen[0]["first_frame"] == "sam.png"
+    assert seen[0]["ref_audio"] == ["voice.wav"] and seen[0]["sound"] is True
+    assert seen[1]["ref_images"] == ["ring.png"] and seen[1]["engine"] == "kling"
+
+
 def _ids(cfg):
     return [s["id"] for s in cfg["stages"]]
+
+
+def test_batch_checks_whole_ticket_plan_before_first_submission(tmp_path, monkeypatch):
+    import json
+    from unittest.mock import AsyncMock
+    from actions.base import ActionResult
+    from plugins.director.actions.gen_video_batch import GenVideoAction, GenVideoBatchAction
+    pkg = tmp_path / "works" / "film"
+    (pkg / "video").mkdir(parents=True)
+    brief = pkg / "video_brief.json"
+    ctx = {"repo_path": str(tmp_path), "work_slug": "film", "project_id": "P", "ticket_id": "T"}
+    submit = AsyncMock(return_value=ActionResult(success=True))
+    monkeypatch.setattr(GenVideoAction, "run", submit)
+    def run(*names):
+        return asyncio.run(GenVideoBatchAction().run({**ctx, "clips": [{"filename": n} for n in names]}))
+    brief.write_text(json.dumps({"ticket_id": "T", "total_clips": 2}))
+    for invalid in ("片段03.mp4", "片段02.mp4", "other.mp4"):
+        assert not run("片段02.mp4", invalid).success
+    brief.write_text(json.dumps({"ticket_id": "other", "total_clips": 2}))
+    assert not run("片段02.mp4").success
+    brief.write_text(json.dumps({"ticket_id": "T", "total_clips": 1}))
+    assert not run().success
+    (pkg / "video" / "片段01.mp4").write_bytes(b"trial")
+    assert not run("片段02.mp4").success and run().success
+    submit.assert_not_awaited()
+    brief.write_text(json.dumps({"ticket_id": "T", "total_clips": 2}))
+    assert run("片段01.mp4", "片段02.mp4").success
+    submit.assert_awaited_once()
+
+
+def test_single_generation_checks_stage_and_clip_before_provider(tmp_path, monkeypatch):
+    from unittest.mock import AsyncMock
+    from database import db
+    from plugins.director.actions.gen_video import GenVideoAction
+    pkg = tmp_path / "works" / "film"
+    pkg.mkdir(parents=True)
+    (pkg / "video_brief.json").write_text('{"ticket_id":"T","total_clips":2}')
+    for stage, name in (("director-clip-trial", "片段02.mp4"), ("director-batch-gen", "片段01.mp4"),
+                        ("director-batch-gen", "片段03.mp4")):
+        monkeypatch.setattr(db, "fetch_one", AsyncMock(return_value={"status": stage.replace("-", "_")+"_in_progress"}))
+        result = asyncio.run(GenVideoAction().run({"repo_path": str(tmp_path), "ticket_id": "T", "project_id": "P",
+            "work_slug": "film", "skill_id": stage, "filename": name, "prompt": "test"}))
+        assert not result.success and result.data["invalid_clip_plan"]
+
+
+def test_acceptance_uses_current_package_and_checks_all_planned_clips(tmp_path):
+    import json
+    from plugins.director.acceptance import build_acceptance_evidence
+    folder = tmp_path / "works" / "active"
+    (folder / "video").mkdir(parents=True)
+    (folder.parent / ".current-slug").write_text("active")
+    (folder / "video_brief.json").write_text('{"total_clips":2}')
+    (folder / "video" / "片段01.mp4").write_bytes(b"file")
+    (folder / "video_package.json").write_text(json.dumps({
+        "clips": [{"path": "works/active/video/片段01.mp4"}], "missing": []}))
+    ctx = {"repo_path": str(tmp_path)}
+    assert asyncio.run(build_acceptance_evidence(ctx))["failed_items"] == ["片段02.mp4"]
+    assert "清单为空" in str(asyncio.run(build_acceptance_evidence({**ctx, "work_slug": "other"}))["failed_items"])
+
+
+def test_batch_gate_keeps_partial_work_and_requires_every_number(tmp_path):
+    from plugins.director.mode_check import check_gate
+    pkg = tmp_path / "works" / "ep"
+    (pkg / "video").mkdir(parents=True)
+    (pkg / "video_brief.json").write_text('{"total_clips":4}')
+    for i in range(1, 5):
+        p = pkg / "video" / f"片段{i:02d}.mp4"
+        if i < 4:
+            p.write_bytes(b"video" if i < 3 else b"")
+    pending = check_gate("batch", str(tmp_path), "ep")
+    assert not pending["ok"] and len(pending["gaps"]) == 2
+    for i in (3, 4):
+        (pkg / "video" / f"片段{i:02d}.mp4").write_bytes(b"video")
+    assert check_gate("batch", str(tmp_path), "ep")["ok"]
+
+
+def test_stopped_ticket_cannot_submit_another_paid_clip(monkeypatch):
+    from unittest.mock import AsyncMock
+    from database import db
+    from plugins.director.actions.gen_video import GenVideoAction
+    monkeypatch.setattr(db, "fetch_one", AsyncMock(return_value={"status": "blocked"}))
+    result = asyncio.run(GenVideoAction().run({"skill_id": "director-batch-gen", "ticket_id": "t",
+                                               "project_id": "p", "prompt": "film", "filename": "片段03.mp4"}))
+    assert not result.success and "停止提交" in result.error
+
+
+def test_failed_video_call_latches_for_same_skill_invocation(monkeypatch):
+    from unittest.mock import AsyncMock, Mock
+    from actions.base import ActionResult
+    from skills import skill_io_mcp_server as io
+    from skills.runner import SkillToolExecutorAdapter
+    action = Mock(run=AsyncMock(return_value=ActionResult(success=False, error="provider rejected")))
+    monkeypatch.setattr(io, "_video_call_failed", False)
+    monkeypatch.setattr(io, "_tool_enabled", lambda name: True)
+    monkeypatch.setattr(io, "_ensure_db", AsyncMock())
+    monkeypatch.setattr("plugins.registry.create_action", lambda key: action)
+    async def run():
+        import json
+        assert not json.loads(await io._run_backend_action("gen_video_batch"))["ok"]
+        assert "不能再次提交" in json.loads(await io._run_backend_action("gen_video"))["error"]
+        assert action.run.await_count == 1
+        exe = SkillToolExecutorAdapter({"gen_video_batch": action}, {})
+        await exe.execute("gen_video_batch", {}, {})
+        msg, _ = await exe.execute("gen_video_batch", {}, {})
+        assert "等待复核" in msg and action.run.await_count == 2
+    asyncio.run(run())
+
+
+def test_assemble_only_complete_ticket_and_keep_audio(tmp_path):
+    import json
+    import shutil
+    import subprocess
+    from plugins.director.actions.assemble_video import AssembleVideoAction
+
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        pytest.skip("requires ffmpeg")
+    pkg = tmp_path / "works" / "story"
+    video = pkg / "video"
+    video.mkdir(parents=True)
+    (pkg.parent / ".current-slug").write_text("story")
+    (pkg / "video_brief.json").write_text(json.dumps({
+        "ticket_id": "t", "total_clips": 2, "ratio": "16:9", "resolution": "720p"}))
+    ctx = {"repo_path": str(tmp_path), "ticket_id": "t"}
+    run = lambda: asyncio.run(AssembleVideoAction().run(ctx))
+    assert not run().success
+    import wave
+    with wave.open(str(tmp_path / "tone.wav"), "wb") as wav:
+        wav.setparams((1, 2, 16000, 0, "NONE", ""))
+        wav.writeframes(b"\1\0" * 8000)
+    for i, color in enumerate(["red", "blue"], 1):
+        subprocess.run([ffmpeg, "-v", "error", "-f", "lavfi", "-i", "color=c="+color+":s=160x90",
+                        "-i", str(tmp_path / "tone.wav"), "-t", "0.5", "-c:v", "mpeg4", "-c:a", "aac",
+                        "-strict", "-2", "-b:a", "32k", str(video / f"片段{i:02d}.mp4")], capture_output=True, check=True)
+    ctx["ticket_id"] = "another"
+    assert not run().success and not (pkg / "成片.mp4").exists()
+    ctx["ticket_id"] = "t"
+    result = run()
+    assert result.success, result.error
+    decoded = subprocess.run([ffmpeg, "-v", "error", "-i", str(pkg / "成片.mp4"), "-vn", "-ac", "1",
+                              "-ar", "16000", "-f", "s16le", "-"], check=True, capture_output=True)
+    assert 28000 < len(decoded.stdout) < 40000
 
 
 def test_catalog_director_active_only_for_video():
@@ -182,8 +349,9 @@ def test_gen_video_downloads_when_lightai_mocked(tmp_path, monkeypatch):
     from config import settings
     monkeypatch.setattr(settings, "LIGHTAI_API_KEY", "test-key", raising=False)
 
-    async def fake_create(req):
+    async def fake_create(req, *, on_submitted):
         assert req["prompt"]
+        await on_submitted("tid-video")
         return "tid-video", "https://cdn.example/clip.mp4", ""
 
     async def fake_dl(url, dest):
@@ -329,6 +497,11 @@ def test_video_unblock_does_not_offer_architecture():
     )
     stages = compose_sop(traits=VIDEO, ticket_type="feature")["stages"]
     targets = build_unblock_targets(stages, blocked_from="planning_done")
+    # The blocked log records the *running* state. Resume the failed script,
+    # not the brief: restarting the brief creates another production package.
+    assert build_unblock_targets(stages, "director_script_in_progress")[0]["status"] == "director_brief_done"
+    assert sop_safe_unblock_target("architecture_done", stages, "director_script_in_progress") == "director_brief_done"
+    assert sop_safe_unblock_target("director_prompts_done", stages, "director_batch_gen_in_progress") == "director_prompts_done"
     assert all(t["status"] != "architecture_done" for t in targets)
     assert targets[0]["status"] == "planning_done"
     assert sop_safe_unblock_target("architecture_done", stages, "planning_done") == "planning_done"

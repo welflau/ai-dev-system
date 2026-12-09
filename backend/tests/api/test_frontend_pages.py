@@ -1,5 +1,6 @@
 """固定 SPA 入口的 HTTP 行为；只切换临时首页，不启动应用生命周期。"""
-from xml.etree import ElementTree
+from hashlib import sha256
+from pathlib import Path
 
 import httpx
 import pytest
@@ -42,6 +43,39 @@ async def test_deep_link_preserves_file_response_range(pages):
     assert response.headers["content-range"] == f"bytes 0-8/{len(HTML)}"
 
 
+async def test_only_changed_local_asset_gets_a_new_url_including_deep_links_and_ranges(pages):
+    client, root = pages
+    template = ('<link href="/static/s.css"><script src="/static/app.js"></script>'
+                '<script type="importmap">{"imports":{"ads/ui":"/static/ui.mjs"}}</script>'
+                '<script src="https://example.org/x.js"></script>')
+    (root / "index.html").write_text(template, encoding="utf8")
+    (root / "s.css").write_bytes(b"css")
+    (root / "ui.mjs").write_bytes(b"export {}")
+    style_version = sha256(b"css").hexdigest()[:16]
+    for script in (b"first", b"updated JS"):
+        (root / "app.js").write_bytes(script)
+        expected = template.replace("ui.mjs", "ui.mjs?v=" + sha256(b"export {}").hexdigest()[:16]).replace("s.css", "s.css?v=" + style_version).replace(
+            "app.js", "app.js?v=" + sha256(script).hexdigest()[:16])
+        assert (await client.get("/app/projects/demo")).text == expected
+        response = await client.get("/app", headers={"Range": "bytes=0-32"})
+        assert response.status_code == 206 and response.text == expected[:33]
+    assert (root / "index.html").read_text(encoding="utf8") == template
+
+
+async def test_module_dependency_uses_one_version_for_entry_and_relative_imports(pages):
+    client, root = pages
+    (root / "app.js").write_bytes(b"export const build = 1")
+    template = ('<script type="importmap">{"imports":{"/static/app.js": "/static/app.js"}}</script>'
+                '<script type="module" src="/static/app.js"></script>')
+    (root / "index.html").write_text(template, encoding="utf8")
+    for source in (b"export const build = 1", b"export const build = 2"):
+        (root / "app.js").write_bytes(source)
+        text = (await client.get("/app/projects/nested")).text
+        expected = "/static/app.js?v=" + sha256(source).hexdigest()[:16]
+        assert text.count(expected) == 2
+        assert '"/static/app.js": ' in text
+
+
 @pytest.mark.parametrize("url, directory_named_index", [
     ("/app", False), ("/app/projects/demo", False), ("/app", True),
 ])
@@ -56,12 +90,23 @@ async def test_no_regular_index_returns_json_404(pages, url, directory_named_ind
 
 
 async def test_favicon_does_not_depend_on_the_index(pages):
-    client, _ = pages
+    client, root = pages
+    icon = (Path(__file__).resolve().parents[3] / "frontend" / "assets" / "arda-logo.ico").read_bytes()
+    (root / "assets").mkdir()
+    (root / "assets" / "arda-logo.ico").write_bytes(icon)
     response = await client.get("/favicon.ico")
-    assert response.status_code == 200 and response.headers["content-type"] == "image/svg+xml"
-    assert ElementTree.fromstring(response.content).tag == "{http://www.w3.org/2000/svg}svg"
+    assert response.status_code == 200 and response.headers["content-type"] == "image/x-icon"
+    assert response.content == icon
     assert "cache-control" not in response.headers
     assert "/favicon.ico" not in main.app.openapi()["paths"]
+
+
+@pytest.mark.parametrize("asset", ["js/main.mjs", "js/dom/page-controls.mjs", "app.js"])
+async def test_real_frontend_modules_have_a_javascript_media_type(pages, asset):
+    client, _ = pages
+    response = await client.get("/static/" + asset)
+    assert response.status_code == 200
+    assert response.headers["content-type"].split(";")[0] in {"text/javascript", "application/javascript"}
 
 
 @pytest.mark.parametrize("path", ["/app", "/app/{path}"])

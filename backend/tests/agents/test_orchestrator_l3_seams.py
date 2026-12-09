@@ -348,32 +348,16 @@ def _patch_git(monkeypatch, env, tmp_path, *, git_result=None, exists=True,
         env.git.append(("init_repo", pid, name, description))
         return str(env.repo_dir)
 
-    async def write_and_commit(pid, files, message, **kwargs):
-        env.git.append(("write_and_commit", pid, dict(files), message, kwargs))
-        return None if git_result is None else dict(git_result)
-
-    async def write_files_only(pid, files):
-        env.git.append(("write_files_only", pid, dict(files)))
+    async def deliver(pid, files, message, *, policy, author, media, sanitize):
+        env.git.append(("deliver", pid, dict(files), message, policy.workflow, author, dict(media)))
+        if commit_error:
+            raise commit_error
         return None if git_result is None else dict(git_result)
 
     async def get_current_branch(pid):
         return "main"
 
-    async def commit(pid, message, author="AI Agent"):
-        env.git.append(("commit", pid, message, author))
-        if commit_error is not None:
-            raise commit_error
-        return "m3d1a00"
-
-    async def push(pid, *args, **kwargs):
-        env.git.append(("push", pid))
-        return True
-
-    for name, fake in (
-        ("init_repo", init_repo), ("write_and_commit", write_and_commit),
-        ("write_files_only", write_files_only), ("get_current_branch", get_current_branch),
-        ("commit", commit), ("push", push),
-    ):
+    for name, fake in (("init_repo", init_repo), ("deliver", deliver), ("get_current_branch", get_current_branch)):
         monkeypatch.setattr(gm, name, fake)
 
 
@@ -466,7 +450,7 @@ def test_git_files_commit_message_and_command_records(tmp_path, monkeypatch):
         _patch_git(monkeypatch, env, tmp_path, git_result=COMMITTED)
         _patch_deploy(monkeypatch, env)
         await _git_files(env, {"files": dict(files)})
-        assert env.git == [("write_and_commit", PROJECT_ID, files, message, {"agent": "DevAgent"})]
+        assert env.git == [("deliver", PROJECT_ID, files, message, "managed", "DevAgent", {})]
         assert _command_kinds(env) == ["write_file"] * 4 + ["git_commit", "git_push"]
         for args, kwargs in env.commands:
             assert args[:5] == (PROJECT_ID, TICKET_ID, REQ_ID, "DevAgent", "develop")
@@ -475,7 +459,7 @@ def test_git_files_commit_message_and_command_records(tmp_path, monkeypatch):
         assert [c[0][7] for c in env.commands] == [
             "写入文件: src/a.py", "写入文件: src/b.py", "写入文件: src/c.py", "写入文件: src/d.py",
             f'git commit -m "{message}" → c0ffee1',
-            "git push origin main",
+            "git push",
         ]
         commit_args = env.commands[4][0]
         assert len(commit_args) == 10 and isinstance(commit_args[9], int)
@@ -513,7 +497,7 @@ def test_git_files_uses_ticket_id_when_ticket_row_is_missing(tmp_path, monkeypat
 # _handle_git_files：推送失败、手动挡、媒体文件、文件名改写、仓库初始化
 # ---------------------------------------------------------------------------
 
-UNPUSHED = {"commit_hash": "c0ffee1", "pushed": False}
+UNPUSHED = {"commit_hash": "c0ffee1", "pushed": False, "push_attempted": True}
 MEDIA_PATH = "docs/shots/a.png"
 
 
@@ -526,7 +510,7 @@ def test_git_files_push_failure_logs_default_message(tmp_path, monkeypatch):
         _patch_git(monkeypatch, env, tmp_path, git_result=UNPUSHED)
         _patch_deploy(monkeypatch, env)
         out = await _git_files(env, {"files": {"src/a.py": "x"}})
-        assert out == {"commit_hash": "c0ffee1", "pushed": False, "branch": "main"}
+        assert out == {**UNPUSHED, "branch": "main"}
         assert env.logs == [((
             PROJECT_ID, REQ_ID, TICKET_ID, "DevAgent", "git_push_failed", None, None,
             "DevAgent.develop git push 失败。代码已 commit 但未推送到远端。 工单: 5-l30001。",
@@ -560,8 +544,8 @@ def test_git_files_manual_mode_writes_without_commit(tmp_path, monkeypatch):
         result = _media_result()
         out = await _git_files(env, result)
         assert out == {"files_written": 1, "branch": "main"}
-        assert env.git == [("write_files_only", PROJECT_ID, {"docs/r.md": "x"})]
-        assert (env.repo_dir / MEDIA_PATH).read_bytes() == b"png"
+        assert env.git[0][0] == "deliver" and env.git[0][4] == "manual"
+        assert env.git[0][6] == {MEDIA_PATH:b"png"}
         assert "_media_files" not in result
         assert _command_kinds(env) == ["write_file"]
         assert env.calls == []
@@ -570,40 +554,15 @@ def test_git_files_manual_mode_writes_without_commit(tmp_path, monkeypatch):
     _run(body, tmp_path, monkeypatch, project={"mode": "manual"})
 
 
-@pytest.mark.parametrize("agent, action, label", [
-    ("TestAgent", "run_tests", "测试截图"),
-    ("TestAgent", "run_playtest", "Playtest 截图"),
-    ("TestAgent", "smoke", "测试截图"),
-    ("ArtistAgent", "generate_assets", "资产占位图"),
-    ("ArtistAgent", "paint", "美术资产"),
-    ("UEEditorAgent", "capture", "UE 编辑器截图"),
-    ("ReviewAgent", "review", "媒体文件"),
-])
-def test_git_files_media_commit_label(tmp_path, monkeypatch, agent, action, label):
+def test_git_files_delivers_media_and_code_together(tmp_path, monkeypatch):
     async def body(env):
         _patch_git(monkeypatch, env, tmp_path, git_result=COMMITTED)
         _patch_deploy(monkeypatch, env)
         result = _media_result()
-        await _git_files(env, result, agent=agent, action=action)
-        assert _git_names(env) == ["write_and_commit", "commit", "push"]
-        assert env.git[1] == ("commit", PROJECT_ID, f"[{agent}] {label}: {TITLE}", agent)
-        assert env.git[2] == ("push", PROJECT_ID)
-        assert (env.repo_dir / MEDIA_PATH).read_bytes() == b"png"
+        await _git_files(env, result, agent="ArtistAgent", action="paint")
+        assert _git_names(env) == ["deliver"]
+        assert env.git[0][2] == result["files"] and env.git[0][6] == {MEDIA_PATH:b"png"}
         assert "_media_files" not in result
-
-    _run(body, tmp_path, monkeypatch)
-
-
-def test_git_files_media_commit_error_does_not_break_main_flow(tmp_path, monkeypatch):
-    async def body(env):
-        _patch_git(monkeypatch, env, tmp_path, git_result=COMMITTED,
-                   commit_error=RuntimeError("media boom"))
-        _patch_deploy(monkeypatch, env)
-        out = await _git_files(env, _media_result())
-        assert out == {"commit_hash": "c0ffee1", "pushed": True, "branch": "main"}
-        assert _git_names(env) == ["write_and_commit", "commit"]
-        assert (env.repo_dir / MEDIA_PATH).read_bytes() == b"png"
-        assert _command_kinds(env) == ["write_file", "git_commit", "git_push"]
 
     _run(body, tmp_path, monkeypatch)
 
@@ -613,7 +572,7 @@ def test_git_files_without_media_makes_no_extra_commit(tmp_path, monkeypatch):
         _patch_git(monkeypatch, env, tmp_path, git_result=COMMITTED)
         _patch_deploy(monkeypatch, env)
         await _git_files(env, {"files": {"src/a.py": "x"}, "_media_files": {}})
-        assert _git_names(env) == ["write_and_commit"]
+        assert _git_names(env) == ["deliver"]
 
     _run(body, tmp_path, monkeypatch)
 
@@ -647,7 +606,7 @@ def test_git_files_registers_custom_repo_path_and_inits_missing_repo(tmp_path, m
         _patch_git(monkeypatch, env, tmp_path, git_result=COMMITTED, exists=False)
         _patch_deploy(monkeypatch, env)
         await _git_files(env, {"files": {"src/a.py": "x"}})
-        assert _git_names(env) == ["set_project_path", "init_repo", "write_and_commit"]
+        assert _git_names(env) == ["set_project_path", "init_repo", "deliver"]
         assert env.git[0] == ("set_project_path", PROJECT_ID, custom)
         assert env.git[1] == ("init_repo", PROJECT_ID, "l3", "演示项目")
 
@@ -661,7 +620,7 @@ def test_git_files_skips_path_registration_for_default_location(tmp_path, monkey
         _patch_git(monkeypatch, env, tmp_path, git_result=COMMITTED)
         _patch_deploy(monkeypatch, env)
         await _git_files(env, {"files": {"src/a.py": "x"}})
-        assert _git_names(env) == ["write_and_commit"]
+        assert _git_names(env) == ["deliver"]
 
     _run(body, tmp_path, monkeypatch,
          project={"git_repo_path": str(PROJECTS_DIR / PROJECT_ID)})
@@ -673,7 +632,7 @@ def test_git_files_skips_path_registration_when_already_registered(tmp_path, mon
         _patch_deploy(monkeypatch, env)
         monkeypatch.setattr(orch_module.git_manager, "_custom_paths", {PROJECT_ID: "x"})
         await _git_files(env, {"files": {"src/a.py": "x"}})
-        assert _git_names(env) == ["write_and_commit"]
+        assert _git_names(env) == ["deliver"]
 
     _run(body, tmp_path, monkeypatch, project={"git_repo_path": str(tmp_path / "custom")})
 
@@ -1672,21 +1631,22 @@ def test_poll_treats_unusable_dependencies_as_none(tmp_path, monkeypatch, raw):
     _run(body, tmp_path, monkeypatch, ticket={"dependencies": raw})
 
 
-def _assert_zombie_reset(env, status=IN_PROGRESS, to="pending"):
-    assert len(env.logs) == 1
-    args, kwargs = env.logs[0]
-    assert args[:7] == (
-        PROJECT_ID, REQ_ID, TICKET_ID, "Orchestrator", "zombie_reset", status, to,
-    )
+async def _assert_zombie_reset(env, status=IN_PROGRESS, to="pending"):
+    (project, event, log), = env.sse
+    assert (project, event) == (PROJECT_ID, "log_added")
+    stored = await env.db.fetch_one("SELECT * FROM ticket_logs WHERE id=?", (log["id"],))
+    assert stored["project_id"] == project and stored["detail"] == log["detail"]
+    assert (log["requirement_id"], log["ticket_id"], log["agent_type"], log["action"], log["from_status"],
+            log["to_status"], log["level"]) == (REQ_ID, TICKET_ID, "Orchestrator", "zombie_reset", status, to, "warning")
+    payload = json.loads(log["detail"])
+    message = payload.pop("message")
     if status == IN_PROGRESS and to == "pending":
-        assert ZOMBIE_MESSAGE.fullmatch(args[7])
+        assert ZOMBIE_MESSAGE.fullmatch(message)
     else:
-        assert args[7].startswith(f"工单在「{status}」卡死 ")
-        assert f"回退到「{to}」重跑该阶段。" in args[7]
-    assert args[8] == "warning"
-    stale = kwargs["detail_data"]["stale_seconds"]
+        assert message.startswith(f"工单在「{status}」卡死 ") and f"回退到「{to}」重跑该阶段。" in message
+    stale = payload["stale_seconds"]
     assert isinstance(stale, int) and stale >= 300
-    assert kwargs == {"detail_data": {"stale_seconds": stale, "from": status, "to": to}}
+    assert payload == {"stale_seconds": stale, "from": status, "to": to}
 
 
 def _assert_untouched(env, row, status=IN_PROGRESS):
@@ -1695,6 +1655,20 @@ def _assert_untouched(env, row, status=IN_PROGRESS):
     assert env.aborted == []
     assert env.enqueued == []
     assert env.tail == POLL_TAIL
+
+
+@pytest.mark.parametrize("age,expected", [(10, IN_PROGRESS), (600, "pending")])
+def test_poll_respects_negative_offset_in_stored_heartbeat(tmp_path, monkeypatch, age, expected):
+    from datetime import datetime, timedelta, timezone
+
+    async def body(env):
+        heartbeat = datetime.now(timezone(timedelta(hours=-5))) - timedelta(seconds=age)
+        await _set_ticket(env, status=IN_PROGRESS, updated_at=heartbeat.isoformat())
+        _wire_poll(monkeypatch, env)
+        await env.orch._poll_once()
+        assert (await _ticket_row(env))["status"] == expected
+
+    _run(body, tmp_path, monkeypatch)
 
 
 def test_poll_rewinds_zombie_ticket(tmp_path, monkeypatch):
@@ -1706,7 +1680,7 @@ def test_poll_rewinds_zombie_ticket(tmp_path, monkeypatch):
         assert row["updated_at"] != OLD_TS
         assert env.rewinds == [(TICKET_ID, IN_PROGRESS)]
         assert env.aborted == [TICKET_ID]
-        _assert_zombie_reset(env)
+        await _assert_zombie_reset(env)
         assert env.enqueued == []
         assert env.subtask_checks == []
         assert env.tail == POLL_TAIL
@@ -1720,7 +1694,7 @@ def test_poll_zombie_rewinds_even_when_cli_abort_fails(tmp_path, monkeypatch):
         await env.orch._poll_once()
         assert (await _ticket_row(env))["status"] == "pending"
         assert env.aborted == [TICKET_ID]
-        _assert_zombie_reset(env)
+        await _assert_zombie_reset(env)
         assert env.enqueued == []
         assert env.tail == POLL_TAIL
 
@@ -1745,7 +1719,7 @@ def test_poll_zombie_uses_rewind_target_returned_by_helper(tmp_path, monkeypatch
         _wire_poll(monkeypatch, env, rewind="architecture_done")
         await env.orch._poll_once()
         assert (await _ticket_row(env))["status"] == "architecture_done"
-        _assert_zombie_reset(env, to="architecture_done")
+        await _assert_zombie_reset(env, to="architecture_done")
         assert env.enqueued == []
 
     _run(body, tmp_path, monkeypatch, ticket=ZOMBIE)
@@ -1758,7 +1732,7 @@ def test_poll_treats_stale_deploying_ticket_as_zombie(tmp_path, monkeypatch):
         assert env.rewinds == [(TICKET_ID, "deploying")]
         assert (await _ticket_row(env))["status"] == "pending"
         assert env.aborted == [TICKET_ID]
-        _assert_zombie_reset(env, status="deploying")
+        await _assert_zombie_reset(env, status="deploying")
         assert env.enqueued == []
 
     _run(body, tmp_path, monkeypatch, ticket={"status": "deploying", "updated_at": OLD_TS})
@@ -1786,8 +1760,8 @@ def test_poll_rewinds_running_ticket_older_than_five_minutes(tmp_path, monkeypat
         await env.orch._poll_once()
         assert env.rewinds == [(TICKET_ID, IN_PROGRESS)]
         assert (await _ticket_row(env))["status"] == "pending"
-        _assert_zombie_reset(env)
-        stale = env.logs[0][1]["detail_data"]["stale_seconds"]
+        await _assert_zombie_reset(env)
+        stale = json.loads(env.sse[0][2]["detail"])["stale_seconds"]
         assert 400 <= stale < 460
 
     _run(body, tmp_path, monkeypatch)
@@ -1817,7 +1791,7 @@ def test_poll_zombie_check_accepts_timestamp_suffixes(tmp_path, monkeypatch, sta
         await env.orch._poll_once()
         assert env.rewinds == [(TICKET_ID, IN_PROGRESS)]
         assert (await _ticket_row(env))["status"] == "pending"
-        _assert_zombie_reset(env)
+        await _assert_zombie_reset(env)
 
     _run(body, tmp_path, monkeypatch, ticket={"status": IN_PROGRESS, "updated_at": stamp})
 
@@ -2065,3 +2039,63 @@ def test_diagnose_sop_stage_requires_matching_action(tmp_path, monkeypatch):
         assert env.calls[-1][1]["sop_stage"] == target
 
     _run(body, tmp_path, monkeypatch, project=UE_PROJECT)
+
+
+@pytest.mark.parametrize("change", ["heartbeat", "run", "cancel", "pause", "audit"])
+def test_zombie_reset_rechecks_snapshot_before_stop(tmp_path, monkeypatch, change):
+    import sqlite3
+    async def body(env):
+        _wire_poll(monkeypatch, env)
+        async def race(*_):
+            if change == "heartbeat":
+                await _set_ticket(env, updated_at=_ago(1))
+            elif change == "run":
+                await _set_ticket(env, active_run_id="replacement")
+            elif change == "cancel":
+                await _set_ticket(env, status="cancelled")
+            elif change == "pause":
+                await env.db.update("requirements", {"status": "paused"}, "id=?", (REQ_ID,))
+            else:
+                await env.db.execute("CREATE TRIGGER no_reset BEFORE INSERT ON ticket_logs BEGIN SELECT RAISE(ABORT,'no log'); END")
+            return "pending"
+        env.orch._zombie_rewind_status = race
+        if change == "audit":
+            with pytest.raises(sqlite3.IntegrityError, match="no log"):
+                await env.orch._poll_once()
+        else:
+            await env.orch._poll_once()
+        assert (await _ticket_row(env))["status"] == ("cancelled" if change == "cancel" else IN_PROGRESS)
+        assert not env.aborted and not env.sse
+        assert not await env.db.fetch_all("SELECT id FROM ticket_logs")
+    _run(body, tmp_path, monkeypatch, ticket=ZOMBIE)
+
+
+@pytest.mark.parametrize("scenario", ["success", "stale", "insert_error"])
+def test_breaking_change_preserves_parent_until_replacement_commits(tmp_path, monkeypatch, scenario):
+    from orchestration.change_flows import breaking_flow
+    async def body(env):
+        row = await _ticket_row(env)
+        async def title(*_):
+            if scenario == "stale":
+                await _set_ticket(env, status="deployed")
+            return "替代工单"
+        env.orch._extract_title_from_comment = title
+        env.orch._write_phase_comment = _recorder(env.calls)
+        env.orch.post_milestone_comment = _recorder(env.commands)
+        if scenario == "insert_error":
+            await env.db.execute("CREATE TRIGGER no_child BEFORE INSERT ON tickets BEGIN SELECT RAISE(ABORT,'no child'); END")
+        await breaking_flow(env.orch, env.db, TICKET_ID, PROJECT_ID, "新要求", SimpleNamespace(reason="更改设计"), None, row)
+        parent = await _ticket_row(env)
+        children = await env.db.fetch_all("SELECT id, title FROM tickets WHERE source_ticket_id=?", (TICKET_ID,))
+        logs = await env.db.fetch_all("SELECT action, layer, detail FROM ticket_logs")
+        if scenario == "success":
+            assert parent["status"] == "cancelled" and parent["change_count"] == 1
+            assert len(children) == 1 and children[0]["title"] == "替代工单"
+            assert len(logs) == 1 and (logs[0]["action"], logs[0]["layer"]) == ("breaking_change", "harness")
+            assert json.loads(logs[0]["detail"])["new_ticket_id"] == children[0]["id"]
+            assert len(env.calls) == 2
+        else:
+            assert parent["status"] == ("deployed" if scenario == "stale" else "pending")
+            assert not parent["change_count"] and not children and not logs and not env.calls
+            assert len(env.commands) == (1 if scenario == "insert_error" else 0)
+    _run(body, tmp_path, monkeypatch)

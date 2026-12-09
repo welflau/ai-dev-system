@@ -148,9 +148,10 @@ async def _env(tmp_path, monkeypatch, *, req_extra=None, traits="[]"):
             return env.code_ctx
     monkeypatch.setattr(memory_module, "AgentMemory", FakeMemory)
 
-    import api.milestones as ms_module
+    from services import milestone_planning as ms_module
 
-    async def fake_associate(pid, rid, title, desc, **kw):
+    async def fake_associate(pid, rid, title, desc, *, store, **kw):
+        assert store is test_db
         row = await test_db.fetch_one(
             "SELECT status FROM requirements WHERE id = ?", (rid,)
         )
@@ -687,6 +688,14 @@ def test_initial_status_by_scale(tmp_path, monkeypatch, complexity, count, expec
     _run(body, tmp_path, monkeypatch)
 
 
+def test_single_video_package_starts_at_director_pipeline_entry(tmp_path, monkeypatch):
+    async def body(env):
+        env.agent_result = _result(_tk("四幕漫剧", module="production"), complexity="complex")
+        await _handle(env)
+        assert [t["status"] for t in await _tickets(env)] == ["pending"]
+    _run(body, tmp_path, monkeypatch, traits='["category:video","pipeline:video"]')
+
+
 def test_non_dict_entries_count_toward_scale(tmp_path, monkeypatch):
     """现状：规模按回传的原始条数算。不是字典的条目不建工单，但计入条数。"""
     async def body(env):
@@ -998,7 +1007,7 @@ def test_milestone_failure_is_not_fatal(tmp_path, monkeypatch):
 def test_milestone_is_associated_before_branch_is_created(tmp_path, monkeypatch):
     """里程碑关联在建分支之前：关联时还没有任何 Git 调用，需求上也还没有分支名。"""
     async def body(env):
-        import api.milestones as ms_module
+        from services import milestone_planning as ms_module
         inner = ms_module.auto_associate_requirement
         seen = []
 

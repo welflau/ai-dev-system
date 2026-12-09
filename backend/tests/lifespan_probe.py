@@ -109,13 +109,24 @@ async def probe(case, folder):
 
     cfg = uvicorn.Config(app, log_config=None, lifespan="on", access_log=False)
     server = uvicorn.Server(cfg)
+
+    async def serve():
+        try:
+            await server.serve(sockets=[listener])
+        except SystemExit as exc:
+            # 部分 Uvicorn 版本在 lifespan 启动失败时退出，须在任务内捕获才能继续检查清理。
+            if case not in {"schema-error", "startup-cancel"} or exc.code != 3:
+                raise
+            return exc.code
+        return 0
+
     # 不运行主应用的 API，不导入业务调度器，也不访问实际项目、素材库或 MCP 服务。
     with patch.dict(sys.modules, modules), \
             patch.object(config, "BASE_DIR", folder / "backend"), \
             patch.object(config.settings, "ART_ASSETS_LOCAL_PATH", ""), \
             patch.object(config.settings, "GLOBAL_KNOWLEDGE_LOCAL_PATH", ""):
         try:
-            task = asyncio.create_task(server.serve(sockets=[listener]))
+            task = asyncio.create_task(serve())
             while not server.started and not task.done():
                 await asyncio.sleep(0.01)
             if server.started:
@@ -128,7 +139,7 @@ async def probe(case, folder):
                                 {"_checkpoint_gc_loop", "_session_materials_gc_loop"})
                 report["gc_at_ready"] = len(gc_tasks)
                 server.should_exit = True
-            await task
+            report["server_exit"] = await task
         finally:
             listener.close()
         report["workers_after_serve"] = sorted(active)

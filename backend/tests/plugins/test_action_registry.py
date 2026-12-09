@@ -145,10 +145,12 @@ def test_skill_local_action_overrides_plugin(tmp_path):
     assert action.__class__.__name__ == "LocalCompile"
 
 
-def test_skill_runner_resolves_plugin_action():
-    actions = SkillRunner(_skill(["ue_compile_check"]))._build_actions()
+def test_skill_runner_resolves_plugin_action(tmp_path):
+    # 模拟没有本地 actions/ 的 skill，不能意外扫描运行 pytest 的工作目录。
+    actions = SkillRunner(_skill(["ue_compile_check"], source=tmp_path / "SKILL.md"))._build_actions()
     assert "ue_compile_check" in actions
     assert actions["ue_compile_check"].name == "ue_compile_check"
+    assert type(actions["ue_compile_check"]) is require_action_class("ue_compile_check")
 
 
 def test_skill_runner_keeps_public_tools_and_skips_mcp():

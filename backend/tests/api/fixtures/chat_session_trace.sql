@@ -1,4 +1,9 @@
 CREATE TABLE chat_sessions (id TEXT PRIMARY KEY, project_id TEXT, title TEXT);
+CREATE TABLE projects (id TEXT PRIMARY KEY, git_repo_path TEXT);
+CREATE TABLE ai_gen_tasks (
+    id TEXT PRIMARY KEY, project_id TEXT, session_id TEXT, kind TEXT, provider TEXT, engine TEXT,
+    status TEXT, created_at TEXT, prompt TEXT
+);
 CREATE TABLE chat_messages (
     id TEXT PRIMARY KEY, session_id TEXT, project_id TEXT, role TEXT DEFAULT 'user', content TEXT,
     action_type TEXT, action_data TEXT, thinking_json TEXT, turn_id TEXT,

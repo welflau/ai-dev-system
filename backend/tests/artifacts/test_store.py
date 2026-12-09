@@ -443,6 +443,18 @@ def test_put_ticket_brief_creates_source(tmp_path):
     _run(body, tmp_path)
 
 
+def test_video_ticket_keeps_original_commission(tmp_path):
+    async def body(db, repo):
+        await db.execute("UPDATE projects SET traits=? WHERE id=?", ('["category:video","pipeline:video"]', PROJECT_ID))
+        source = "按 docs/Design/原稿.md 改编，第一人称，水彩绘本。"
+        await db.execute("UPDATE requirements SET description=? WHERE id=?", (source, REQ_ID))
+        ref = await ArtifactStore().put_ticket_brief(project_id=PROJECT_ID, ticket_id=TICKET_ID, repo_path=str(repo))
+        brief = json.loads(Path(ref.abs_path).read_text(encoding="utf-8"))
+        assert brief["production_request"]["description"] == source
+        assert brief["description"] != source
+    _run(body, tmp_path)
+
+
 def test_put_ticket_brief_is_idempotent(tmp_path):
     """返工重跑时需求快照不应变化，也不该堆出一串重复行。"""
     async def body(db, repo):
