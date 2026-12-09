@@ -1,0 +1,84 @@
+<!doctype html>
+<!-- 由 scripts/docs-html/export.mjs 生成，请编辑 Markdown 原稿。 -->
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WebRacing3D 工单重做 · ADS 文档</title><link rel="stylesheet" href="assets/refactor-docs/reader.css"></head>
+<body><nav class="bar" aria-label="主导航"><b>ADS · 开发文档</b><a href="%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E6%96%87%E6%A1%A3%E7%B4%A2%E5%BC%95.html">系列索引</a></nav>
+<main><header><p class="meta">项目文档 · <a href="20261128_01_WebRacing3D%E5%B7%A5%E5%8D%95%E9%87%8D%E5%81%9A%E9%AA%8C%E6%94%B6.md">Markdown 原稿</a></p>
+<h1>WebRacing3D 工单重做</h1></header><details><summary>本页目录（4 节）</summary><ol><li><a href="#section-1">重做前基线</a></li><li><a href="#section-2">验收方法</a></li><li><a href="#section-3">本轮实测发现</a></li><li><a href="#section-4">工单交付与试玩结果</a></li></ol></details>
+<article><p>ADS 项目 <code>PRJ-20261110-46e015</code>，仓库 <code>F:\ADS_Projects\WebRacing3D</code>。本次整体验收工单 <code>TK-20261128-572764</code>，对应原型需求 <code>REQ-20261110-a8d042</code>。范围是单机 3D 环赛、第三人称驾驶、键盘与触屏、有效圈计时及重置。</p>
+<h2 id="section-1">重做前基线</h2>
+<ul>
+<li>旧仓库的本地 main 为 <code>5882c52</code>。旧需求显示完成，实际工单是 2 张 deployed、1 张 blocked、3 张 pending。新工单保留这六张历史记录。</li>
+<li>根首页是独立的「竞速仪表盘」；原预览从已入库的 <code>dist/</code> 加载另一份早期页面。对基线执行 Vite 全新构建，返回 HTML 与 ADS 上的预览不一致。</li>
+<li>旧源码执行 <code>tsc --noEmit</code> 有 6 个诊断，包括不存在的 TrackBuilder、ImportMeta 未声明 hot、VehiclePhysics 重复定义 state。</li>
+</ul>
+<h2 id="section-2">验收方法</h2>
+<ol>
+<li>
+<p>先从 ADS 工单的开发记录核对工单提交，再检查与上述基线相比实际变更的入口与游戏源码。</p>
+</li>
+<li>
+<p>在 ADS 仓库运行以下命令。构建只写临时目录，逐个比对 HTML 和生产资源，避免旧 dist 冒充新交付。</p>
+<pre><code class="language-powershell">python scripts/tests/verify_ads_vite_delivery.py --repo F:/ADS_Projects/WebRacing3D --url http://127.0.0.1:8000/api/projects/PRJ-20261110-46e015/preview/dev/index.html
+</code></pre>
+</li>
+<li>
+<p>在实际预览中验证 WebGL 画布、传统键盘操作、触屏控制、合法圈结算和重置；将实际通过的项目与尚未验证的项目分开记录。</p>
+</li>
+</ol>
+<h2 id="section-3">本轮实测发现</h2>
+<ul>
+<li>之前的分文件生成误将 <code>src/types/track.ts</code> 匹配到 <code>src/track/Track.ts</code>，且 CLI 可能用 <code>&lt;tool_calls&gt;</code> 或 <code>&lt;system-reminder&gt;</code> 回答源码请求。路径匹配现在区分明确指定的目录；文本开发调用明确要求直接输出文件，识别这类回复后只为该文件补试一次，仍无效则拒收。</li>
+<li>新版工单计划包含 <code>race/physics.ts</code>、<code>race/view.ts</code>、<code>race/app.ts</code>、<code>race/physics.test.ts</code> 和四个入口/配置文件。它们来自 ADS DevAgent 的工单调用。</li>
+<li>第一批候选物理按切向行驶里程累加，场景的龙门却位于 <code>track[0]</code>。在生产物理上只施加油门、转向，分别沿中心线和左右偏移 3 的线路跑一圈；三次结算均不在穿过龙门的那一帧，结算点到龙门中心为 5.77、23.52、11.40。三种车道的穿线位置才是复验依据，不能只测试累计数字达到 1。</li>
+<li>首版入口的类型检查实际检出 TS2367；第一次成绩还可能只保留在内存。这两项都要在最终工单提交上复测。</li>
+</ul>
+<p>复测真实终点（Node 24，脚本只给生产物理输入油门和转向，不改车辆位置或圈数）：</p>
+<pre><code class="language-powershell">node --experimental-strip-types scripts/tests/verify_webracing_finish.mjs F:/ADS_Projects/WebRacing3D
+</code></pre>
+<h2 id="section-4">工单交付与试玩结果</h2>
+<div class="table-scroll"><table>
+<thead>
+<tr>
+<th>证据</th>
+<th>结果</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>游戏源码归属</td>
+<td>同一张 ADS 工单的 DevAgent 提交：<code>51bd3a1</code> 接通游戏入口；<code>d18e174</code> 修正过门结算与成绩持久化；<code>de23ff2</code> 修正窄屏开局布局、遮挡视线的横幅与测试。</td>
+</tr>
+<tr>
+<td>测试文件恢复</td>
+<td>运行旧代码的服务一度把 CLI 工具标记写入测试；用 ADS 检查点 <code>CP-20261128-9ef7e1</code> 恢复本工单的该文件和笔记（<code>2d74e9d</code>），没有覆盖游戏源码。</td>
+</tr>
+<tr>
+<td>最终源码检查</td>
+<td>工单的 H5 编译修复器根据编译器的行列和真实坐标类型，修正生成测试里的 <code>car.position.x/z</code>，由 DevAgent 提交 <code>3776d54</code>。<code>tsc --noEmit</code> 通过；Node 执行工单自己的测试 7/7 通过（含三车道、倒车、乱序、绕开龙门、重置）。</td>
+</tr>
+<tr>
+<td>游戏构建与来源</td>
+<td>工单 TestAgent 完成 Vite 构建和 H5 浏览器试玩。用临时目录重新从仓库构建，开发预览 HTML 和所有生产资源逐字节一致。HTML SHA-256 前缀 <code>9f204e54c1ac0391</code>，入口脚本 <code>assets/index-BfmehXGl.js</code>。新检出请先执行 <code>npm run build</code>，不要直接打开历史提交里的 dist。</td>
+</tr>
+<tr>
+<td>完赛位置</td>
+<td>独立测试只输入油门和方向，三条车道均在穿过可见棋盘标线时结算。标线宽 1.4，检查考虑其实际宽度；旧提交用同一判据三条均失败。</td>
+</tr>
+<tr>
+<td>正式预览交互</td>
+<td>8000 的真实开发预览：键盘驾驶 403.3 个场景单位，按序读到检查点 0、1、2、3 后完赛；能再开、倒车不刷圈、重置，刷新保留最佳成绩。390×844 竖屏可双指同时给油和转向，两种尺寸的开始页标题和按钮正常排列。全程拦截外网依赖并检查页面异常和 HTTP 错误。</td>
+</tr>
+<tr>
+<td>产品验收与部署</td>
+<td>代码评审记录为 6/10 警告。第一次产品验收只看到最后一次修测试的文件，遗漏先前交付；补齐本工单历次写入的实际源码清单和重新执行的五条命令记录后，ProductAgent 独立评为 <strong>9/10 通过</strong>，验收提交 <code>195285a</code>。DeployAgent 已将本单置为 <code>deployed</code>。从原项目卡进入工单的「部署（Web）」再点内嵌试玩，能开始比赛并用方向键加速。</td>
+</tr>
+</tbody>
+</table></div>
+<p>本次原项目采用本地 Git 提交，未推送远端。为在不重启 8000 的情况下验证 ADS 修复，部分开发和产品验收阶段由仅处理本票的进程执行；使用同一数据库、标准调度和 Git 交付流程。未另建游戏，未由操作员手写游戏补丁。</p>
+<p><a href="http://127.0.0.1:8000/api/projects/PRJ-20261110-46e015/preview/dev/index.html">打开本地试玩</a> · <a href="screenshots/20261128-webracing-desktop.png">桌面驾驶截图</a> · <a href="screenshots/20261128-webracing-mobile.png">手机触控截图</a></p>
+<p>浏览器复验（使用 Python Playwright、无头 Chromium）：</p>
+<pre><code class="language-powershell">python scripts/tests/drive_webracing.py --repo F:/ADS_Projects/WebRacing3D --url http://127.0.0.1:8000/api/projects/PRJ-20261110-46e015/preview/dev/index.html --ticket TK-20261128-572764
+</code></pre>
+</article><nav class="adjacent" aria-label="相邻文档"><a href="20261127_01_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E6%9C%AC%E5%9C%B0%E9%AA%8C%E6%94%B6%E4%B8%8E%E5%BE%85%E8%AF%84%E5%AE%A1%E4%BA%8B%E9%A1%B9.html">上一篇：ADS 代码重构：本地验收报告</a>
+<a href="ADS%E7%B3%BB%E7%BB%9F%E7%89%B9%E6%80%A7%E6%80%BB%E8%A7%88.html">下一篇：ADS 系统特性总览</a></nav></main></body></html>

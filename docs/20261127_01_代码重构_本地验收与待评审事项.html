@@ -1,0 +1,144 @@
+<!doctype html>
+<!-- 由 scripts/docs-html/export.mjs 生成，请编辑 Markdown 原稿。 -->
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ADS 代码重构：本地验收报告 · ADS 文档</title><link rel="stylesheet" href="assets/refactor-docs/reader.css"></head>
+<body><nav class="bar" aria-label="主导航"><b>ADS · 开发文档</b><a href="%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E6%96%87%E6%A1%A3%E7%B4%A2%E5%BC%95.html">系列索引</a></nav>
+<main><header><p class="meta">项目文档 · <a href="20261127_01_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E6%9C%AC%E5%9C%B0%E9%AA%8C%E6%94%B6%E4%B8%8E%E5%BE%85%E8%AF%84%E5%AE%A1%E4%BA%8B%E9%A1%B9.md">Markdown 原稿</a></p>
+<h1>ADS 代码重构：本地验收报告</h1></header><details><summary>本页目录（4 节）</summary><ol><li><a href="#section-1">对照方案的最终指标</a></li><li><a href="#section-2">验证边界</a></li><li><a href="#section-3">R4 第 3 步：实施结果</a></li><li><a href="#section-4">第 193 批：CLI 续聊和预算修复</a></li></ol></details>
+<article><p>对应<a href="20261124_01_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84%E6%96%B9%E6%A1%88.html">重构方案</a>。本页记录实际运行过的检查。当前改动在工作区，未提交，也没有触发远端 CI。</p>
+<div class="table-scroll"><table>
+<thead>
+<tr>
+<th>阶段</th>
+<th>当前结果</th>
+<th>复查入口</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>R0 安全网</td>
+<td>测试用临时数据库、文件目录和模型替身；静态门禁覆盖未跟踪的自有源码。两个 Python 版本上，结果处理、工单管线和 CLI 流入口语句覆盖率分别为 95.83%、82.86%、79.31%，均超过 70% 目标。</td>
+<td><a href="../scripts/coverage_report.py">覆盖率报告脚本</a>、<a href="../scripts/code_metrics.py">度量</a></td>
+</tr>
+<tr>
+<td>R1 数据访问</td>
+<td>API、编排和应用入口以及 orchestration/、services/、app_runtime/ 均通过直接库操作和 SQL 字面量门禁；工单状态写点 1 处、动态更新 0 处。仓储在同一事务中写状态和日志，提交后发事件。</td>
+<td><a href="../backend/repositories/ticket_state.py">状态仓储</a>、<a href="../backend/tests/api/test_operator_transitions.py">操作回归</a>、<a href="../dev-notes/2026-11-27_188_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E5%90%AF%E5%8A%A8%E5%92%8C%E7%BC%96%E6%8E%92%E7%9A%84%E6%95%B0%E6%8D%AE%E8%AE%BF%E9%97%AE%E4%B8%8E%E6%A1%8C%E9%9D%A2%E9%AA%8C%E6%94%B6.html">迁移核对</a></td>
+</tr>
+<tr>
+<td>R2 编排器</td>
+<td>入口 1045 行；不直接导入 L3。处理器和分步管线各自有特征测试。未注册处理器的产品行为保留，见原方案第九节。</td>
+<td><a href="../backend/orchestrator.py">入口</a>、<a href="../backend/orchestration/">编排协作者</a></td>
+</tr>
+<tr>
+<td>R3 路由</td>
+<td>350 个处理函数，最长 38 行。聊天入口的 25 个路由、项目的 21 个路由、工单的 27 个路由按功能注册；同名包保留旧入口。第 188、191、192 批的完整 OpenAPI（含 314 条路径、操作顺序和 schemas）逐字节一致。</td>
+<td><a href="../scripts/check_api_routes.py">路由门禁</a>、<a href="../backend/api/">API 包</a></td>
+</tr>
+<tr>
+<td>R4 模型客户端</td>
+<td>兼容入口 300 行。L0 定义调用和流式查询协议；Action、Agent、Skill 通过实例取得模型。之前的反向依赖已移除，本批再清除剩余 27 条 L3 → L1。</td>
+<td><a href="../backend/llm_client.py">兼容入口</a>、<a href="../backend/llm/">实现</a></td>
+</tr>
+<tr>
+<td>R5 前端</td>
+<td>44 个原生模块；22 项离线浏览器冒烟通过。自有前端只在 api.js 直接调用 fetch。18 份样式在 Chromium 中形成同一组 2804 条规则，保持原层叠顺序。</td>
+<td><a href="../frontend/js/main.mjs">页面入口</a>、<a href="../scripts/frontend/smoke/workspace.spec.mjs">浏览器测试</a></td>
+</tr>
+<tr>
+<td>R6 共用约定</td>
+<td>自有代码未归层 0；最长函数 150，超过 200 行为 0。自有代码延迟导入 13.31%，宽泛空处理 92；实际方向违规、循环和双向依赖均为 0。</td>
+<td><a href="../backend/layers.toml">分层声明</a>、<a href="../backend/metrics_baseline.json">静态基线</a></td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="section-1">对照方案的最终指标</h2>
+<div class="table-scroll"><table>
+<thead>
+<tr>
+<th>检查项</th>
+<th style="text-align:right">计划目标</th>
+<th style="text-align:right">本地结果</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>自有后端语句覆盖率</td>
+<td style="text-align:right">≥ 50%</td>
+<td style="text-align:right">见下表两个解释器的全量实测</td>
+</tr>
+<tr>
+<td>Python 最长函数 / 超过 200 行的函数数</td>
+<td style="text-align:right">≤ 150 / 0</td>
+<td style="text-align:right">150 / 0</td>
+</tr>
+<tr>
+<td>最大 Python / JS 文件行数</td>
+<td style="text-align:right">≤ 1500 / ≤ 3000</td>
+<td style="text-align:right">1473 / 2165</td>
+</tr>
+<tr>
+<td>API 直接数据库调用 / 工单状态写入点</td>
+<td style="text-align:right">0 / 1</td>
+<td style="text-align:right">0 / 1；动态更新候选 0</td>
+</tr>
+<tr>
+<td>自有未归层 / 实际方向违规</td>
+<td style="text-align:right">0 / 0</td>
+<td style="text-align:right">0 / 0</td>
+</tr>
+<tr>
+<td>自有源码延迟导入占比 / 宽泛空异常处理</td>
+<td style="text-align:right">≤ 15% / ≤ 100</td>
+<td style="text-align:right">13.31% / 92</td>
+</tr>
+<tr>
+<td>前端内联 onclick</td>
+<td style="text-align:right">0</td>
+<td style="text-align:right">0</td>
+</tr>
+</tbody>
+</table></div>
+<p>守卫对整个扫描范围报告 712 个模块，含 2 个不在自有源码口径的未归层模块。静态基线使用主仓库的自有源码；全范围与自有范围均无方向违规或循环。44 个 ES 模块 lint 为 0 错误、42 条警告。前端检查命令通过（含 2 项协议测试和 22 个回归脚本），无头 Chromium 的 22 项工作台冒烟另行通过。</p>
+<h2 id="section-2">验证边界</h2>
+<p>第 192 批在 Windows 的两个独立副本运行全量 pytest。640 个自有后端源文件在工作区、两个测试副本和打包副本内容一致（5 个 Git 文件仅换行符不同）；覆盖率使用各解释器及其 coverage.py 版本实际统计的可执行语句数。</p>
+<div class="table-scroll"><table>
+<thead>
+<tr>
+<th>Python</th>
+<th>FastAPI / Starlette / Uvicorn</th>
+<th>全量回归</th>
+<th>自有后端语句覆盖率</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>3.12.13</td>
+<td>0.163.2 / 0.52.1 / 0.54.0</td>
+<td>2547 通过，402.43 秒；1 条 Starlette TestClient 的弃用警告</td>
+<td>27031 / 49941（54.13%）</td>
+</tr>
+<tr>
+<td>3.14.3</td>
+<td>0.141.0 / 0.52.1 / 0.42.0</td>
+<td>2547 通过，395.36 秒</td>
+<td>26855 / 49768（53.96%）</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>Windows 交付包：</strong> <a href="../dist/AI-Dev-System-20261127-R192-windows.zip">下载第 192 批 ZIP</a>。130,705,870 字节，7281 个文件，打包文件清单与第 191 批一致，逐项 CRC 校验通过。SHA-256：<code>61408518db0b09ee1d9fe7f6652b117494c84c88e6405a33d3fca8c5104ec1db</code>。解压后进入 <code>AI-Dev-System</code> 目录，在 PowerShell 运行 <code>.\AI-Dev-System.exe --check-install</code> 可复查。本轮在干净目录运行退出 0，实际导入 FastAPI 0.141.0、Starlette 0.52.1。已验证窗口绑定、OpenAPI、Agent 与插件发现、Agent 的生产模型装配、产物词表和前端资源；未测试实际 GUI 操作。</p>
+<p>数据访问门禁只检查上表所列的应用目录和入口。SQLite 迁移、仓储本身、外部编辑器自己的数据库不在「直接调用为零」的口径内。结构验收没有改变第九节所列的产品行为，例如未注册处理器的回退方式、派单异常是否退回已提交；业务策略调整仍需另定。</p>
+<p>浏览器连接仅返回固定样本的本地 HTTP 服务。后端测试在不含业务数据和认证配置的独立副本中运行；工单端到端回归使用真实 SQLite、工作目录和 SOP，把模型执行替换为可预测的结果。桌面自检通过 PyInstaller 生成的 Windows 可执行文件运行，不创建窗口、启动后台服务或派发业务工单。远端 Ubuntu / Python 3.12 CI、真实窗口交互及生产服务未验证。</p>
+<p>对分阶段步骤另做源码核对：四个 UE 工具沿同一 <a href="../backend/plugins/ue5/process_action.py">UEProcessAction</a> 基类处理子进程，编译和打包再共用 UEBuildAction。按自有源码的 AST 检索，直接调用 datetime.now / utcnow 只剩 <a href="../backend/time_utils.py">time_utils</a>，直接按四个阶段后缀（ready、done、in_progress、failed）判定的简单调用只剩 <a href="../backend/ticket_stages.py">ticket_stages</a>。项目 SSE 注册表按功能读取监听器；前端直接 fetch 的唯一位置是 <a href="../frontend/js/api.js">HTTP 共用层</a>。这些检查与静态上限互补。</p>
+<p>聊天重连的验证直接建立同会话两个 SSE 迭代器：断开其一后，另一个仍能读到由生产入口投递的事件；结束时旧读者不会清除同名新队列。详见<a href="../backend/tests/api/test_chat_thinking_readers.py">读者生命周期用例</a>。迁移对 URL、查询参数、响应模型及顺序的对比记录见<a href="../dev-notes/2026-11-27_191_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E6%80%9D%E8%80%83%E6%97%A5%E5%BF%97%E9%87%8D%E8%BF%9E%E4%B8%8E%E5%85%BC%E5%AE%B9%E7%BB%91%E5%AE%9A.html">第 191 批</a>。</p>
+<p>复查静态结果可在仓库根运行 <code>python scripts/check_api_routes.py</code>、<code>python scripts/check_layers.py</code>、<code>python scripts/code_metrics.py --check</code> 和 <code>python -m unittest discover -s scripts/tests</code>。前端使用 <code>npm --prefix scripts/frontend run check</code> 与 <code>npm --prefix scripts/frontend run smoke</code>；浏览器二进制需要事先安装。在干净测试副本的 <code>backend/</code> 运行 <code>python -m pytest --cov --cov-config=.coveragerc --cov-report=</code>，再用 <code>scripts/coverage_report.py</code> 生成自有源码报告。</p>
+<h2 id="section-3">R4 第 3 步：实施结果</h2>
+<p>按用户要求继续实施。L0 <a href="../backend/llm/calls.py">模型协议</a> 定义文本、JSON、生成、带工具的对话，以及交给查询引擎的 HTTP / CLI 异步事件流。生产入口登记默认模型和按 Agent 配置选取模型的方法，模型只在调用时解析。只读配置快照、旧客户端入口及 CLI 工单实时输出清理均保留。独立 Action、插件工厂、Agent 注册表及 SkillRunner 可显式传入 <code>llm_client=</code>；子 Action 和 Skill 继承同一实例。</p>
+<p>宿主沿用原有的 ContextVar；进入嵌套模型调用或 Skill 时保存外层状态，正常结束、报错和取消时恢复。并发回归写入真实临时 SQLite，用假传输验证两个 Agent 的模型、会话、轮次和工单不会互串；另有带工具的聊天和显式流式模型测试，见<a href="../backend/tests/test_model_injection.py">注入回归</a>。</p>
+<p>这次交付的是调用协议及生产装配。<a href="20261117_01_%E5%85%AD%E5%B1%82%E6%9E%B6%E6%9E%84%E6%94%B9%E9%80%A0%E6%96%B9%E6%A1%88.md">六层方案 §11</a> 中允许插件替换模型<strong>选择策略</strong>的 <code>ModelPolicy</code> 仍是独立设计事项。第 192 批没有用动态导入、分层豁免或放宽指标替代迁移。</p>
+<h2 id="section-4">第 193 批：CLI 续聊和预算修复</h2>
+<p><a href="../dist/AI-Dev-System-20261127-R193-windows.zip">下载第 193 批 Windows ZIP</a> · 130,706,678 字节 · SHA-256：<code>16e5ecb942bef621ad42b50126a1813a00d430332ca75aa871a8ec3ee90cf179</code>。</p>
+<p>公共 CLI 流接口现在支持按位置或关键字传续聊 ID 和剩余时间。时间已用尽时，即使上一刻的查询预检通过，也不会启动模型或把这轮报为成功。四项新增用例在修复前均复现问题；修复后，Python 3.12.13、3.14.3 各通过 69 项离线专项测试。详见<a href="../dev-notes/2026-11-27_193_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_CLI%E7%BB%AD%E8%81%8A%E5%8F%82%E6%95%B0%E4%B8%8E%E9%A2%84%E7%AE%97%E8%80%97%E5%B0%BD.html">复现与开发记录</a>。本批未重跑第 192 批的全量或浏览器测试。</p>
+<p>本批 ZIP 内 7281 个文件的路径与第 192 批相同，CRC 逐项校验通过。用独立用户资料目录从 ZIP 解压运行 <code>AI-Dev-System.exe --check-install</code>，退出码为 0，日志包含 <code>Desktop install check passed</code>。自检没有打开桌面窗口、启动业务工单或连接真实模型。</p>
+</article><nav class="adjacent" aria-label="相邻文档"><a href="20261124_01_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84%E6%96%B9%E6%A1%88.html">上一篇：ADS 代码重构方案（2026-11-24）</a>
+<a href="20261128_01_WebRacing3D%E5%B7%A5%E5%8D%95%E9%87%8D%E5%81%9A%E9%AA%8C%E6%94%B6.html">下一篇：WebRacing3D 工单重做</a></nav></main></body></html>

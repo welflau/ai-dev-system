@@ -1,4 +1,6 @@
-# AI 自动开发系统 (AI Dev System)
+# Arda Develop System
+
+<img src="frontend/assets/arda-brand.png" alt="ARDA 品牌图" width="320">
 
 [![Version](https://img.shields.io/badge/version-v0.22-blue.svg)](docs/)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11+-blue.svg)](https://www.python.org/)
@@ -6,6 +8,8 @@
 
 > 多 Agent 自动化软件开发平台 + 对标 Claude Code 的强大 AI 开发助手  
 > 从自然语言需求到代码部署的全链路自动化，内置斜杠命令系统、Extended Thinking、UE 创作流水线
+
+[ADS 系统特性总览](docs/ADS系统特性总览.md) · [离线阅读版](docs/ADS系统特性总览.html)：从需求、工单到项目画布，了解游戏与漫剧目前能交付什么，以及如何验收。
 
 ---
 
@@ -35,6 +39,8 @@
 ```
 
 ![系统截图](Images/README/1778564605286960.png)
+
+界面设计：[项目库卡片与响应式布局](docs/design/project-library/README.md)（含设计对照图、交互预览和验收规则）。
 
 ---
 
@@ -174,15 +180,21 @@ pip install pywebview pystray
 python desktop.py
 ```
 
-启动后自动弹出原生窗口，系统托盘常驻，支持最小化到后台。桌面版后端端口 **18000**（与源码服务 **8008** 分开）。
+启动后自动弹出原生窗口，系统托盘常驻，支持最小化到后台。桌面版默认使用 **18000**，与源码服务的 **8008** 分开。如需自定义桌面端口，在支持端口配置的 EXE 旁创建 `desktop-port.txt`（源码启动时放在 `desktop.py` 旁），填入另一个未占用的端口后重启。
+
+Windows 11 的桌面版原生标题栏跟随 ADS 的界面主题，切换主题即时生效。较旧的 Windows 使用可用的系统明暗样式。
+
+如果项目和模型已经在另一份本机 ADS 服务中使用，可在支持此功能的 EXE 旁创建 `desktop-backend-port.txt`，写入那份服务的端口（例如 `8008`）。桌面端口将连接它，沿用其项目、会话和模型，也不再启动另一组后台工单。两个端口必须不同；业务服务需保持运行，断开时工作台返回 503，不会悄悄创建空库。
 
 ### 打包为 exe
 
 ```bash
 pip install pyinstaller
 pyinstaller desktop.spec
-# 输出：dist/AI-Dev-System/AI-Dev-System.exe（目录模式，约 230MB）
+# 输出：dist/Arda-Develop-System/Arda-Develop-System.exe（目录模式）
 ```
+
+打包后可在干净的测试目录运行 `Arda-Develop-System.exe --check-install`。退出码 0 表示窗口绑定、路由、Agent、插件、产物词表和页面资源可用；检查不打开窗口、不启动后台服务，结果见同目录的 `desktop.log`。
 
 默认 `desktop.spec` 中 `console=False`，**双击 exe 不会弹出命令行窗口**。
 
@@ -191,7 +203,7 @@ pyinstaller desktop.spec
 | 方式 | 主进程 log | 后端 log |
 |------|------------|----------|
 | 双击 exe | 无窗口 → `desktop.log` | `desktop-backend-stdout.log` |
-| `python desktop.py` | 当前终端可见 | 同上（项目根目录） |
+| `python desktop.py` | 当前终端和 `logs/desktop.log` | `logs/desktop-backend-stdout.log` |
 | `console=True` 重打包后 exe | 控制台可见 | 同上（exe 同目录） |
 
 **开发模式（推荐排查问题）：**
@@ -200,15 +212,15 @@ pyinstaller desktop.spec
 python desktop.py
 ```
 
-**实时跟踪后端 log（PowerShell）：**
+**实时跟踪后端 log（PowerShell，从源码根目录运行）：**
 
 ```powershell
-Get-Content desktop-backend-stdout.log -Wait -Tail 50
+Get-Content -LiteralPath .\logs\desktop-backend-stdout.log -Wait -Tail 50
 ```
 
 **打包带控制台窗口的 exe：** 将 `desktop.spec` 中 `console=False` 改为 `console=True`，重新执行 `pyinstaller desktop.spec`。
 
-日志文件（与 exe 或 `desktop.py` 同目录）：
+日志文件（源码模式在仓库的 `logs/`，Windows 打包版在 exe 同目录）：
 
 - `desktop.log` — 主进程（启动、托盘、服务就绪）
 - `desktop-backend-stdout.log` — 后端 uvicorn 输出
@@ -235,12 +247,22 @@ LLM_BASE_URL=https://your-api-endpoint/anthropic
 LLM_API_KEY=your-api-key
 LLM_MODEL=claude-sonnet-4-5
 
+# Google Gemini（官方 OpenAI 兼容端点，Key 在 aistudio.google.com 申请）
+# LLM_API_FORMAT=openai
+# LLM_BASE_URL=https://generativelanguage.googleapis.com/v1beta/openai
+# LLM_API_KEY=your-gemini-api-key
+# LLM_MODEL=gemini-4-hydrogen
+
 # CLI 模式（本地命令行工具，可选）
 # LLM_API_FORMAT=cli
-# LLM_CLI_TYPE=claude          # claude / claude-internal / gemini-internal / codebuddy / cursor / custom
+# LLM_CLI_TYPE=claude          # claude / claude-internal / gemini-internal / codebuddy / cursor / agy / custom
 # LLM_CLI_CMD=claude           # cursor 时填 agent 或 cursor-agent
 # LLM_CLI_MODEL=claude-sonnet-4-5
 ```
+
+使用 Antigravity CLI 时，先在本机确认 `agy --version` 和 `agy models` 可运行，再在「LLM 基座」的 CLI 模式中选择「Antigravity CLI（agy）」。可点「刷新」读取本机账号可用的模型，或选择使用 agy 默认模型。通过配置文件启用时，设置 `LLM_API_FORMAT=cli`、`LLM_CLI_TYPE=agy`、`LLM_CLI_CMD=agy`，并按需填写 `LLM_CLI_MODEL`。
+
+项目聊天使用 agy 时，ADS 通过 Antigravity ACP 提供项目内的只读文件名搜索（例如 `ABP_*.uasset`），文件搜索无需调用 PowerShell。ADS 也会批准三条精确的只读 Perforce 命令：`p4 opened ...`（打开的文件和 CL）、`p4 diff -du ...`（本地差异）和 `p4 info`（工作区信息）。命令需分别执行。ADS 不自动批准其他工具、命令或提交操作。
 
 ### 启动
 
@@ -260,7 +282,7 @@ python main.py
 ### 基本使用
 
 1. **进入即用**：默认全屏打开 AI 助手，输入 `/` 查看所有可用命令
-2. **创建项目**：填入 Git 仓库 URL，系统识别项目类型并自动安装匹配 Skill
+2. **创建或接入项目**：新建项目默认只在本地提交，不需要远端；接入已有目录或克隆仓库默认由你管理 Git。可在「项目设置 → 项目 Git 策略」切换为需求分支流程，并独立设置自动推送。参见[项目 Git 策略与构建解耦方案](docs/20261127_02_项目Git策略与构建解耦方案.md)。
 3. **提交需求**：自然语言描述，AI 自动拆单并执行完整流水线
 4. **深度思考**：消息里加 `ultrathink` 启用最大推理预算
 

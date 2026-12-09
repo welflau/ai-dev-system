@@ -1,0 +1,10 @@
+/* 设计提案：只作用于已有 LLM 调用条中的分工区。 */
+.ads-delegation{margin:2px 7px 5px 6px;font-size:11px;line-height:1.45;color:var(--text-secondary,#bababc);border-top:1px solid var(--border,#343436)}
+.ads-delegation summary{cursor:pointer;list-style:none;display:flex;align-items:center;gap:6px;padding:5px 1px;font-size:11px}.ads-delegation summary::-webkit-details-marker{display:none}
+.ads-delegation summary b{color:var(--text,#eee);font-weight:600}.ads-delegation .d-count{color:var(--text-muted,#aaa)}
+.ads-delegation .d-tail{margin-left:auto}.ads-delegation .d-status,.d-compact{color:#edaa8f;background:#382a25;border-radius:3px;padding:0 4px;font:10px/16px "Segoe UI","Microsoft YaHei",sans-serif}
+.d-compact{margin-left:auto}.ctp-expanded>.ctp-header .d-compact{display:none}
+.ads-delegation .d-chevron{color:var(--text-muted,#aaa);font-size:10px}.ads-delegation[open] .d-chevron{transform:rotate(90deg)}
+.d-step{padding:1px 0 4px 7px;border-left:2px solid #514555;margin:0 0 5px 1px}.d-step strong{color:var(--text,#eee);font-weight:500;font-size:12px}.d-step .d-line{display:flex;align-items:center;flex-wrap:wrap;gap:2px 6px;margin-top:2px}.d-step .d-agent{color:#6dd9dd;font:11px/1.5 Consolas,monospace}
+.d-jump{margin-left:auto;border:0;background:none;padding:1px 2px;border-radius:2px;color:#b5aaff;font:inherit;cursor:pointer}.d-jump:hover{text-decoration:underline}
+.d-ref-focus{outline:1px solid #a79aea;outline-offset:1px;background:#322d3d!important}

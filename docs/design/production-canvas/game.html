@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="dark">
+<title>WebRacing3D · 画布 · ADS 设计预览</title><link rel="stylesheet" href="game.css"><link rel="stylesheet" href="ticket-locator.css"><script defer src="ticket-locator.js"></script><script defer src="game.js"></script></head>
+<body>
+<header><b class="brand"><i>Λ</i> ADS</b><span class="dim">/</span><span>项目工作台</span><span class="dim">/</span><strong>WebRacing3D</strong><a class="switch" href="index.html">漫剧案例 ↗</a></header>
+<main>
+<section class="mast"><div><small class="kicker">CANVAS <i>/</i> GAME STUDY 02</small><h1>画布 <em>WebRacing3D</em></h1><p>单机 3D 山谷环赛 <i>·</i> 2026.11.28 项目快照</p></div>
+<div class="stats"><div><b>02</b>需求分组</div><div><b>07</b>项目工单</div><div><b>01</b>已核验构建</div></div></section>
+<section class="desk">
+<nav class="rail" aria-label="项目目录"><small class="kicker">EXPLORER</small><h2>项目目录</h2><div id="tree"></div>
+<div class="railnote"><strong>读图方式</strong><p>目录按归属找工单；图上的箭头说明依赖、产出或验收依据。</p><a href="README.html">画布设计说明 ↗</a><br><a href="trace.html">业务记录互查示例 ↗</a></div></nav>
+<section class="workspace"><nav id="crumbs" aria-label="画布路径"></nav><div class="maphead"><div><small class="kicker" id="level"></small><h2 id="title"></h2><p id="hint"></p></div><button class="ticket-open" id="boardOpen">工单面板</button></div>
+<div class="field"><div id="scene" tabindex="0" aria-label="游戏画布，拖动空白处平移、滚轮缩放、按 F 适配"><div id="world"><svg id="edges" aria-hidden="true"></svg><div id="nodes"></div></div></div>
+<div class="zoom" role="group" aria-label="视口"><button id="minus" aria-label="缩小">−</button><output id="pct"></output><button id="plus" aria-label="放大">＋</button><button id="fit">适配</button></div></div>
+<footer><span id="foot"></span><span class="desktop">拖动平移 · 滚轮缩放</span></footer></section></section></main>
+<dialog id="detail"><div class="bar"><small class="kicker">NODE INSPECTOR</small><button id="close" aria-label="关闭详情">×</button></div><div id="detailBody"></div></dialog>
+</body></html>

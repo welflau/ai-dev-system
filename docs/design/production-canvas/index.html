@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark"><title>画布 · 弗罗多自述 · ADS 设计预览</title>
+<link rel="stylesheet" href="canvas.css"><link rel="stylesheet" href="ticket-locator.css"><script defer src="ticket-locator.js"></script><script defer src="canvas.js"></script></head>
+<body>
+<header class="top"><b class="brand"><svg viewBox="0 0 32 32" width="32" height="32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="#c6f8ad"/><path d="m6 23 9-16h3l-3 6-6 10zm8 0 5-9 7 9h-5l-2-3-2 3z" fill="#1b271e"/></svg> ADS</b>
+<span class="slash">/</span><span>项目工作台</span><span class="slash">/</span><strong>弗罗多自述</strong>
+<i class="spacer"></i><a href="game.html" class="case-link">游戏案例 ↗</a><span class="preview-badge">设计预览</span><button id="help" title="画布操作说明" aria-label="画布操作说明">?</button></header>
+<main>
+<section class="intro"><div><div class="eyebrow"><i></i> CANVAS <span>/</span> 01</div>
+<h1>画布<span>弗罗多自述</span></h1><p>AI 漫剧工作包 <b>·</b> 历史工单 #7fb926 <b>·</b> <button class="ticket-open" id="boardOpen">工单面板</button></p></div>
+<div class="metrics"><div><b>03</b><small>参考图</small></div><div><b>02<em> / 04</em></b><small>已落盘片段</small></div><div><b>20.08<em> s</em></b><small>两段时长合计</small></div></div></section>
+<section class="desk"><div class="canvas-area"><nav class="tools" aria-label="画布视图"><div class="tabs" id="tabs">
+<button data-view="flow" aria-pressed="true">工作流</button><button data-view="assets" aria-pressed="false">产物</button><button data-view="versions" aria-pressed="false">版本关系</button></div>
+<div class="search"><input id="query" type="search" placeholder="定位节点…" aria-label="按标题定位画布节点" autocomplete="off"><div id="hits" hidden></div></div></nav>
+<div class="viewport" id="viewport" tabindex="0" aria-label="画布，方向键平移，按 F 适配，点击卡片查看详情"><div id="world"><svg id="wires" aria-hidden="true"></svg><div id="groups"></div></div>
+<div class="legend" id="legend"></div>
+<div class="canvas-foot"><div class="zoom"><button id="minus" aria-label="缩小">−</button><output id="pct">100%</output><button id="plus" aria-label="放大">＋</button><b></b><button id="fit" title="适配全部节点 (F)" aria-label="适配全部节点">⛶</button></div>
+<button id="reset" title="还原各组的默认位置">重排</button></div>
+<button id="mini" aria-label="缩略地图，点击定位"><svg viewBox="0 0 128 64" id="map" aria-hidden="true"></svg></button>
+</div><footer><span id="viewNote"></span><span class="footright">拖动画布平移 · 滚轮缩放</span></footer></div>
+<aside id="detail" aria-label="所选节点详情"></aside></section>
+</main>
+<dialog id="dialog"><div class="dialogbar"><strong id="dialogTitle"></strong><button id="closeDialog" aria-label="关闭">×</button></div><div id="dialogBody"></div></dialog>
+</body></html>

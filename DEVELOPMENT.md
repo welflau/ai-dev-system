@@ -85,7 +85,22 @@ npm --prefix scripts/docs-html run check
 
 生成时在本地把 Mermaid 转为 SVG，并确认原稿中的截图可用。校验命令只读；副本缺失或内容过期时会列出文件并返回非零退出码。相关文档和工具推送到 `main`、`develop` 或提交到这两个分支的 PR 时，[文档工作流](.github/workflows/docs-html.yml)会运行同一项检查。
 
+### 重构指标与覆盖率
+
+重构前后可在 Git 工作副本根目录运行 `python scripts/code_metrics.py --check`。这项检查只使用 Python 标准库（3.11+），不启动应用。若指标改善，运行 `python scripts/code_metrics.py --write-baseline` 收紧上限；超出任一现有上限时，该命令会拒绝写入。
+
+要复现 CI 的覆盖率报告，请使用已安装测试依赖（另需 `pytest-cov` 和 `coverage>=7.6`）、没有真实运行配置和业务数据的独立副本：
+
+```sh
+cd backend
+python -m pytest --cov --cov-config=.coveragerc --cov-report=
+cd ..
+python scripts/coverage_report.py --output artifacts/backend-coverage.json
+```
+
+脚本输出自有后端及三个重构入口的语句覆盖率。GitHub Actions 将同一张表写到运行摘要，完整 JSON 放在 `backend-coverage` 构件中。覆盖率暂不设硬门槛。
 ### 环境要求
+
 - Python 3.8+
 - pip
 
@@ -249,15 +264,18 @@ DeployAgent → 部署配置（Dockerfile + docker-compose + CI/CD + Nginx）
 ## 测试
 
 ```bash
-# 运行全部测试 (92 个)
+# 运行后端全量测试
 cd backend && python -m pytest tests/ -v
 
 # 运行特定测试
-python -m pytest tests/test_tools.py -v          # 工具测试 (8)
-python -m pytest tests/test_orchestrator.py -v    # 协调器测试 (21)
-python -m pytest tests/test_agents.py -v          # Agent + 集成测试 (22+)
-python -m pytest tests/test_new_agents.py -v      # Review/Deploy/Product 测试 (24)
+python -m pytest tests/harness/ -v               # 工具、预算、审批和子任务
+python -m pytest tests/test_content_sanitizer.py  # 交付文件净化
+python -m pytest tests/agents/ -v                 # Agent 与编排器
 ```
+
+原来散在 `backend/` 根目录的手动脚本已归档。[运行说明](backend/scripts/dev/README.md)列出新命令及其工作目录。
+
+新增数据库字段或表时，请同时维护 [新库结构](backend/database.py)和[有序迁移表](backend/db_migrations.py)。无版本库与空库从 0 升级；已经发布的迁移保持原样，下一次升级在 `MIGRATIONS` 末尾追加。迁移用传入的 SQLite 连接写入，不自行提交。需要每次启动检查的数据（如保留项目）放在版本迁移之外。
 
 ## 版本历史
 

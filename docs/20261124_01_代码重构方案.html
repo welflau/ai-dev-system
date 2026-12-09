@@ -6,10 +6,11 @@
 <main><header><p class="meta">项目文档 · <a href="20261124_01_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84%E6%96%B9%E6%A1%88.md">Markdown 原稿</a></p>
 <h1>ADS 代码重构方案（2026-11-24）</h1></header><details><summary>本页目录（12 节）</summary><ol><li><a href="#section-1">一、结论</a></li><li><a href="#section-2">二、现状数据</a></li><li><a href="#section-3">三、原则</a></li><li><a href="#section-4">四、目标结构</a></li><li><a href="#section-5">五、分阶段路线</a></li><li><a href="#section-6">六、度量与目标</a></li><li><a href="#section-7">七、风险与对策</a></li><li><a href="#section-8">八、与六层方案的关系</a></li><li><a href="#section-9">九、需要评审决定的事项</a></li><li><a href="#section-10">十、本次没有覆盖的范围</a></li><li><a href="#section-11">十一、执行进度</a></li><li><a href="#section-12">附：度量口径</a></li></ol></details>
 <article><p>日期：2026-11-24
-状态：执行中。R0 第 3 步的 <code>_handle_agent_result</code>、<code>process_ticket</code>、<code>handle_requirement</code> 三部分和 R2 第 1、2 步已完成，skill 结果处理器已搬入 <code>result_handlers/</code>，<code>handle_requirement</code> 也已拆成分步管线；R2 第 3 步的 79 个方法已搬到 15 个模块。结果处理公共流程也已拆分，主文件 1,036 行；R2 第 3 步的四项主文件验收均已达标（见第十一节），其余阶段待评审
+状态：R0–R6 的本地开发与验收已完成。第 192 批实施最后的 R4 模型调用协议，实际方向违规和循环均为 0。Windows / Python 3.12.13 与 3.14.3 各通过全部 2547 项后端测试，自有语句覆盖率分别为 54.13% 和 53.96%。22 项浏览器冒烟、314 条路径的 OpenAPI 兼容核对及 Windows ZIP 解压自检通过。远端 CI 和真实桌面窗口未验证。见<a href="20261127_01_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E6%9C%AC%E5%9C%B0%E9%AA%8C%E6%94%B6%E4%B8%8E%E5%BE%85%E8%AF%84%E5%AE%A1%E4%BA%8B%E9%A1%B9.html">本地验收记录与交付包</a>。
 关联：<code>docs/20261123_01_项目问题与缺失分析.md</code>（第 10、11、12 条）、<code>docs/20261117_01_六层架构改造方案.md</code>、<code>backend/layers.toml</code>、<code>scripts/check_layers.py</code></p>
 <hr>
 <h2 id="section-1">一、结论</h2>
+<p>以下结论和第二节是 11 月 24 日的立项快照；本次实测值见<a href="20261127_01_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E6%9C%AC%E5%9C%B0%E9%AA%8C%E6%94%B6%E4%B8%8E%E5%BE%85%E8%AF%84%E5%AE%A1%E4%BA%8B%E9%A1%B9.html">验收记录</a>。</p>
 <p>六层方案已经消掉了模块之间的循环依赖（SCC 为 0），方向违规还剩 92 条。现在的主要问题在模块内部：逻辑堆在少数几个巨型文件和函数里，而这些地方几乎没有测试。</p>
 <ol>
 <li><strong>最该拆的代码恰好是最没有测试的代码。</strong> 自有后端代码的语句覆盖率是 26.9%。最大的几个函数覆盖率接近 0：<code>process_ticket</code>（682 行）0%，<code>_handle_agent_result</code>（1,026 行）6%，<code>_call_cli_stream</code>（493 行）0%。直接拆这些函数没有任何回归保护。</li>
@@ -606,29 +607,28 @@ frontend/
 <h3>R0 安全网与度量</h3>
 <p>不改业务逻辑。</p>
 <ol>
-<li><strong>度量脚本和基线。</strong> 新增 <code>scripts/code_metrics.py</code> 和 <code>backend/metrics_baseline.json</code>，登记第六节的指标，CI 里只允许变好。本文的数字是用临时脚本算的，这一步把它们变成可复现的。</li>
-<li><strong>CI 加覆盖率。</strong> <code>pytest</code> 加 <code>--cov</code>，产出报告。先登记 26.9% 的基线，不设硬门槛。
-现状：修改过程中没有任何测试会自动触发，CI 的 pytest 步骤也还没提交，见第十一节「测试流程和自动化现状」。</li>
+<li><strong>度量脚本和基线。</strong> 已新增 <code>scripts/code_metrics.py</code> 和 <code>backend/metrics_baseline.json</code>，CI 对 12 项静态指标逐项比较并收紧上限。原始快照与新口径的差别见第十一节。</li>
+<li><strong>CI 加覆盖率。</strong> 已配置 pytest 覆盖率采集、运行摘要和 JSON 构件。26.9% 是历史参照，覆盖率暂不设硬门槛。初期自动化情况保留在第十一节，当前验证见 DevNote 37。</li>
 <li><strong>特征测试。</strong> 沿用 <code>test_orchestrator_skill_branch.py</code> 的做法（真实 SQLite + 打桩派单和 SSE），补这几处：
 <ul>
 <li><code>_handle_agent_result</code>：每个 Agent 分支至少覆盖成功和失败两条路径，加上终态门闩和 error 止血两段前置逻辑。<strong>（已完成，57 条用例，见第十一节）</strong></li>
 <li><code>process_ticket</code>：熔断、返工重试、跳过、找不到 Agent 这几条提前返回的路径。<strong>（已完成，73 条用例，见第十一节）</strong></li>
 <li><code>handle_requirement</code>：拆单成功和失败。<strong>（已完成，63 条用例，见第十一节）</strong></li>
-<li><code>_call_cli_stream</code>：把真实 CLI 的输出录成文本，用假进程回放，验证解析出的事件序列。</li>
-<li>两个聊天流式生成器：用假的 LLM 流验证 SSE 事件顺序。</li>
+<li><code>_call_cli_stream</code>：已用脱敏的真实帧样本和构造的边界样本，经假进程回放验证事件顺序；函数覆盖率 76.16%，见 DevNote 38。</li>
+<li>两个聊天流式生成器：已用假的 LLM 流验证 SSE 事件顺序，见 DevNote 34。</li>
 </ul>
 </li>
-<li><strong>补归层。</strong> 把 83 个未归层的业务模块写进 <code>layers.toml</code>。这一步可能冒出新的方向违规，按现有规则登记进基线。</li>
-<li><strong>根目录脚本归位。</strong> 77 个下划线脚本里仍有价值的改写成 pytest 用例，其余移到 <code>backend/scripts/dev/</code>。是否直接删除需要确认。</li>
+<li><strong>补归层（已完成）。</strong> 归档后未归层 149 个，现为 0；503 个自有模块的独立扫描无循环、无新增方向违规。P0 历史基线未改，见 DevNote 56。</li>
+<li><strong>根目录脚本归位（已完成）。</strong> 77 个下划线脚本及两项诊断，12 组升级为 pytest、67 个保留为手动工具，未删除。其后还将单独发现的需求诊断迁入同一目录。见 DevNote 39、42。</li>
 </ol>
 <p>验收：<code>_handle_agent_result</code>、<code>process_ticket</code>、<code>_call_cli_stream</code> 的行覆盖率各自达到 70%；未归层模块数为 0（归档脚本目录除外）。</p>
 <h3>R1 数据访问收口</h3>
 <ol>
 <li><strong>新增 <code>repositories/</code>。</strong> 先做 <code>projects</code>、<code>tickets</code>、<code>requirements</code>、<code>ticket_logs</code> 四张表。返回值保持 <code>dict</code>，调用方不用改数据结构；<code>traits</code> 这类 JSON 列的解码放进 repository（业务代码里 <code>json.loads</code> 共 203 处、66 个文件，其中至少 18 处是在解 <code>traits</code>）。</li>
-<li><strong>先替换重复最多的查询。</strong> <code>get_project(id)</code>、<code>get_repo_path(id)</code>、<code>get_traits(id)</code>、<code>project_exists(id)</code> 四个函数能替换掉约 120 处。</li>
-<li><strong>事务。</strong> <code>Database</code> 增加 <code>transaction()</code> 异步上下文，内部复用现有写锁。</li>
+<li><strong>先替换重复最多的查询（已完成）。</strong> 第一期有 40 个业务文件、109 处使用项目查询接口。当前 <code>api/</code> 直接访问数据库的调用为 0，<code>api/</code> 和 <code>orchestrator.py</code> 均通过 SQL 字面量门禁。原有 16 处 traits 查询均已改走仓储，保留缺失、非法 JSON 和视频旧格式的处理，见 DevNote 52、53。</li>
+<li><strong>事务（已完成）。</strong> <code>Database.transaction()</code> 复用写锁、异常或取消时回滚；旧名 <code>write_transaction()</code> 保持兼容。块内通过返回的连接执行语句。</li>
 <li><strong>状态迁移收口。</strong> 新增 <code>repositories/ticket_state.py</code>，一个 <code>transition()</code> 完成写状态、更新时间、写 <code>ticket_logs</code>、发 <code>ticket_status_changed</code> 事件，放在同一个事务里。它只依赖 <code>database</code> 和 <code>events</code>，归 L2，L1 和 L3 都能调用。54 个写入点逐个迁过来。</li>
-<li><strong>迁移版本号。</strong> 用 <code>PRAGMA user_version</code> 加一张有序迁移表；现有 <code>_auto_migrate</code> 的补列清单整体作为第 1 版保留。</li>
+<li><strong>迁移版本号（已完成）。</strong> <code>PRAGMA user_version</code> 加有序迁移表，87 条旧补列定义完整保留为 v1；更高的未知版本不会被降级。</li>
 </ol>
 <p>验收：<code>api/</code> 和 <code>orchestrator.py</code> 里的 SQL 字面量相对基线下降一半以上；工单状态写入点只剩 <code>ticket_state.py</code> 一处。</p>
 <h3>R2 拆 <code>orchestrator.py</code></h3>
@@ -646,16 +646,16 @@ frontend/
 <li><strong><code>main.py</code>。</strong> 25 个路由迁到 <code>api/system.py</code>、<code>api/llm_config.py</code>、<code>api/sop_config.py</code>、<code>api/metrics.py</code>。257 行的 <code>lifespan</code> 拆成有名字的启动步骤。</li>
 <li><strong><code>api/chat.py</code>。</strong> 改成包，按功能分成项目聊天、全局聊天、群聊看板、会话管理、确认类动作、对话记录、CLI 任务、后台命令、环境服务几个路由文件。67 个辅助函数移到 <code>services/chat/</code>。两个流式生成器抽出公共循环，项目和全局的差异做成参数。<code>_CLI_TASKS</code>、<code>_BG_COMMAND_PROCS</code> 等模块级状态收进明确的状态对象。<code>api/chat/__init__.py</code> 继续导出 <code>runtime_facade</code> 用到的名字。</li>
 <li><strong><code>api/projects.py</code>、<code>api/tickets.py</code>、<code>api/commands.py</code>。</strong> 同样处理。<code>_annotate_media_previews</code>（279 行，圈复杂度 181）改成规则表驱动，放到 <code>services/media_previews.py</code>。</li>
-<li><strong>约定。</strong> 路由函数只做参数校验、调用 service、组装响应，不写 SQL，不超过 40 行。</li>
+<li><strong>约定。</strong> 路由函数只做参数校验、调用 service、组装响应，不写 SQL，不超过 40 行。现用 <code>scripts/check_api_routes.py</code> 独立检查长度和 SQL：350 个处理函数，最长 38 行。</li>
 <li><strong>清掉 API 层的 50 条方向违规。</strong> 其中 47 条是 <code>api.*</code> 直接导入 <code>actions.chat.*</code>、<code>agents.*</code>、<code>skills</code>，另外 3 条是 action 反过来导入 <code>api.milestones</code>、<code>api.system_settings</code>、<code>api.knowledge</code>。这里有一条约束要先说清：<code>services/</code> 归 L1，同样不能导入 L3，所以把代码从 <code>api/</code> 挪到 <code>services/</code> 并不会让这些违规消失。API 和 service 要经 <code>plugins.registry</code> 或 <code>runtime_facade</code> 取得 action 和 Agent；被 action 和 API 共用的逻辑要落到 L2（<code>repositories/</code> 或 <code>utils</code>），两边都从 L2 导入。具体写法在 R3 开工时按六层方案 §3.1 的跨层律定。</li>
 </ol>
 <p>验收：<code>api/</code> 内 <code>db.</code> 调用为 0；没有超过 1,500 行的路由文件；<code>api.*</code> 相关的方向违规为 0。</p>
 <h3>R4 拆 <code>llm_client.py</code></h3>
 <ol>
-<li><strong>按职责拆文件。</strong> 结构见第四节。<code>llm_client.py</code> 保留为兼容层。</li>
-<li><strong><code>_call_cli_stream</code> 拆成四块。</strong> 进程管理（启动、超时、杀进程树）、逐行读取、事件解析、副作用（推 SSE、落库）。事件解析做成纯函数，输入文本行，输出事件，用 R0 录制的样本直接测。</li>
-<li><strong>清掉 <code>llm_client</code> 相关的 28 条方向违规。</strong> 27 条是 L3 导入 <code>llm_client</code>（27 个模块、41 条导入语句），1 条是 <code>llm_client</code> 反过来导入 <code>agents.skills</code>。在 L0 定义 LLM 调用的协议，L3 的 action 通过基类拿到实例，不再 <code>from llm_client import llm_client</code>。六层方案 §11 第 1 项当时决定暂缓 <code>ModelPolicy</code>，这一步是否现在做需要评审决定；不做的话前两步仍然可以独立完成。</li>
-<li><strong>配置字段只读化。</strong> 外部读 <code>llm_client.model</code> 之类的地方改成读一个配置快照对象。</li>
+<li><strong>按职责拆文件。</strong> 结构见第四节。<code>llm_client.py</code> 保留为兼容层。已拆出 HTTP 供应商、对话存储、上下文、估价及 CLI 调用。含最终模型装配的兼容入口为 300 行。</li>
+<li><strong><code>_call_cli_stream</code> 拆成四块。</strong> 进程管理（启动、超时、杀进程树）、逐行读取、事件解析、副作用（推 SSE、落库）。事件解析做成纯函数，输入文本行，输出事件，用 R0 录制的样本直接测。事件解析、管道读取、进程生命周期和工单通知已分别拆出，落库、调用和进程注册表随后分离；见 DevNote 44–50。</li>
+<li><strong>清掉 <code>llm_client</code> 相关的 28 条方向违规。</strong> 27 条是 L3 导入 <code>llm_client</code>（27 个模块、41 条导入语句），1 条是 <code>llm_client</code> 反过来导入 <code>agents.skills</code>。在 L0 定义 LLM 调用的协议，L3 的 action 通过基类拿到实例，不再 <code>from llm_client import llm_client</code>。六层方案 §11 第 1 项当时决定暂缓 <code>ModelPolicy</code>，此次按继续实施完成调用协议；可插拔的模型选择策略仍暂缓。</li>
+<li><strong>配置字段只读化（已完成，见 DevNote 51）。</strong> 外部读 <code>llm_client.model</code> 之类的地方改成读一个配置快照对象。</li>
 </ol>
 <p>验收：<code>llm_client.py</code> 不超过 300 行；<code>llm_client</code> 相关的方向违规从 28 降到 0（如果第 3 步获批）。</p>
 <h3>R5 前端模块化</h3>
@@ -793,7 +793,7 @@ frontend/
 <ul>
 <li><strong>R0 的补归层</strong>是六层方案 P0 的遗留工作。</li>
 <li><strong>R2 的结果处理器注册表</strong>要和六层方案的 <code>ProviderRegistry</code> 对齐。六层方案 §11 第 1 项暂缓了 <code>AgentProvider</code>，处理器是否由插件注册需要一起评审。</li>
-<li><strong>R3 第 5 步</strong>是在落实六层方案 §3.1 的跨层律（L1 和 L3 之间只能经 L0 契约）。六层方案 P2 的验收写的是 <code>orchestrator</code> 的出边不再包含 <code>agents/</code>、<code>actions/</code>、<code>api/</code>，守卫目前仍报 6 条 <code>orchestrator</code> → L3，R2 会一并收掉。</li>
+<li><strong>R3 第 5 步</strong>是在落实六层方案 §3.1 的跨层律（L1 和 L3 之间只能经 L0 契约）。六层方案 P2 的验收写的是 <code>orchestrator</code> 的出边不再包含 <code>agents/</code>、<code>actions/</code>、<code>api/</code>，立项时有 6 条 <code>orchestrator</code> → L3，已随 R2 清除。</li>
 <li><strong>R4 的 LLM 协议</strong>涉及六层方案 §11 第 1 项暂缓的 <code>ModelPolicy</code>，需要一起评审。</li>
 </ul>
 <p>本方案新增的 <code>repositories/</code> 归 L2，<code>services/</code>、<code>orchestration/</code>、<code>llm/</code> 归 L1，都需要在 <code>layers.toml</code> 里登记。</p>
@@ -802,7 +802,7 @@ frontend/
 <ol>
 <li>目标数值（第六节）是否接受。</li>
 <li><code>backend/</code> 根目录 77 个一次性脚本：归档还是删除。</li>
-<li>R4 第 3 步（LLM 协议下沉到 L0）现在做，还是继续暂缓。</li>
+<li>R4 第 3 步已实施，范围是模型调用协议与实例注入。结果见第 192 批。</li>
 <li>前端是否接受「不引入构建工具、原生 ES 模块」这条路线。</li>
 <li>R2、R3、R4 的先后顺序。按改动频率建议先做 R2。</li>
 <li>没有登记结果处理器的 Agent：保持现状（状态不变、照常走尾部），还是改成显式标 blocked。</li>
@@ -1496,6 +1496,478 @@ CI 那组 flake8 规则 0 条。相关测试文件约 13 秒，改坏检查 129 
 <p>代码 <code>ef05933</code>。<a href="../backend/services/chat/agent_reply.py">答复解析模块</a>按顶层 JSON 字段生成公开草稿，保留跨分片的引号、换行和表情；最终答复的字段解析由两种群聊模式共用。聊天入口 <strong>4,889 → 4,830 行</strong>，直接路由仍为 30。后端 Pydantic 最低版本调为 2.10.0，已单独验证该版本。</p>
 <p>旧版 13 项基线中 6 项通过、7 项失败；修复后与前三批群聊回归合跑 58 项通过。Edge 在模型流尚未结束时实拍草稿，核对 21 条正文增量、最终消息和刷新后的历史气泡。三张完整网页原图和复跑步骤见<a href="../dev-notes/2026-11-26_33_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E7%BE%A4%E8%81%8A%E7%AD%94%E5%A4%8D%E8%A7%A3%E6%9E%90.html">系列 DevNote 33：群聊答复解析</a>。</p>
 <p>后端全量 <strong>1,986 项通过（340.78 秒）</strong>，pytest 退出码 0。</p>
+<h3>2026-11-27：R3 合并项目与全局助手的流式事件处理</h3>
+<p>两个聊天入口共用一个事件循环，<a href="../backend/services/chat/assistant_turn.py">单轮回复状态</a>记录思考、工具、正文和动作。项目生成中断只保存一份草稿，不再误标完成；下一轮不会把中断会话的历史传给模型。项目工具结果和全局动作卡仍按各自的规则发送。</p>
+<p>聊天入口 <strong>4,830 → 4,341 行</strong>。流式专项 22 项通过，聊天 API 相关回归共 167 项通过。后端全量 2,006 项通过、2 项配置测试因路由夹具返回 404；修正夹具后，该模块 6 项复跑通过。</p>
+<p><a href="../dev-notes/2026-11-27_34_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E5%8A%A9%E6%89%8B%E6%B5%81%E5%BC%8F%E5%9B%9E%E5%A4%8D.html">系列 DevNote 34：助手流式回复</a>附项目聊天发送、中断与刷新后的三张网页实拍，以及专项测试和复跑步骤。</p>
+<h3>2026-11-27：R3 拆分群聊主持人的话题与决策提示</h3>
+<p><a href="../backend/services/chat/pm_prompts.py">主持人提示模块</a>集中组装话题路由和每一步决策的模型输入。修复阶段小结或空发言后，用户原问题从后续决策中消失的问题；收到公开发言后仍保留原题供主持人对照。聊天入口 <strong>4,341 → 4,259 行</strong>。</p>
+<p>旧实现 7 项专项中 5 项复现问题；修复后聊天 API 回归 174 项通过。隔离副本后端全量 <strong>2,015 项通过（327.39 秒）</strong>。小结后继续追问、刷新后读回成员建议与结论的实拍，见<a href="../dev-notes/2026-11-27_35_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_PM%E7%BE%A4%E8%81%8A%E5%8E%9F%E9%A2%98.html">系列 DevNote 35：PM 群聊原题</a>。</p>
+<h3>2026-11-27：R3 修复群聊达到上限时的收尾</h3>
+<p>主持人的上限收尾与普通决策共用黑板、目标、验收点及最近的小结和发言。没有写入黑板的成员建议也能用于回应本轮原题，原消息含图时保留图片。模型未生成正文时，页面和历史记录都显示提示，会话不再标为已完成。</p>
+<p>新增五项回归，连同原有主持人测试共 12 项通过；隔离副本后端全量 <strong>2,020 项通过</strong>。两轮讨论的页面截图、故障事件和保存规则见<a href="../dev-notes/2026-11-27_36_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_PM%E7%BE%A4%E8%81%8A%E6%94%B6%E5%B0%BE.html">系列 DevNote 36：PM 群聊收尾</a>。</p>
+<h3>2026-11-27：R0 登记结构指标并给全量测试加覆盖率报告</h3>
+<p>12 项静态指标已在主工作区和独立 Git 副本得到相同结果。CI 对每项设置上限，要求改善时收紧，不能用一个指标的改善抵消另一项的退步。覆盖率另作报告，不设硬门槛。数据和复跑命令见<a href="../dev-notes/2026-11-27_37_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E5%BA%A6%E9%87%8F%E4%B8%8E%E8%A6%86%E7%9B%96%E7%8E%87.html">系列 DevNote 37：度量与覆盖率</a>。</p>
+<p>带覆盖率全量 2,020 项通过。402 个自有后端文件的语句覆盖率为 33.11%；结果处理 / 工单调度 / CLI 流三个入口依次为 87.50%、84.21%、0.29%。因此下一个可单独验收的缺口是 CLI 流的真实入口回放。</p>
+<p>连续开发接下来按验收项推进：R0 还有 CLI 输出回放、未归层模块和开发脚本归档；R1 的事务与工单状态写入收口尚未完成；R2 的四项结构验收已达标；R3 正在进行，API 层还有 503 处直接数据库调用；R4 的客户端拆分和 R5 的前端模块拆分尚未达到体量目标。R6 横切项在相应模块改动时跟进。历史批次通过全量测试不代表整个计划通过验收。</p>
+<h3>2026-11-27：R0 三个重点入口均达到 70% 覆盖率</h3>
+<p>七项新增用例把 CLI 流入口的覆盖率从 1/344 提高到 <strong>262/344（76.16%）</strong>；全仓语句覆盖率提高到 <strong>33.77%</strong>。三个入口的覆盖率验收通过。R0 下一项是将开发脚本从生产模块中分离并补归层，整体阶段尚未完成。样本来源、用量变化的离线动图和复跑命令见<a href="../dev-notes/2026-11-27_38_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_CLI%E6%B5%81%E5%9B%9E%E6%94%BE.html">系列 DevNote 38：CLI 流回放</a>。</p>
+<h3>2026-11-27：脚本归档、项目查询与数据库事务</h3>
+<ul>
+<li><a href="../dev-notes/2026-11-27_39_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E8%84%9A%E6%9C%AC%E5%BD%92%E6%A1%A3%E4%B8%8E%E5%BD%92%E5%B1%82.html">DevNote 39：脚本归档与归层</a>。根目录 79 个历史脚本归位；114 项断言纳入默认测试。全量 2,141 项通过，自有后端语句覆盖率 35.74%。未归层数从 228 经归档降至 149，并按职责补到剩 23 个；方向违规未增加。</li>
+<li><a href="../dev-notes/2026-11-27_40_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E9%A1%B9%E7%9B%AE%E8%AF%BB%E6%8E%A5%E5%8F%A3.html">DevNote 40：项目读接口</a>。109 个调用点改走项目仓储；API 直接数据库调用 503 → 421。全量 2,144 项通过。</li>
+<li><a href="../dev-notes/2026-11-27_41_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E6%95%B0%E6%8D%AE%E5%BA%93%E5%8D%87%E7%BA%A7%E4%B8%8E%E5%B7%A5%E5%8D%95%E4%BA%8B%E5%8A%A1.html">DevNote 41：数据库升级与工单事务</a>。数据库有序升级和事务入口已落地。子任务完成后的父工单恢复先迁入状态仓储，状态和日志同进退，提交后通知。全量 2,151 项通过；不代表其余状态写入已迁完。</li>
+<li><a href="../dev-notes/2026-11-27_42_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E5%90%AF%E5%8A%A8%E6%8E%A2%E6%B5%8B%E4%B8%8E%E7%9F%A5%E8%AF%86%E5%BA%93%E5%AD%98%E5%82%A8.html">DevNote 42：启动探测与知识库存储</a>。入口探测、知识文档路径、索引和错误检索不再借用路由或聊天动作实现。未归层 23 → 16，方向违规 86 → 84，API 直接数据库调用 421 → 415。P0 历史基线未重写。</li>
+<li><a href="../dev-notes/2026-11-27_43_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E5%B7%A5%E5%8D%95%E4%B8%8E%E9%9C%80%E6%B1%82%E8%AF%BB%E6%8E%A5%E5%8F%A3.html">DevNote 43：工单与需求读接口</a>。19 个文件共 48 处工单、需求和日志查询使用仓储，区分按项目和按全局 ID 的读取。API 直接数据库调用 415 → 389。</li>
+</ul>
+<h3>2026-11-27：R4 拆分模型协议和 CLI 管道</h3>
+<ul>
+<li><a href="../dev-notes/2026-11-27_44_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_CLI%E4%BA%8B%E4%BB%B6%E8%A7%A3%E6%9E%90.html">DevNote 44：CLI 事件解析</a>。含前两批的全量 2,161 项通过，解析器自身覆盖率 92.71%，原 CLI 流入口 74.16%。</li>
+<li><a href="../dev-notes/2026-11-27_45_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_HTTP%E6%A8%A1%E5%9E%8B%E5%8D%8F%E8%AE%AE.html">DevNote 45：HTTP 模型协议</a>。供应商协议与估价独立，原方法保持兼容，历史方向违规 84 → 83。</li>
+<li><a href="../dev-notes/2026-11-27_46_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_CLI%E8%B6%85%E9%95%BF%E8%A1%8C.html">DevNote 46：CLI 超长行</a>。超长行及分片不会再吞掉后续正文和用量。</li>
+<li><a href="../dev-notes/2026-11-27_47_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_CLI%E8%BF%9B%E7%A8%8B%E4%B8%8E%E5%B7%A5%E5%8D%95%E9%80%9A%E7%9F%A5.html">DevNote 47：CLI 进程与工单通知</a>。调用方关闭流会回收进程；工单通知失败不再截断正文。</li>
+</ul>
+<h3>2026-11-27：R0 验收、仓储和前端拆分</h3>
+<ul>
+<li>
+<p><a href="../dev-notes/2026-11-27_48_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_CLI%E5%91%BD%E4%BB%A4%E5%92%8C%E6%A8%A1%E5%9E%8B%E5%88%97%E8%A1%A8.html">DevNote 48：CLI命令和模型列表</a>。CLI 的模型列表、适配和参数构造独立。</p>
+</li>
+<li>
+<p><a href="../dev-notes/2026-11-27_49_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E6%A8%A1%E5%9E%8B%E5%AF%B9%E8%AF%9D%E8%AE%B0%E5%BD%95.html">DevNote 49：模型对话记录</a>。对话记录、上下文和工具提示拆出。</p>
+</li>
+<li>
+<p><a href="../dev-notes/2026-11-27_50_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_LLM%E5%85%BC%E5%AE%B9%E5%85%A5%E5%8F%A3.html">DevNote 50：LLM兼容入口</a>。兼容入口降至 288 行，全量 2,181 项通过。</p>
+</li>
+<li>
+<p><a href="../dev-notes/2026-11-27_51_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E6%A8%A1%E5%9E%8B%E9%85%8D%E7%BD%AE%E5%BF%AB%E7%85%A7.html">DevNote 51：模型配置快照</a>。状态页、命令和预算改读不可变配置快照。</p>
+</li>
+<li>
+<p><a href="../dev-notes/2026-11-27_52_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E9%A1%B9%E7%9B%AE%E7%B1%BB%E5%9E%8B%E5%88%97.html">DevNote 52：项目类型列</a>。先迁 15 处 traits 查询。</p>
+</li>
+<li>
+<p><a href="../dev-notes/2026-11-27_53_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E9%A1%B9%E7%9B%AE%E9%AA%8C%E6%94%B6%E4%B8%8E%E6%8F%92%E4%BB%B6%E7%9B%AE%E5%BD%95.html">DevNote 53：项目验收与插件目录</a>。剩余 traits 查询及插件/Agent 目录归层。</p>
+</li>
+<li>
+<p><a href="../dev-notes/2026-11-27_54_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E6%9F%A5%E8%AF%A2%E4%BA%8B%E4%BB%B6%E4%B8%8E%E6%89%A7%E8%A1%8C%E5%99%A8.html">DevNote 54：查询事件与执行器</a>。事件协议不再在导入时加载数据库。</p>
+</li>
+<li>
+<p><a href="../dev-notes/2026-11-27_55_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E7%8E%AF%E5%A2%83%E7%8A%B6%E6%80%81%E4%B8%8E%E4%BA%A4%E4%BB%98%E7%AD%96%E7%95%A5.html">DevNote 55：环境状态与交付策略</a>。环境状态共用，2,189 项全量通过。</p>
+</li>
+<li>
+<p><a href="../dev-notes/2026-11-27_56_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E5%BD%92%E5%B1%82%E4%B8%8E%E5%AE%89%E5%85%A8%E7%BD%91%E9%AA%8C%E6%94%B6.html">DevNote 56：归层与安全网验收</a>。R0 验收通过：2,192 项全量通过，覆盖率 37.55%，未归层和循环均为 0。</p>
+</li>
+<li>
+<p><a href="../dev-notes/2026-11-27_57_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E5%89%8D%E7%AB%AF%E5%86%92%E7%83%9F%E4%B8%8E%E9%9D%99%E6%80%81%E6%A3%80%E6%9F%A5.html">DevNote 57：前端冒烟与静态检查</a>。新增离线项目列表、工单详情和全局聊天冒烟，启用前端 CI。</p>
+</li>
+<li>
+<p><a href="../dev-notes/2026-11-27_58_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E6%8C%89%E5%8A%9F%E8%83%BD%E6%8B%86%E5%88%86%E5%89%8D%E7%AB%AF%E8%84%9A%E6%9C%AC.html">DevNote 58：按功能拆分前端脚本</a>。脚本按职责拆分并按内容做版本标记；最大的自有 JS 文件为 2,188 行。</p>
+</li>
+<li>
+<p><a href="../dev-notes/2026-11-27_59_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E8%AF%B7%E6%B1%82%E4%B8%8E%E5%AE%9E%E6%97%B6%E8%AE%A2%E9%98%85.html">DevNote 59：请求与实时订阅</a>。74 个 HTTP 调用收口，51 项项目事件监听改为分组注册。</p>
+</li>
+<li>
+<p><a href="../dev-notes/2026-11-27_60_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E5%AD%90%E5%B7%A5%E5%8D%95%E4%BA%8B%E5%8A%A1.html">DevNote 60：子工单事务</a>。子工单、父单和日志原子提交。</p>
+</li>
+<li>
+<p><a href="../dev-notes/2026-11-27_61_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E6%97%B6%E9%97%B4%E8%BD%B4%E5%AA%92%E4%BD%93%E9%A2%84%E8%A7%88.html">DevNote 61：时间轴媒体预览</a>。时间轴图片来源与预览规则分离。</p>
+</li>
+<li>
+<p><a href="../dev-notes/2026-11-27_62_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E6%96%9C%E6%9D%A0%E5%91%BD%E4%BB%A4%E6%9C%8D%E5%8A%A1.html">DevNote 62：斜杠命令服务</a>。命令路由缩至 942 行。</p>
+</li>
+<li>
+<p><a href="../dev-notes/2026-11-27_63_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E5%B7%A5%E5%8D%95%E5%88%97%E8%A1%A8%E4%B8%8E%E7%BB%9F%E8%AE%A1.html">DevNote 63：工单列表与统计</a>。工单列表一次查询完成子项计数。</p>
+</li>
+<li>
+<p><a href="../dev-notes/2026-11-27_64_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E6%97%B6%E9%92%9F%E4%B8%8E%E6%97%A7%E5%BF%83%E8%B7%B3.html">DevNote 64：时钟与旧心跳</a>。修复带负偏移的心跳时间判别。</p>
+</li>
+<li>
+<p><a href="../dev-notes/2026-11-27_65_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E7%BC%96%E8%BE%91%E5%99%A8%E8%BF%9B%E7%A8%8B%E5%9B%9E%E6%94%B6.html">DevNote 65：编辑器进程回收</a>。四个 UE 动作共享进程回收，2,215 项全量通过。</p>
+</li>
+<li>
+<p><a href="../dev-notes/2026-11-27_66_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E9%A6%96%E9%A1%B5%E6%8E%A7%E4%BB%B6%E7%BB%91%E5%AE%9A.html">DevNote 66：首页控件绑定</a>。首页无内联点击，本机四条浏览器冒烟通过。</p>
+</li>
+<li>
+<p><a href="../dev-notes/2026-11-27_67_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E6%89%8B%E5%8A%A8%E5%8F%98%E6%9B%B4%E4%B8%8E%E8%A7%A3%E9%99%A4%E9%98%BB%E5%A1%9E.html">DevNote 67：手动变更与解除阻塞</a>。避免审计失败留下半次变更、迟到解锁覆盖取消。</p>
+</li>
+<li>
+<p><a href="../dev-notes/2026-11-27_68_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E5%B7%A5%E5%8D%95%E5%AF%B9%E8%AF%9D%E6%91%98%E8%A6%81%E4%B8%8E%E8%AF%A6%E6%83%85.html">DevNote 68：工单对话摘要与详情</a>。项目摘要与单工单详情共用解析，保留各自显示协议。</p>
+</li>
+<li>
+<p><a href="../dev-notes/2026-11-27_69_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E5%B7%A5%E4%BD%9C%E6%B5%81%E5%A3%B0%E6%98%8E%E4%B8%8E%E8%A7%86%E5%9B%BE.html">DevNote 69：工作流声明与视图</a>。只读工作流查询不再加载技能执行器。</p>
+</li>
+<li>
+<p><a href="../dev-notes/2026-11-27_70_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E5%85%AC%E5%85%B1%E5%B7%A5%E5%85%B7%E5%B7%A5%E5%8E%82.html">DevNote 70：公共工具工厂</a>。注册表四个具体依赖移除。</p>
+</li>
+<li>
+<p><a href="../dev-notes/2026-11-27_71_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_Agent%E5%81%A5%E5%BA%B7%E6%8E%A2%E9%92%88.html">DevNote 71：Agent 健康探针</a>。后端全量 2,224 项通过。</p>
+</li>
+<li>
+<p><a href="../dev-notes/2026-11-27_72_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E5%A5%97%E4%BB%B6%E5%AE%89%E8%A3%85%E8%AE%B0%E5%BD%95.html">DevNote 72：套件安装记录</a>。项目和用户套件的读写集中到仓储。</p>
+</li>
+<li>
+<p><a href="../dev-notes/2026-11-27_73_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E9%A1%B9%E7%9B%AE%E7%9B%AE%E5%BD%95%E6%89%AB%E6%8F%8F.html">DevNote 73：项目目录扫描</a>。修复空目录推荐和未指定 UE 版本的探测，22 个前端回归脚本接入默认检查。</p>
+</li>
+<li>
+<p><a href="../dev-notes/2026-11-27_74_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E6%97%A7%E8%81%8A%E5%A4%A9%E5%8A%A8%E4%BD%9C%E5%8D%8F%E8%AE%AE.html">DevNote 74：旧聊天动作协议</a>。14 个固定文本标签与文档头格式单独解析，路由选定的项目不可被动作正文覆盖。</p>
+</li>
+<li>
+<p><a href="../dev-notes/2026-11-27_75_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E5%86%85%E5%AE%B9%E4%BA%A7%E7%89%A9%E4%B8%8E%E5%B7%A5%E5%8D%95%E4%BA%8B%E5%8A%A1.html">DevNote 75：内容产物与工单事务</a>。策划、视觉、交互、美术资产和 UE 内容的阶段收尾现在核对派单批次。</p>
+</li>
+<li>
+<p><a href="../dev-notes/2026-11-27_76_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E8%87%AA%E5%8A%A8%E5%8C%96%E4%BB%BB%E5%8A%A1%E4%B8%8E%E8%B0%83%E5%BA%A6%E8%AE%B0%E5%BD%95.html">DevNote 76：自动化任务与调度记录</a>。手动和定时执行使用相同流程，开始、结束各自成对提交任务状态和历史记录。</p>
+</li>
+<li>
+<p><a href="../dev-notes/2026-11-27_77_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E6%8A%80%E8%83%BD%E6%B8%85%E5%8D%95%E4%B8%8E%E6%96%87%E4%BB%B6%E8%AF%BB%E5%8F%96.html">DevNote 77：技能清单与文件读取</a>。技能面板的读取放入工作线程，来源索引每次查询只构建一次，完整正文仍用于兼容性判断。</p>
+</li>
+<li>
+<p><a href="../dev-notes/2026-11-27_78_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E9%A1%B9%E7%9B%AE%E8%A7%84%E5%88%99%E4%B8%8E%E9%92%A9%E5%AD%90%E6%B8%85%E5%8D%95.html">DevNote 78：项目规则与钩子清单</a>。规则优先展示已安装的项目副本；钩子列表只读取配置，保留原始命令和相对路径。</p>
+</li>
+<li>
+<p><a href="../dev-notes/2026-11-27_79_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E7%BE%8E%E6%9C%AF%E8%B5%84%E4%BA%A7%E4%B8%8E%E5%AF%BC%E5%85%A5%E6%B8%85%E5%8D%95.html">DevNote 79：美术资产与导入清单</a>。修复资产详情的通配路径截获 UE 导入清单的问题。</p>
+</li>
+<li>
+<p><a href="../dev-notes/2026-11-27_80_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E8%87%AA%E5%8A%A8%E5%8C%96%E9%9D%A2%E6%9D%BF%E6%8E%A7%E4%BB%B6%E5%92%8C%E7%A9%BA%E5%88%97%E8%A1%A8.html">DevNote 80：自动化面板控件和空列表</a>。自动化面板的动态控件不再把数据写进点击代码；修复添加弹窗打不开和删除后无空提示。</p>
+</li>
+<li>
+<p><a href="../dev-notes/2026-11-27_81_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E7%BC%BA%E9%99%B7%E4%BF%AE%E5%A4%8D%E6%B4%BE%E5%8D%95%E4%B8%8E%E9%A1%B9%E7%9B%AE%E9%80%9A%E7%9F%A5.html">DevNote 81：缺陷修复派单与项目通知</a>。修复创建缺陷落库后仍报错，以及手动启动与轮询重复派工。</p>
+</li>
+<li>
+<p><a href="../dev-notes/2026-11-27_82_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E9%87%8C%E7%A8%8B%E7%A2%91%E8%A7%84%E5%88%92%E5%92%8C%E8%BF%9B%E5%BA%A6.html">DevNote 82：里程碑规划和进度</a>。重新生成只替换自动规划的里程碑，并保留手动里程碑及其需求关联。</p>
+</li>
+<li>
+<p><a href="../dev-notes/2026-11-27_83_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_CLI%E6%9F%A5%E8%AF%A2%E8%BD%AE%E6%AC%A1%E5%92%8C%E6%B5%81%E5%9B%9E%E6%94%B6.html">DevNote 83：CLI查询轮次和流回收</a>。CLI 事件流关闭时立即释放迭代器。</p>
+</li>
+<li>
+<p><a href="../dev-notes/2026-11-27_84_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_HTTP%E6%9F%A5%E8%AF%A2%E8%BD%AE%E6%AC%A1%E5%92%8C%E5%B7%A5%E5%85%B7%E6%8E%88%E6%9D%83.html">DevNote 84：HTTP查询轮次和工具授权</a>。HTTP 查询拆出单轮模型响应和顺序工具执行。</p>
+</li>
+<li>
+<p><a href="../dev-notes/2026-11-27_85_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E9%A1%B9%E7%9B%AE%E7%A0%94%E5%8F%91%E6%95%88%E7%8E%87%E7%BB%9F%E8%AE%A1.html">DevNote 85：项目研发效率统计</a>。零分和零天与没有样本分别呈现。</p>
+</li>
+<li>
+<p><a href="../dev-notes/2026-11-27_86_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E7%9F%A5%E8%AF%86%E5%BA%93%E7%B4%A2%E5%BC%95%E7%9B%AE%E5%BD%95%E5%92%8C%E9%93%BE%E6%8E%A5.html">DevNote 86：知识库索引目录和链接</a>。系统、全局和项目文档采用一致的归属规则。</p>
+</li>
+<li>
+<p><a href="../dev-notes/2026-11-27_87_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E7%9F%A5%E8%AF%86%E5%BA%93%E6%89%AB%E6%8F%8F%E9%A2%84%E8%A7%88%E5%92%8C%E5%90%8C%E6%AD%A5.html">DevNote 87：知识库扫描预览和同步</a>。未配置仓库不再回退到工作目录，禁用全部目录后不再扫描。</p>
+</li>
+<li>
+<p><a href="../dev-notes/2026-11-27_88_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E5%AE%A1%E6%9F%A5%E9%AA%8C%E6%94%B6%E6%B5%8B%E8%AF%95%E9%83%A8%E7%BD%B2%E7%9A%84%E5%B7%A5%E5%8D%95%E7%BB%93%E6%9E%9C.html">DevNote 88：审查验收测试部署的工单结果</a>。审查、验收、测试和部署结果都核对派单批次。</p>
+</li>
+<li>
+<p><a href="../dev-notes/2026-11-27_89_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E6%B0%B8%E4%B9%85%E5%88%A0%E9%99%A4%E9%9C%80%E6%B1%82%E7%9A%84%E5%85%B3%E8%81%94%E8%8C%83%E5%9B%B4.html">DevNote 89：永久删除需求的关联范围</a>。永久删除只清理该项目、该需求的关联记录。</p>
+</li>
+<li>
+<p><a href="../dev-notes/2026-11-27_90_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E7%A1%AE%E8%AE%A4%E5%85%B3%E9%97%AD%E5%92%8C%E9%87%8D%E8%B7%91%E9%9C%80%E6%B1%82.html">DevNote 90：确认关闭和重跑需求</a>。需求、子工单和审计日志在同一事务提交。</p>
+</li>
+<li>
+<p><a href="../dev-notes/2026-11-27_91_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E9%9C%80%E6%B1%82%E6%B5%81%E6%B0%B4%E7%BA%BF%E6%9F%A5%E8%AF%A2%E4%B8%8E%E5%B1%95%E7%A4%BA.html">DevNote 91：需求流水线查询与展示</a>。流水线批量读取工单记录，按实际时间比较起止点。</p>
+</li>
+<li>
+<p><a href="../dev-notes/2026-11-27_92_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E9%A1%B9%E7%9B%AE%E5%91%BD%E4%BB%A4%E5%92%8C%E5%8A%A9%E6%89%8B%E6%B8%85%E5%8D%95.html">DevNote 92：项目命令和助手清单</a>。命令正文与描述选自同一来源，损坏的助手不影响其余条目。</p>
+</li>
+<li>
+<p><a href="../dev-notes/2026-11-27_93_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E7%BC%BA%E9%99%B7%E5%88%97%E8%A1%A8%E6%8E%A7%E4%BB%B6%E5%92%8C%E8%AF%A6%E6%83%85.html">DevNote 93：缺陷列表控件和详情</a>。缺陷卡片与操作按钮分别绑定；点击按钮不再误开详情。</p>
+</li>
+<li>
+<p><a href="../dev-notes/2026-11-27_94_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E8%81%8A%E5%A4%A9%E7%A1%AE%E8%AE%A4%E5%8D%A1%E5%8D%8F%E8%AE%AE.html">DevNote 94：聊天确认卡协议</a>。MCP 的关闭回调只读需求、显示受影响工单数；真正关闭仍需确认。</p>
+</li>
+<li>
+<p><a href="../dev-notes/2026-11-27_95_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E9%A1%B9%E7%9B%AE%E7%BA%A7%E8%81%94%E5%88%A0%E9%99%A4%E4%BA%8B%E5%8A%A1.html">DevNote 95：项目级联删除事务</a>。删除项目期间外键检查始终开启；末步失败后数据和调度记录仍保留。</p>
+</li>
+<li>
+<p><a href="../dev-notes/2026-11-27_96_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E5%B7%A5%E5%8D%95%E6%B4%BE%E5%8D%95%E5%BF%AB%E7%85%A7%E4%B8%8E%E5%AE%A1%E8%AE%A1.html">DevNote 96：工单派单快照与审计</a>。熔断、阶段重试、跳过、缺少 Agent 和派单都核对项目、状态及执行批次。</p>
+</li>
+<li>
+<p><a href="../dev-notes/2026-11-27_97_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E5%B7%A5%E5%8D%95%E6%97%B6%E9%97%B4%E8%BD%B4%E4%B8%8E%E7%A1%AE%E8%AE%A4%E5%8D%A1%E6%9F%A5%E8%AF%A2.html">DevNote 97：工单时间轴与确认卡查询</a>。时间轴按实际时刻排列，命令跳转只关联本工单已有记录。</p>
+</li>
+<li>
+<p><a href="../dev-notes/2026-11-27_98_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E8%81%8A%E5%A4%A9%E6%B6%88%E6%81%AF%E5%92%8C%E4%BC%9A%E8%AF%9D%E8%AE%A1%E6%95%B0.html">DevNote 98：聊天消息和会话计数</a>。消息、首条标题、条数与活动时间在一个事务内写入。</p>
+</li>
+<li>
+<p><a href="../dev-notes/2026-11-27_99_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E9%A1%B9%E7%9B%AE%E8%81%8A%E5%A4%A9%E7%9A%84%E6%8F%90%E7%A4%BA%E5%92%8C%E6%96%87%E6%A1%A3%E9%A2%84%E7%AE%97.html">DevNote 99：项目聊天的提示和文档预算</a>。聊天上下文独立装配；重叠文档只读一次，文件树跳过 .git 并保留 .github。</p>
+</li>
+<li>
+<p><a href="../dev-notes/2026-11-27_100_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E7%BE%A4%E8%81%8A%E6%96%AD%E5%BC%80%E6%97%B6%E9%87%8A%E6%94%BE%E6%88%90%E5%91%98%E4%BB%BB%E5%8A%A1.html">DevNote 100：群聊断开时释放成员任务</a>。关闭群聊直播时，先取消并等待本轮成员任务，再结束事件流。</p>
+</li>
+<li>
+<p><a href="../dev-notes/2026-11-27_101_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E7%B3%BB%E7%BB%9F%E8%AE%BE%E7%BD%AE%E6%89%B9%E9%87%8F%E4%BF%9D%E5%AD%98.html">DevNote 101：系统设置批量保存</a>。API 与创建项目动作共用设置仓储；一批键值同时提交或回滚。</p>
+</li>
+<li>
+<p><a href="../dev-notes/2026-11-27_102_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E6%8A%80%E8%83%BD%E7%9B%AE%E5%BD%95%E4%B8%8E%E5%BC%80%E5%85%B3%E5%AD%98%E5%82%A8.html">DevNote 102：技能目录与开关存储</a>。同一项目并发开关只写入一项，已存在开关的自定义技能上传后正确归类。</p>
+</li>
+<li>
+<p><a href="../dev-notes/2026-11-27_103_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E9%A1%B9%E7%9B%AE%E8%A3%85%E9%85%8D%E9%A2%84%E8%A7%88.html">DevNote 103：项目装配预览</a>。装配预览的 SOP、成员、技能、规则和连接状态分开读取；陈旧 ID 不再阻止展示。</p>
+</li>
+<li>
+<p><a href="../dev-notes/2026-11-27_104_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E9%A1%B9%E7%9B%AE%E5%88%97%E8%A1%A8%E5%B0%81%E9%9D%A2.html">DevNote 104：项目列表封面</a>。换仓库后立即使用新封面；命中磁盘或缓存不查工单历史。</p>
+</li>
+<li>
+<p><a href="../dev-notes/2026-11-27_105_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E5%8F%96%E6%B6%88%E5%B7%A5%E5%8D%95%E7%9A%84%E5%BF%AB%E7%85%A7%E4%B8%8E%E5%AE%A1%E8%AE%A1.html">DevNote 105：取消工单的快照与审计</a>。取消时一起提交状态、活动字段和审计，再停 CLI；批量停止跳过已完成或重新派单的工单。</p>
+</li>
+<li>
+<p><a href="../dev-notes/2026-11-27_106_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E6%81%A2%E5%A4%8D%E5%B7%A5%E5%8D%95%E4%B8%8E%E7%94%9F%E5%9B%BE%E6%A0%87%E8%AE%B0.html">DevNote 106：恢复工单与生图标记</a>。恢复状态与审计成功后才清除 CLI 停止标记、生图阻塞标记并派单。</p>
+</li>
+<li>
+<p><a href="../dev-notes/2026-11-27_107_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E5%B7%A5%E5%8D%95%E8%A7%84%E6%A0%BC%E4%B8%8E%E9%A1%B9%E7%9B%AE%E8%A6%86%E7%9B%96%E7%8E%87.html">DevNote 107：工单规格与项目覆盖率</a>。项目规格不会读取其他项目的工单，仪表盘的分子与分母按相同工单范围计算。</p>
+</li>
+<li>
+<p><a href="../dev-notes/2026-11-27_108_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E7%94%98%E7%89%B9%E5%9B%BE%E9%9C%80%E6%B1%82%E4%B8%8E%E6%97%B6%E9%97%B4%E8%8C%83%E5%9B%B4.html">DevNote 108：甘特图需求与时间范围</a>。甘特图可比较带偏移与本地的历史时间；失去里程碑关联的需求仍能在未分配列表中看到。</p>
+</li>
+<li>
+<p><a href="../dev-notes/2026-11-27_109_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E5%AE%A1%E6%89%B9%E5%9B%9E%E6%89%A7%E4%B8%8E%E7%AD%89%E5%BE%85%E4%BB%BB%E5%8A%A1.html">DevNote 109：审批回执与等待任务</a>。审批成功落库后才唤醒等待任务，同时提交的相反决定只有一个生效。</p>
+</li>
+<li>
+<p><a href="../dev-notes/2026-11-27_110_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E7%BA%A7%E8%81%94%E6%89%93%E5%9B%9E%E4%B8%8E%E4%B8%8B%E6%B8%B8%E5%AE%A1%E8%AE%A1.html">DevNote 110：级联打回与下游审计</a>。上游和已完成的下游工单同时打回；下游日志关联自己的需求。</p>
+</li>
+<li>
+<p><a href="../dev-notes/2026-11-27_111_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E6%9E%B6%E6%9E%84%E8%AE%BE%E8%AE%A1%E7%BB%93%E6%9E%9C%E4%BA%8B%E5%8A%A1.html">DevNote 111：架构设计结果事务</a>。架构产物、估时、投票和完成审计一起提交，过期派单不会留下评论或记忆。</p>
+</li>
+<li>
+<p><a href="../dev-notes/2026-11-27_112_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E8%BD%AE%E8%AF%A2%E5%BF%83%E8%B7%B3%E4%B8%8E%E5%9B%9E%E9%80%80%E4%BA%8B%E5%8A%A1.html">DevNote 112：轮询心跳与回退事务</a>。轮询回退会复查心跳、状态、执行批次和需求是否暂停，旧快照不能停止仍在工作的 CLI。</p>
+</li>
+<li>
+<p><a href="../dev-notes/2026-11-27_113_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E8%B7%AF%E7%BA%BF%E5%9B%BE%E6%8E%A7%E4%BB%B6%E5%92%8C%E5%88%86%E7%BB%84.html">DevNote 113：路线图控件和分组</a>。失去里程碑关联的需求在甘特图和列表里都可见；标题及标识中的引号不影响展开和打开工单。</p>
+</li>
+<li>
+<p><a href="../dev-notes/2026-11-27_114_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E9%87%8D%E5%A4%A7%E5%8F%98%E6%9B%B4%E6%9B%BF%E6%8D%A2%E5%B7%A5%E5%8D%95.html">DevNote 114：重大变更替换工单</a>。原工单取消、替代工单和变更审计一起提交；失败时保留原单。</p>
+</li>
+<li>
+<p><a href="../dev-notes/2026-11-27_115_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E8%A7%86%E9%A2%91%E4%BA%BA%E5%AE%A1%E5%8D%A1%E7%9A%84%E5%BD%92%E5%B1%9E%E4%B8%8E%E6%8F%90%E4%BA%A4%E9%A1%BA%E5%BA%8F.html">DevNote 115：视频人审卡的归属与提交顺序</a>。确认及打回核对工单、卡片及服务端文件路径；审计提交后才处理文件。</p>
+</li>
+<li>
+<p><a href="../dev-notes/2026-11-27_116_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E7%9B%B4%E6%8E%A5%E5%B7%A5%E5%8D%95%E8%A7%84%E5%88%92%E7%9A%84%E6%8E%A5%E6%89%8B%E6%9D%A1%E4%BB%B6.html">DevNote 116：直接工单规划的接手条件</a>。仅本项目仍在待处理且没有其他运行接手的工单能启动规划。</p>
+</li>
+<li>
+<p><a href="../dev-notes/2026-11-27_117_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E7%9B%B4%E6%8E%A5%E5%BB%BA%E5%8D%95%E7%9A%84%E8%8D%89%E7%A8%BF%E4%B8%8E%E6%9D%A5%E6%BA%90%E5%BD%92%E5%B1%9E.html">DevNote 117：直接建单的草稿与来源归属</a>。建单、需求桶、草稿和日志同事务；并发双击只建一单，工单详情不显示其他项目的来源。</p>
+</li>
+<li>
+<p><a href="../dev-notes/2026-11-27_118_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E9%98%B6%E6%AE%B5%E9%87%8D%E7%BD%AE%E8%AE%A1%E6%95%B0%E4%B8%8E%E6%8E%92%E9%98%9F%E5%9B%9E%E9%80%80.html">DevNote 118：阶段重置计数与排队回退</a>。阶段重置计数、阈值阻塞和对应审计同事务；立即及排队回退核对项目、状态和运行批次。</p>
+</li>
+<li>
+<p><a href="../dev-notes/2026-11-27_119_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E8%A7%84%E8%8C%83%E6%A0%A1%E9%AA%8C%E7%9A%84%E8%BF%9F%E5%88%B0%E7%BB%93%E6%9E%9C.html">DevNote 119：规范校验的迟到结果</a>。校验前读取项目工单，CLI 返回后核对状态、批次和规范阶段，事务提交后才发布评论。</p>
+</li>
+<li>
+<p><a href="../dev-notes/2026-11-27_120_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E5%BC%80%E5%8F%91%E6%8A%80%E8%83%BD%E5%92%8C%E7%89%87%E6%AE%B5%E6%94%B6%E5%B0%BE%E4%BA%8B%E5%8A%A1.html">DevNote 120：开发技能和片段收尾事务</a>。移除动态工单结果写入入口；开发、技能、SOP 片段与通用错误分支的状态、结果和日志同事务。</p>
+</li>
+<li>
+<p><a href="../dev-notes/2026-11-27_121_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E5%B7%A5%E5%8D%95%E5%85%B3%E7%B3%BB%E5%9B%BE%E4%B8%8E%E5%8A%A8%E4%BD%9C%E8%BF%9B%E5%BA%A6.html">DevNote 121：工单关系图与动作进度</a>。图与动作进度移入查询服务；非法依赖数据不生成边，编辑基本信息及子任务都在写入时限定归属。</p>
+</li>
+<li>
+<p>[DevNote 122：项目 Git 路由与远端记录](../dev-notes/2026-11-27_122_代码重构_项目 Git 路由与远端记录.md)。分离 Git 操作和文件路由；远端列表按最新项目记录合并，聊天与项目创建 GitHub 仓库共用同一实现。</p>
+</li>
+<li>
+<p><a href="../dev-notes/2026-11-27_123_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E9%A1%B9%E7%9B%AE%E8%AE%B0%E5%BF%86%E7%9A%84%E5%8F%AF%E8%A7%81%E8%8C%83%E5%9B%B4.html">DevNote 123：项目记忆的可见范围</a>。数据库与只读文件记忆按标题去重、排序，删除操作仅作用于当前项目和面板可见的全局记忆。</p>
+</li>
+<li>
+<p><a href="../dev-notes/2026-11-27_124_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E5%88%9B%E5%BB%BA%E9%A1%B9%E7%9B%AE%E7%9A%84%E9%85%8D%E7%BD%AE%E5%92%8C%E6%AC%A2%E8%BF%8E%E5%8D%A1.html">DevNote 124：创建项目的配置和欢迎卡</a>。新建项目先合并工作区配置，响应、保存的数据、路线图、欢迎卡与 UE 部署共用结果。</p>
+</li>
+<li>
+<p><a href="../dev-notes/2026-11-27_125_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E5%85%A8%E5%B1%80%E4%BC%9A%E8%AF%9D%E5%A4%8D%E5%88%B6%E4%B8%8E%E5%8D%A1%E7%89%87%E7%A1%AE%E8%AE%A4.html">DevNote 125：全局会话复制与卡片确认</a>。全局会话复制保留消息顺序、卡片状态和统计，并在失败时整份回滚；重复确认保留服务端溯源字段。</p>
+</li>
+<li>
+<p><a href="../dev-notes/2026-11-27_126_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E7%BE%A4%E8%81%8A%E6%B5%81%E4%B8%8E%E4%B8%BB%E6%8C%81%E4%BA%BA%E6%9C%8D%E5%8A%A1.html">DevNote 126：群聊流与主持人服务</a>。项目、全局群聊与讨论流委托聊天服务，保留旧 Python 流入口及客户端断开时的清理行为。</p>
+</li>
+<li>
+<p><a href="../dev-notes/2026-11-27_127_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E4%BC%9A%E8%AF%9D%E5%9B%BE%E7%89%87%E5%8E%86%E5%8F%B2%E4%B8%8E%E9%99%84%E4%BB%B6.html">DevNote 127：会话图片历史与附件</a>。历史图片读取限定项目、会话、有效消息和图片目录，上传附件限量读取并在线程中解析。</p>
+</li>
+<li>
+<p><a href="../dev-notes/2026-11-27_128_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E9%AA%8C%E8%AF%81%E5%AE%A1%E8%AE%A1%E4%B8%8E%E6%95%B0%E6%8D%AE%E5%B1%82%E9%AA%8C%E6%94%B6.html">DevNote 128：验证审计与数据层验收</a>。修复未挂载验证模块的真实库审计字段；状态、验证数据和审计同事务。工单基础编辑改用固定列。</p>
+</li>
+<li>
+<p><a href="../dev-notes/2026-11-27_129_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E9%9C%80%E6%B1%82%E6%8F%90%E4%BA%A4%E4%B8%8E%E6%8B%86%E5%8D%95%E8%AE%A4%E9%A2%86.html">DevNote 129：需求提交与拆单认领</a>。聊天和表单共用需求提交流程；暂停不派单，创建通知之后按当前状态认领分析，双击同卡只建一次。</p>
+</li>
+<li>
+<p><a href="../dev-notes/2026-11-27_130_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E6%9C%AC%E5%9C%B0%E7%9B%AE%E5%BD%95%E8%81%8A%E5%A4%A9%E5%BF%AB%E6%8D%B7%E5%8D%A1.html">DevNote 130：本地目录聊天快捷卡</a>。项目路径扫描不再向本机 HTTP 端口回调；聊天、Action、MCP 草稿共用本地扫描与只读推荐目录。</p>
+</li>
+<li>
+<p><a href="../dev-notes/2026-11-27_131_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E4%BC%9A%E8%AF%9D%E7%B4%A0%E6%9D%90%E5%BD%92%E5%B1%9E%E4%B8%8E%E5%B7%A5%E5%8D%95%E6%8F%90%E5%8D%87.html">DevNote 131：会话素材归属与工单提升</a>。素材列表、补登记、去重和保留数量按项目与会话隔离；同一素材并发挂到工单只追加一次。</p>
+</li>
+<li>
+<p><a href="../dev-notes/2026-11-27_132_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E7%94%9F%E5%9B%BE%E7%A1%AE%E8%AE%A4%E5%B9%82%E7%AD%89%E4%B8%8E%E8%81%8A%E5%A4%A9%E6%95%B0%E6%8D%AE%E8%AE%BF%E9%97%AE.html">DevNote 132：生图确认幂等与聊天数据访问</a>。生图卡和队列同事务，重复确认返回原标签；聊天 BUG 无法关联别项目的需求。</p>
+</li>
+<li>
+<p><a href="../dev-notes/2026-11-27_133_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E6%89%98%E7%AE%A1%E8%BF%9B%E7%A8%8B%E5%BD%92%E5%B1%9E%E4%B8%8E%E8%81%8A%E5%A4%A9%E8%B7%AF%E7%94%B1%E6%8B%86%E5%88%86.html">DevNote 133：托管进程归属与聊天路由拆分</a>。后台任务、环境服务各有独立服务，路由仅转发；端口探测不作为终止任意进程的依据。</p>
+</li>
+<li>
+<p><a href="../dev-notes/2026-11-27_134_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E8%B0%83%E5%BA%A6%E9%98%9F%E5%88%97%E4%B8%8E%E8%BF%90%E7%BB%B4%E6%9F%A5%E8%AF%A2.html">DevNote 134：调度队列与运维查询</a>。空闲调度器也能显示待办；会话用量由真实 turn_id 关联；只读本次构建生成的日志。</p>
+</li>
+<li>
+<p><a href="../dev-notes/2026-11-27_135_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E5%A4%96%E9%83%A8%E4%BC%9A%E8%AF%9D%E5%AF%BC%E5%85%A5%E5%BD%92%E5%B1%9E.html">DevNote 135：外部会话导入归属</a>。详情、图片与导入限定项目目录；导入会话和消息同事务，写入失败时清理本次复制的图片。</p>
+</li>
+<li>
+<p><a href="../dev-notes/2026-11-27_136_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E9%A1%B9%E7%9B%AE%E7%89%B9%E5%BE%81%E4%B8%8E%E5%B9%B6%E5%8F%91%E7%BC%96%E8%BE%91.html">DevNote 136：项目特征与并发编辑</a>。项目特征和来源证据同事务，迟到的 Git 回调不覆盖更新的配置，UE 配置能读历史异形数据。</p>
+</li>
+<li>
+<p><a href="../dev-notes/2026-11-27_137_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E5%B7%A5%E5%8D%95%E8%AF%84%E8%AE%BA%E5%92%8C%E5%9B%9E%E6%BB%9A%E9%A2%84%E8%A7%88.html">DevNote 137：工单评论和回滚预览</a>。引用评论或日志必须属于同一工单，审核后只允许删除人工评论；回滚证据限定项目和具体仓库相对路径。</p>
+</li>
+<li>
+<p>[DevNote 138：宿主动作与 API 分层验收](../dev-notes/2026-11-27_138_代码重构_宿主动作与 API 分层验收.md)。API 经固定宿主契约调用动作，项目技能来源和会话开关由命令及动作共享；配置包管理器保留原安装实现。</p>
+</li>
+<li>
+<p><a href="../dev-notes/2026-11-27_139_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E9%9C%80%E6%B1%82%E5%88%97%E8%A1%A8%E5%92%8C%E5%85%B3%E7%B3%BB%E5%9B%BE%E7%9A%84%E6%8E%A7%E4%BB%B6.html">DevNote 139：需求列表和关系图的控件</a>。需求表格、关联工单、关系图和看板用本次渲染创建的控件绑定原始值，保留点击箭头与整行的不同操作。</p>
+</li>
+<li>
+<p><a href="../dev-notes/2026-11-27_140_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E6%B5%81%E6%B0%B4%E7%BA%BF%E4%B8%8E%E6%9E%84%E5%BB%BA%E8%AF%A6%E6%83%85%E5%88%87%E6%8D%A2.html">DevNote 140：流水线与构建详情切换</a>。流水线、交付与项目设置的 51 个控件改用闭包；构建详情的请求、轮询、事件监听归当前构建负责，关掉抽屉后到达的旧结果不能覆盖新视图。</p>
+</li>
+<li>
+<p><a href="../dev-notes/2026-11-27_141_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E8%AE%BE%E7%BD%AE%E4%B8%8E%E5%A4%96%E9%83%A8%E4%BC%9A%E8%AF%9D%E5%AF%BC%E5%85%A5%E8%8C%83%E5%9B%B4.html">DevNote 141：设置与外部会话导入范围</a>。设置、模型选择、素材页与外部会话改绑实际控件；会话面板切页缓存保留监听，文件 diff 不再全局缓存所有历史内容。最近 N 天使用 days 字段。</p>
+</li>
+<li>
+<p><a href="../dev-notes/2026-11-27_142_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E6%9E%84%E5%BB%BA%E7%9A%84%E5%8F%96%E6%B6%88%E5%BD%92%E5%B1%9E%E5%92%8C%E8%BE%93%E5%87%BA.html">DevNote 142：构建的取消归属和输出</a>。Web 和 UE 的构建认领、取消和终态写入均核对项目及预期状态；迟到结果不再发成功事件或创建诊断，日志写入与事件推送分开。完整日志优先保存实际收到的所有行。</p>
+</li>
+<li>
+<p>[DevNote 143：Agent 与扩展列表控件](../dev-notes/2026-11-27_143_代码重构_Agent 与扩展列表控件.md)。Agent、技能和扩展列表按组件挂载事件，保留选中的对象和来源，同名条目不再靠显示文本反查。</p>
+</li>
+<li>
+<p><a href="../dev-notes/2026-11-27_144_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E9%A1%B9%E7%9B%AE%E7%9C%8B%E6%9D%BF%E4%B8%8E%E8%81%8A%E5%A4%A9%E4%BC%9A%E8%AF%9D%E6%8E%A7%E4%BB%B6.html">DevNote 144：项目看板与聊天会话控件</a>。面包屑、看板拖放和聊天附件等动作绑定到实际控件，同一节点可以同时处理点击、选择和拖放。</p>
+</li>
+<li>
+<p><a href="../dev-notes/2026-11-27_145_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E4%BB%93%E5%BA%93%E7%9B%AE%E5%BD%95%E9%87%8D%E8%AF%95%E4%B8%8E%E6%96%87%E4%BB%B6%E9%A2%84%E8%A7%88.html">DevNote 145：仓库目录重试与文件预览</a>。目录加载失败后可直接重试，重复点击不并发加载；切换目录或项目后，先前请求不能写回新树。文件路径原样传给预览。</p>
+</li>
+<li>
+<p><a href="../dev-notes/2026-11-27_146_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E5%B7%A5%E5%8D%95%E6%8A%BD%E5%B1%89%E4%B8%8E%E5%8E%86%E5%8F%B2%E7%89%88%E6%9C%AC%E6%8E%A7%E4%BB%B6.html">DevNote 146：工单抽屉与历史版本控件</a>。工单历史弹窗每次打开时重新绑定本窗口的控件。OpenSpec 文件和历史使用同一组本地标签，迟到的历史响应保留当前选中的文件。</p>
+</li>
+<li>
+<p><a href="../dev-notes/2026-11-27_147_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E8%81%8A%E5%A4%A9%E6%8F%90%E7%A4%BA%E8%AF%8D%E6%A8%A1%E6%9D%BF%E4%B8%8E%E9%A1%B9%E7%9B%AE%E4%B8%8A%E4%B8%8B%E6%96%87.html">DevNote 147：聊天提示词模板与项目上下文</a>。项目、全局和 UE 提示词拆为打包内模板，项目规则、手动挡、技能、需求摘要独立组装。</p>
+</li>
+<li>
+<p><a href="../dev-notes/2026-11-27_148_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E8%81%8A%E5%A4%A9%E6%B5%81%E9%87%8D%E8%AF%95%E4%B8%8E%E4%BC%9A%E8%AF%9D%E6%81%A2%E5%A4%8D.html">DevNote 148：聊天流重试与会话恢复</a>。项目和全局聊天共享引擎事件转接。恢复失败时关闭原引擎，最多重试一次，重试仍转发工具和确认卡。会话绑定只替换预期旧值；文件变更记录只属于当前轮次。</p>
+</li>
+<li>
+<p>[DevNote 149：Git 历史与特殊路径对应](../dev-notes/2026-11-27_149_代码重构_Git 历史与特殊路径对应.md)。提交详情先解析提交号，再用同一 SHA 查询状态、增删数和补丁。NUL 分隔保留重命名及含换行或制表符的路径；兼容 Git 两种 Unicode 引号设置，保留补丁行末空格。</p>
+</li>
+<li>
+<p>[DevNote 150：UE 试玩结果与进程退出](../dev-notes/2026-11-27_150_代码重构_UE 试玩结果与进程退出.md)。编译、打包、试玩共用进程输出收集和总时限。标准输出先关闭但子进程不停时，按超时回收并保存已有结果。试玩读取整个输出判断模块缺失；进程空输出或崩溃不再误报通过，明确无匹配用例仍可通过。</p>
+</li>
+<li>
+<p>[DevNote 151：UE 截图归属与项目定位](../dev-notes/2026-11-27_151_代码重构_UE 截图归属与项目定位.md)。四个 UE 动作共用项目文件定位。截图命令指定当次唯一文件名，仅复制有完整 PNG 头和 IEND 结尾的目标文件；试玩也使用独立截图目录。</p>
+</li>
+<li>
+<p><a href="../dev-notes/2026-11-27_152_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E7%BE%A4%E8%81%8A%E9%BB%91%E6%9D%BF%E4%B8%8E%E5%B7%A5%E5%8D%95%E6%B6%88%E6%81%AF%E6%8E%A7%E4%BB%B6.html">DevNote 152：群聊黑板与工单消息控件</a>。群聊黑板、成员头像、工单消息和回复输入框绑定实际节点；刷新还原和侧栏移动保留话题展开操作。</p>
+</li>
+<li>
+<p><a href="../dev-notes/2026-11-27_153_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E8%81%8A%E5%A4%A9%E8%8D%89%E7%A8%BF%E5%8D%A1%E4%B8%8E%E7%AD%94%E5%A4%8D%E5%B7%A5%E5%85%B7%E6%A0%8F.html">DevNote 153：聊天草稿卡与答复工具栏</a>。项目、需求、工单和视频确认卡，以及流式答复工具栏使用渲染时的动作。在现有消息前插卡或替换卡片后，事件仍绑定在最终容器上。</p>
+</li>
+<li>
+<p><a href="../dev-notes/2026-11-27_154_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E6%97%B6%E9%97%B4%E8%BD%B4%E6%8A%98%E5%8F%A0%E4%B8%8E%E6%97%A5%E5%BF%97%E5%9B%9E%E5%A4%8D.html">DevNote 154：时间轴折叠与日志回复</a>。活动日志和工单时间轴的阶段、圆点、工具、文件、回复操作共用同一次渲染的控件。评论框实例独立，迟到请求不更新别的工单时间轴。</p>
+</li>
+<li>
+<p><a href="../dev-notes/2026-11-27_155_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E8%81%8A%E5%A4%A9%E5%BB%BA%E9%A1%B9%E7%9B%AE%E7%9A%84%E5%AF%BC%E5%85%A5%E4%B8%8E%E5%88%9D%E5%A7%8B%E5%8C%96.html">DevNote 155：聊天建项目的导入与初始化</a>。已存在的非空目录按导入处理；普通源码目录不执行 Git 初始化、重置或检出，已有仓库与 worktree 仅在指定远端时更新配置。空目录才走克隆或初始化；失败的克隆留下文件时保留现场并报告失败。页面区分导入、克隆和首次推送结果。</p>
+</li>
+<li>
+<p><a href="../dev-notes/2026-11-27_156_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E5%B7%A5%E5%8D%95%E8%AF%8A%E6%96%AD%E4%B8%8E%E7%8E%AF%E5%A2%83%E5%8D%A1%E6%93%8D%E4%BD%9C.html">DevNote 156：工单诊断与环境卡操作</a>。破冰选项、诊断、依赖与 UE 环境卡在挂载时绑定动作，直接传递原始工单和项目参数。</p>
+</li>
+<li>
+<p><a href="../dev-notes/2026-11-27_157_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E5%B7%A5%E4%BD%9C%E5%8F%B0%E6%A0%87%E7%AD%BE%E4%B8%8E%E5%9C%B0%E5%9D%80%E5%AF%BC%E8%88%AA.html">DevNote 157：工作台标签与地址导航</a>。网页、文件标签和目录动作绑定当前标签，地址栏回车读取真实输入框的值，Escape 恢复已打开的地址。</p>
+</li>
+<li>
+<p><a href="../dev-notes/2026-11-27_158_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E4%BB%BB%E5%8A%A1%E8%BE%93%E5%87%BA%E4%B8%8E%E6%9D%A5%E6%BA%90%E6%93%8D%E4%BD%9C.html">DevNote 158：任务输出与来源操作</a>。任务输出区自己创建来源、停止与展开控件；长工具输出由控件持有，不再通过临时 window 属性传递。</p>
+</li>
+<li>
+<p><a href="../dev-notes/2026-11-27_159_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E8%81%8A%E5%A4%A9%E6%AD%A3%E6%96%87%E4%B8%8E%E6%96%87%E4%BB%B6%E9%93%BE%E6%8E%A5.html">DevNote 159：聊天正文与文件链接</a>。流式输出、历史、工单讨论与外部会话用同一渲染器绑定代码、附件、文件与知识库链接。Markdown 先识别原文，再创建链接，查询参数不会二次转义。</p>
+</li>
+<li>
+<p><a href="../dev-notes/2026-11-27_160_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E7%BB%93%E6%9E%84%E5%8C%96%E7%A6%BB%E7%BA%BF%E8%81%8A%E5%A4%A9%E8%AE%B0%E5%BD%95.html">DevNote 160：结构化离线聊天记录</a>。离线恢复从消息重建代码、工具栏和图片；不再插入序列化的 HTML。命令与确认卡保留为只读文字。恢复指定会话时校验缓存的会话编号。</p>
+</li>
+<li>
+<p><a href="../dev-notes/2026-11-27_161_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E6%B8%85%E9%9B%B6%E5%86%85%E8%81%94%E7%82%B9%E5%87%BB%E5%B1%9E%E6%80%A7.html">DevNote 161：清零内联点击属性</a>。模型选择、聊天头像、知识库导航、告警和编辑器事件都绑定真实控件。Git 口径的内联 onclick 从第 151 批 204 处降到 0。</p>
+</li>
+<li>
+<p>[DevNote 162：统一 UE 编译打包执行与回写](../dev-notes/2026-11-27_162_代码重构_统一 UE 编译打包执行与回写.md)。UBT 和 RunUAT 按工具准备命令、解释结果，共用启动、输出收集、超时和时间轴回写。保留编译诊断与环境故障的区分。</p>
+</li>
+<li>
+<p><a href="../dev-notes/2026-11-27_163_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E9%9D%99%E6%80%81%E8%A1%A8%E5%8D%95%E5%92%8C%E5%8A%A8%E6%80%81%E8%B5%84%E6%BA%90%E4%BA%8B%E4%BB%B6.html">DevNote 163：静态表单和动态资源事件</a>。页面表单、拖放、键盘、搜索和资源错误改为显式绑定。移除两处运行时设置的点击属性；截图气泡显示项目截图而不只列文件名。</p>
+</li>
+<li>
+<p>[DevNote 164：共用模型 CLI 启动准备](../dev-notes/2026-11-27_164_代码重构_共用模型 CLI 启动准备.md)。流式和非流式调用共用工作目录、命令构建和临时文件清理。CLI 不再记录用户输入正文；读事件的任务在调用方关闭流时一起回收。</p>
+</li>
+<li>
+<p><a href="../dev-notes/2026-11-27_165_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E4%BB%A3%E7%A0%81%E5%8F%98%E6%9B%B4%E8%A7%84%E5%88%92%E4%B8%8E%E6%8C%89%E6%96%87%E4%BB%B6%E6%89%A7%E8%A1%8C.html">DevNote 165：代码变更规划与按文件执行</a>。将编译报错定向修复、普通规划及逐文件执行拆开；磁盘读取失败才回退已有代码快照。</p>
+</li>
+<li>
+<p><a href="../dev-notes/2026-11-27_166_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E9%AA%8C%E6%94%B6%E8%AF%81%E6%8D%AE%E4%B8%8E%E7%BB%93%E6%9E%9C%E6%8A%A5%E5%91%8A.html">DevNote 166：验收证据与结果报告</a>。截图与插件证据分别收集，模型输入与最终结果报告独立。截图预览的临时 HTTP 服务只监听本机回环地址。</p>
+</li>
+<li>
+<p><a href="../dev-notes/2026-11-27_167_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E9%85%8D%E7%BD%AE%E5%8C%85%E5%AE%89%E8%A3%85%E4%BF%9D%E7%95%99%E5%B7%B2%E6%9C%89%E8%AE%BE%E7%BD%AE.html">DevNote 167：配置包安装保留已有设置</a>。逐文件安装独立报告结果，共享规则和专属文件保留各自目录。已有设置不是合法 JSON 时不再覆盖，其他文件仍可安装。</p>
+</li>
+<li>
+<p><a href="../dev-notes/2026-11-27_168_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E5%B7%A5%E4%BD%9C%E6%B5%81%E7%89%87%E6%AE%B5%E9%80%89%E6%8B%A9%E4%B8%8E%E6%8F%92%E5%85%A5.html">DevNote 168：工作流片段选择与插入</a>。从 SOP 主组装函数拆出片段匹配、排序和锚点插入；保留被裁剪锚点的诊断、优先级与阶段覆盖顺序。</p>
+</li>
+<li>
+<p><a href="../dev-notes/2026-11-27_169_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E9%9C%80%E6%B1%82%E5%AE%8C%E6%88%90%E6%8A%A5%E5%91%8A%E7%9A%84%E6%AD%A3%E6%96%87%E4%B8%8E%E5%BD%92%E6%A1%A3.html">DevNote 169：需求完成报告的正文与归档</a>。报告文本独立生成，保存仍使用调用方的数据库。截图、Git 历史缺失和旧时间格式均不会阻断报告入库。</p>
+</li>
+<li>
+<p>[DevNote 170：UE 模板复制与阶段收尾](../dev-notes/2026-11-27_170_代码重构_UE 模板复制与阶段收尾.md)。模板的过滤、替换、计数和复制从动作入口拆出。日志接收方失败不影响复制；目标非空时仍需显式允许覆盖。</p>
+</li>
+<li>
+<p><a href="../dev-notes/2026-11-27_171_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E6%A0%87%E5%87%86%E5%BA%93%E5%AF%BC%E5%85%A5%E5%BD%92%E4%BD%8D.html">DevNote 171：标准库导入归位</a>。71 个模块将可安全提前的 187 处标准库导入移到模块顶部，保留可选依赖与条件导入。</p>
+</li>
+<li>
+<p><a href="../dev-notes/2026-11-27_172_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E4%BF%9D%E6%8C%81%E6%9C%8D%E5%8A%A1%E5%8D%95%E4%BE%8B%E7%9A%84%E6%9B%BF%E6%8D%A2%E6%97%B6%E6%9C%BA.html">DevNote 172：保持服务单例的替换时机</a>。98 个模块移出 242 处局部服务导入，运行时从模块读取可替换的单例。</p>
+</li>
+<li>
+<p><a href="../dev-notes/2026-11-27_173_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E4%BC%9A%E8%AF%9D%E9%80%90%E6%9D%A1%E8%A7%A3%E7%A0%81%E4%B8%8E%E8%A7%A3%E6%9E%90%E5%A4%B1%E8%B4%A5%E8%BE%B9%E7%95%8C.html">DevNote 173：会话逐条解码与解析失败边界</a>。收紧 59 个模块中 101 个解析、文件和进程异常分支。外部编辑器的坏行、非法编码、数组或 null 不再导致后续正常会话或消息消失。</p>
+</li>
+<li>
+<p><a href="../dev-notes/2026-11-27_174_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E5%8F%AF%E8%AF%8A%E6%96%AD%E7%9A%84%E9%80%9A%E7%9F%A5%E5%A4%B1%E8%B4%A5.html">DevNote 174：可诊断的通知失败</a>。将可选进度、SSE 通知和附属日志统一为记录操作名及异常类型；不记录通知数据。调用方取消仍会传播。</p>
+</li>
+<li>
+<p><a href="../dev-notes/2026-11-27_175_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E5%AE%8C%E6%88%90%E9%95%BF%E5%87%BD%E6%95%B0%E6%8B%86%E5%88%86.html">DevNote 175：完成长函数拆分</a>。将剩余 19 个超 150 行函数按职责拆开，覆盖构建、试玩、代码评审、项目启动探测和讨论收尾等路径。</p>
+</li>
+<li>
+<p><a href="../dev-notes/2026-11-27_176_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E9%A1%B9%E7%9B%AE%E4%BA%8B%E4%BB%B6%E8%BF%9E%E6%8E%A5%E4%B8%8E%E8%BF%87%E6%9C%9F%E5%9B%9E%E8%B0%83.html">DevNote 176：项目事件连接与过期回调</a>。项目连接拥有刷新、重试与轮询计时器。切换后旧连接的消息和错误不能刷新或关闭新页面，同一项目再次进入也不会触发旧重试。</p>
+</li>
+<li>
+<p><a href="../dev-notes/2026-11-27_177_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E5%8E%9F%E7%94%9F%E6%A8%A1%E5%9D%97%E4%B8%8E%E5%85%B1%E4%BA%AB%E9%A1%B5%E9%9D%A2%E7%8A%B6%E6%80%81.html">DevNote 177：原生模块与共享页面状态</a>。本地页面脚本改用原生 import/export。状态按功能归属，初始化入口显式注册事件；列表操作不再按字符串查找全局函数。模块依赖通过 import map 复用同一内容版本。</p>
+</li>
+<li>
+<p><a href="../dev-notes/2026-11-27_178_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_ES%E6%A8%A1%E5%9D%97%E7%BC%93%E5%AD%98%E4%B8%8E%E6%A1%8C%E9%9D%A2%E5%AE%89%E8%A3%85%E8%87%AA%E6%A3%80.html">DevNote 178：ES模块缓存与桌面安装自检</a>。静态模块使用内容哈希；PyInstaller 收录插件发现所需的目录、清单与模板，桌面支持 --check-install。</p>
+</li>
+<li>
+<p><a href="../dev-notes/2026-11-27_179_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E6%B5%81%E7%A8%8B%E9%98%B6%E6%AE%B5%E8%AF%AD%E4%B9%89%E4%B8%8E%E6%A8%A1%E5%9D%97%E5%8A%A0%E8%BD%BD%E9%AA%8C%E6%94%B6.html">DevNote 179：流程阶段语义与模块加载验收</a>。共享阶段判定区分就绪、执行、完成与失败；本地页面 fixture 复用生产静态版本函数。</p>
+</li>
+<li>
+<p><a href="../dev-notes/2026-11-27_180_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_Cursor%E8%BF%9E%E6%8E%A5%E5%85%B3%E9%97%AD%E4%B8%8E%E8%B7%AF%E7%94%B1%E5%86%99%E5%BA%93%E8%AF%86%E5%88%AB.html">DevNote 180：Cursor连接关闭与路由写库识别</a>。只读 SQLite 连接在正常及提前返回路径均关闭；保留含特殊字符的合法目录。门禁识别 database.db 与别名，发现的两条直接项目写入已转入仓储。</p>
+</li>
+<li>
+<p><a href="../dev-notes/2026-11-27_181_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E9%A1%B9%E7%9B%AE%E7%9B%AE%E5%BD%95%E4%B8%8E%E6%96%87%E6%A1%A3%E8%B7%AF%E7%94%B1.html">DevNote 181：项目目录与文档路由</a>。项目文档导入、SOP 分布、本地项目识别、Pack 详情与安装、MCP 清单和 Agent 状态按职责拆出。</p>
+</li>
+<li>
+<p><a href="../dev-notes/2026-11-27_182_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E4%BB%93%E5%BA%93%E6%B5%8F%E8%A7%88%E4%B8%8E%E6%8F%92%E4%BB%B6%E6%B8%85%E5%8D%95.html">DevNote 182：仓库浏览与插件清单</a>。仓库树在线程中按层限量读取；仓库 diff 和原始文件保留工作区、本地分支的回退。插件分组、技能导入、聊天确认写入分别由服务完成。</p>
+</li>
+<li>
+<p><a href="../dev-notes/2026-11-27_183_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E5%B7%A5%E5%8D%95%E6%93%8D%E4%BD%9C%E4%B8%8EUE%E8%BF%9B%E5%BA%A6.html">DevNote 183：工单操作与UE进度</a>。工单详情、取消、回滚预览、改状态和解除阻塞转到相应用例服务；UE 模板生成、后台试玩和编辑器启动分离请求处理与执行。</p>
+</li>
+<li>
+<p><a href="../dev-notes/2026-11-27_184_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E8%B7%AF%E7%94%B1%E9%95%BF%E5%BA%A6%E5%92%8CSQL%E9%97%A8%E7%A6%81.html">DevNote 184：路由长度和SQL门禁</a>。新增独立 R3 门禁，不修改十二项历史指标格式。最后一处编排器 SQL 移至工单日志仓储。配置探测与刷新流由服务处理；刷新结果不再把子进程输出或凭据传给页面。</p>
+</li>
+<li>
+<p><a href="../dev-notes/2026-11-27_185_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E6%8C%89%E5%8A%9F%E8%83%BD%E6%8B%86%E5%88%86%E6%A0%B7%E5%BC%8F%E5%B9%B6%E4%BF%9D%E7%95%99%E5%B1%82%E5%8F%A0.html">DevNote 185：按功能拆分样式并保留层叠</a>。将 15974 行样式按原顺序拆为 18 个独立 CSS，页面按内容哈希直接加载，styles.css 为兼容入口。</p>
+</li>
+<li>
+<p><a href="../dev-notes/2026-11-27_186_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E8%B7%AF%E7%94%B1%E5%8C%85%E4%B8%8E%E5%88%86%E5%B1%82%E6%89%AB%E6%8F%8F%E8%8C%83%E5%9B%B4.html">DevNote 186：路由包与分层扫描范围</a>。项目、工单和斜杠命令改为同名包，保留旧入口。扫描器只排除后端根目录的运行时 projects，同时将自有 artifacts 包纳入 L2；桌面包显式收录产物词表。</p>
+</li>
+<li>
+<p><a href="../dev-notes/2026-11-27_187_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E7%BC%96%E6%8E%92%E4%B8%8E%E6%9C%8D%E5%8A%A1%E7%9A%84%E6%9F%A5%E8%AF%A2%E5%BD%92%E5%B1%9E.html">DevNote 187：编排与服务的查询归属</a>。收口编排协作者与服务中的 SQL。固定查询按项目、工单、日志、需求、聊天等数据职责组织；会话删除、黑板保存及配置保存保留原有事务和所有者条件。人审动态阶段统一走 stage_is_ready。</p>
+</li>
+<li>
+<p><a href="../dev-notes/2026-11-27_188_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E5%90%AF%E5%8A%A8%E5%92%8C%E7%BC%96%E6%8E%92%E7%9A%84%E6%95%B0%E6%8D%AE%E8%AE%BF%E9%97%AE%E4%B8%8E%E6%A1%8C%E9%9D%A2%E9%AA%8C%E6%94%B6.html">DevNote 188：启动和编排的数据访问与桌面验收</a>。启动数据、编排和服务经具名仓储读写，原有需求失败回退行为保留。轮询测试改用真实 SQLite 样本；生命周期探针兼容两个 Uvicorn 启动失败路径。</p>
+</li>
+<li>
+<p><a href="../dev-notes/2026-11-27_189_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E8%81%8A%E5%A4%A9%E8%B7%AF%E7%94%B1%E4%B8%8E%E5%9B%9E%E5%A4%8D%E6%9C%8D%E5%8A%A1.html">DevNote 189：聊天路由与回复服务</a>。项目聊天、全局聊天、群聊和确认等 25 个处理函数从同一包入口拆到 8 个功能模块；命名入口继续从 api.chat 导出。</p>
+</li>
+<li>
+<p><a href="../dev-notes/2026-11-27_190_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E9%A1%B9%E7%9B%AE%E5%B7%A5%E5%8D%95%E4%B8%8E%E5%91%BD%E4%BB%A4%E6%8C%89%E5%8A%9F%E8%83%BD%E6%B3%A8%E5%86%8C.html">DevNote 190：项目工单与命令按功能注册</a>。21 个项目路由按环境、配置包、扩展清单注册；27 个工单路由按检查点、恢复、子任务、历史和评论注册。斜杠命令的执行与会话记录移入服务。</p>
+</li>
+<li>
+<p><a href="../dev-notes/2026-11-27_191_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E6%80%9D%E8%80%83%E6%97%A5%E5%BF%97%E9%87%8D%E8%BF%9E%E4%B8%8E%E5%85%BC%E5%AE%B9%E7%BB%91%E5%AE%9A.html">DevNote 191：思考日志重连与兼容绑定</a>。复现并修复同一会话两个思考日志读者重叠时，任一断连都会让生产者写入其他队列的问题。</p>
+</li>
+<li>
+<p><a href="../dev-notes/2026-11-27_192_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E6%A8%A1%E5%9E%8B%E8%B0%83%E7%94%A8%E5%8D%8F%E8%AE%AE%E4%B8%8E%E6%9C%80%E7%BB%88%E9%AA%8C%E6%94%B6.html">DevNote 192：模型调用协议与最终验收</a>。27 处业务模块直连已清零；三组组件可注入模型，保留 Agent 路由、异步流和嵌套上下文。</p>
+</li>
+<li>
+<p><a href="../dev-notes/2026-11-27_193_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_CLI%E7%BB%AD%E8%81%8A%E5%8F%82%E6%95%B0%E4%B8%8E%E9%A2%84%E7%AE%97%E8%80%97%E5%B0%BD.html">DevNote 193：CLI 续聊参数与预算耗尽</a>。R4 后续修复：公共流入口接受按位置传入的续聊 ID；派发前时间耗尽时不启动 CLI，也不报告成功。</p>
+</li>
+</ul>
 <hr>
 <h2 id="section-12">附：度量口径</h2>
 <ul>
@@ -1510,5 +1982,6 @@ CI 那组 flake8 规则 0 条。相关测试文件约 13 秒，改坏检查 129 
 <li><strong>提交统计</strong>：<code>git log --since=2026-08-24 --name-only</code>。</li>
 <li><strong>前端计数</strong>：对 <code>frontend/app.js</code> 做正则计数；顶层函数指行首的 <code>function</code> / <code>async function</code> 声明。</li>
 </ul>
-<p>这些数字来自本次分析用的临时脚本，没有入库。R0 第 1 步会把它们固化成 <code>scripts/code_metrics.py</code>。</p>
-</article><nav class="adjacent" aria-label="相邻文档"><a href="20261123_01_%E9%A1%B9%E7%9B%AE%E9%97%AE%E9%A2%98%E4%B8%8E%E7%BC%BA%E5%A4%B1%E5%88%86%E6%9E%90.html">上一篇：ADS 项目问题与缺失分析（2026-11-23 体检）</a></nav></main></body></html>
+<p>最初体检的数字来自当时的临时脚本。2026-11-27 起使用入库的 <code>scripts/code_metrics.py</code>、<code>scripts/coverage_report.py</code> 和 <code>backend/metrics_baseline.json</code> 检查后续变更。分层指标沿用原守卫算法，只传入主 Git 仓库源码；工单状态写入是静态可识别点位，动态更新候选另列，详见 DevNote 37。</p>
+</article><nav class="adjacent" aria-label="相邻文档"><a href="20261123_01_%E9%A1%B9%E7%9B%AE%E9%97%AE%E9%A2%98%E4%B8%8E%E7%BC%BA%E5%A4%B1%E5%88%86%E6%9E%90.html">上一篇：ADS 项目问题与缺失分析（2026-11-23 体检）</a>
+<a href="20261127_01_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E6%9C%AC%E5%9C%B0%E9%AA%8C%E6%94%B6%E4%B8%8E%E5%BE%85%E8%AF%84%E5%AE%A1%E4%BA%8B%E9%A1%B9.html">下一篇：ADS 代码重构：本地验收报告</a></nav></main></body></html>

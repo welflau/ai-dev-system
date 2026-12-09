@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>工单里的 OpenSpec · 当前界面对照</title>
+<style>
+:root{color-scheme:dark;--fg:#edeef3;--muted:#b1b3c0;--line:#363941;--spec:#c5adff}*{box-sizing:border-box}body{margin:0;background:#111317;color:var(--fg);font:15px/1.65 system-ui,"Microsoft YaHei",sans-serif}
+main{max-width:1140px;margin:auto;padding:30px 22px 50px}h1{font-size:clamp(24px,4vw,36px);line-height:1.2;margin:8px 0 12px}h2{font-size:19px;margin:24px 0 4px}h3{font-size:15px;margin:0 0 10px}p{margin:5px 0;color:var(--muted)}.kicker{color:var(--spec);font-size:12px;letter-spacing:.08em}.modes{display:flex;flex-wrap:wrap;gap:8px;margin:18px 0 3px}button{border:1px solid var(--line);border-radius:7px;background:#1a1c21;color:var(--fg);cursor:pointer;padding:7px 12px;font:inherit;font-size:14px}button[aria-pressed=true]{background:#2d233d;border-color:var(--spec);color:var(--spec)}button:focus-visible,a:focus-visible{outline:2px solid var(--spec);outline-offset:3px}
+.pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:10px 0}.cell{margin:0;background:#1b1d22;border:1px solid var(--line);border-radius:9px;padding:13px;min-width:0}.cell img,.docs img{display:block;max-width:100%;height:auto;border-radius:3px}.cell p,.docs p{font-size:13px;margin:10px 0 0}.cell a,.docs a{display:block;width:fit-content;max-width:100%}.docs{margin-top:16px}.docs summary{cursor:pointer;color:var(--spec)}.docs img{margin-top:10px}.rec{border-top:1px solid var(--line);margin-top:22px;padding-top:12px}
+@media(max-width:690px){main{padding:18px 12px 30px}.pair{grid-template-columns:1fr}.cell{padding:10px}}
+</style>
+<main><div class="kicker">工作台实装对照　/　离线工单样本</div><h1>同一棵阶段树，哪里多出了 OpenSpec？</h1>
+<p>两边是同一张开发中的工单。下面是现有工作台组件的截图；树中的普通事件完全相同，点击图片可看原图。</p>
+<div class="modes" role="group" aria-label="选择右侧的项目样本"><button data-mode="applied" aria-pressed="true">对照：已开启，有 Apply 记录</button><button data-mode="empty" aria-pressed="false">对照：已开启，本单无记录</button></div>
+<div id="comparison"></div>
+<section><h2>4　从事件查看阶段产物</h2><p>点树中 📐 事件旁的「查看产物」，看该次执行。点详情顶部的阶段，则看最近一次对应记录。</p>
+<dl><dt><b>Propose · 提案</b></dt><dd>读现有提案、规范、设计和任务清单，也能查看缺件及已保存的规范历史。</dd>
+<dt><b>Apply · 实施</b></dt><dd>看任务勾选数、事件记录的改动文件。文件链接打开分支差异；有明确关联时也可查看当次提交。</dd>
+<dt><b>Verify · 规范校验</b></dt><dd>看所选事件的退出码和输出摘录。失败后重试成功，也能回看原来的失败。</dd>
+<dt><b>Archive · 归档</b></dt><dd>读实际归档目录和文件；找不到快照时保留已有记录并说明原因。</dd></dl></section>
+</main>
+<script>
+const captions={
+  tree:{off:'架构设计、代码开发都可以展开。',applied:'树干不变；代码开发分支内多了两条 📐 事件：Apply 启动、Apply 完成。',empty:'仍然有同一棵阶段树，没有 📐 规范事件。'},
+  card:{off:'没有工单规范印章；类型、优先级与工单状态照常显示。',applied:'优先级旁显示「📐 实施完成」，不必悬停猜阶段。',empty:'无阶段字段，卡片与未开启时相同，没有规范印章。'},
+  header:{off:'「📐 未安装 OpenSpec →」是配置入口。两边都未安装 Superpowers，以便只看 OpenSpec 的差异。',applied:'当前界面已有 📐 四阶段行及 🔧 编排行。示例中提案和实施各有完成事件；点击阶段可查看产物。',empty:'项目已初始化，所以 📐 四阶段仍然显示；本单无阶段值，四个节点全部为待进行，旁边提示本单暂无规范记录。'}
+};
+const parts=[['tree','1　进展时间轴','两边均按 SOP 分段，两段在截图中均已展开。'],['card','2　看板卡片','区分工单特有的规范印章与普通工单标签。'],['header','3　详情顶部','截取左边的能力提示与右边的阶段总览；这和下方的进展时间轴是两个区域。']];
+function picture(mode,key,label){const src=mode+'-'+key+'.png';const note=captions[key][mode];return '<figure class="cell"><h3>'+label+'</h3><a href="'+src+'" aria-label="看原图：'+label+'，'+note+'"><img src="'+src+'" alt="'+note+'"></a><p>'+note+'</p></figure>'}
+function draw(mode){const label=mode==='applied'?'已开启 · 本单有 Apply 记录':'已开启 · 本单无规范记录';document.querySelector('#comparison').innerHTML=parts.map(([key,title,desc])=>'<section><h2>'+title+'</h2><p>'+desc+'</p><div class="pair">'+picture('off',key,'未开启 · 本单无规范记录')+picture(mode,key,label)+'</div></section>').join('')+(mode==='applied'?'<details class="docs"><summary>另看：这张工单的实施产物</summary><a href="applied-docs.png"><img src="applied-docs.png" alt="实施产物区：任务勾选数、当次改动文件及 Tasks 正文"></a><p>截图取自已开启示例的实施阶段。</p></details>':'<p>未开启示例不占用规范区；已开启示例保留「本单暂无规范记录」的说明。</p>')}
+document.querySelector('.modes').addEventListener('click',e=>{const button=e.target.closest('button');if(!button)return;for(const b of document.querySelectorAll('[data-mode]'))b.setAttribute('aria-pressed',String(b===button));draw(button.dataset.mode)});draw('applied');
+</script></html>

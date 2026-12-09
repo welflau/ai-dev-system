@@ -1,0 +1,11 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>工单会话 · 实拍对照</title><link rel="stylesheet" href="preview.css"></head><body>
+<main><header><span class="brand">ADS <i>/</i> 工单会话</span><span class="tag">设计预览 · 本地快照</span></header>
+<h1>在原来的思考条里看任务分工</h1>
+<p class="hint">弗罗多补完单 · 同一次批量生成。原有页签、接单日志、模型用量和回复气泡均保留。</p>
+<div class="tools"><div role="group" aria-label="对照方式"><button data-mode="compare" aria-pressed="true">前后对照</button><button data-mode="after" aria-pressed="false">只看改后</button><button data-mode="before" aria-pressed="false">只看原界面</button></div><div role="group" aria-label="工作台宽度"><button data-width="520" aria-pressed="true">520 px</button><button data-width="360" aria-pressed="false">360 px</button></div></div>
+<div class="pair" id="pair">
+<figure id="before"><figcaption><span class="kind">01</span><b>现有界面</b><span>8000 服务实拍</span></figcaption><div class="shot"><img id="original" alt="当前工单会话右侧工作台：执行指令与回复之间是 SkillAgent LLM 调用条。"></div></figure>
+<figure id="after"><figcaption><span class="kind accent">02</span><b>修改设计</b><span>仅改思考条</span></figcaption><div class="shot"><img id="proposed" alt="在模型、耗时、token 的下方加入任务分工：系统派给 SkillAgent，批量生成阻塞。"><div id="hits"></div></div></figure></div>
+<section class="notes"><b>试一下</b><p>在改后图点「任务分工」收起明细，点「SkillAgent LLM 调用」收起思考条，点「↑ 定位接单」高亮原会话日志。其余区域是原界面截图。</p></section>
+<p class="sr" id="feedback" aria-live="polite"></p>
+<script src="capture-map.js"></script><script src="preview.js"></script></main></body></html>

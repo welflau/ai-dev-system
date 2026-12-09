@@ -1,4 +1,44 @@
-# 开发计划
+# ADS 开发路线图
+
+## 当前开发状态（2026-11-30）
+
+这是 ADS 产品的开发计划。阶段一至八保留当时的交付记录；其中的版本号、文件位置和测试数量仅代表当时。阶段九、十按当前工作区重新核对：**已实现**指所列范围有代码入口；**已验收**附本地验收记录；**待验收**指还缺满足原目标的证据。部分能力已在特定项目类型实现，不能据此宣布整个阶段完成。
+
+| 近期交付 | 可核对的结果 |
+| --- | --- |
+| 项目画布：首版已在 8000 工作台验收 | 共用项目总览、需求、工单和阶段范围；可查看游戏预览、漫剧图片与视频，从节点和工单面板双向定位。回收站只读回查。后续：不可变资产版本、跨单来源与个人布局。[设计与实拍](docs/design/production-canvas/README.md) · [DevLog](dev-notes/2026-11-28_05_项目画布首版.md) |
+| 项目 Git 策略：已完成本地验收 | 接入已有仓库默认自行管理，新建空项目默认本地提交。只有选择需求分支流程才自动建分支、合并；自动提交只含本次产物。手动和本地提交模式都可检查当前工作区。[方案与验收记录](docs/20261127_02_项目Git策略与构建解耦方案.md) · [真实仓库用例](backend/tests/test_project_git_policy.py) |
+| 项目库改版：已在本机 Windows 工作台验收 | 黑色卡片按可用空间排 1–4 列；支持搜索、筛选和排序。首次加载失败不报 0，刷新失败保留列表，30 秒超时可重试。8000 工作台实读 19 个项目，5 项项目库浏览器用例通过。[方案及尺寸记录](docs/design/project-library/README.md) · [用例](scripts/frontend/smoke/workspace.spec.mjs) |
+| AI 助手切换项目：已做浏览器回归 | 进入项目和返回全局分别加载各自的聊天；旧请求晚到也不能覆盖新会话。[上下文切换](frontend/js/navigation.js) · [工作台回归](scripts/frontend/smoke/workspace.spec.mjs) |
+| R0–R6 重构：已完成报告列出的本地验收 | R192 在两个 Python 版本上各通过 2547 项后端测试；R193 另验 CLI 续聊和预算耗尽。不是对最新工作区重跑全量，也不代表远端 CI 或生产模型已验收。[验收报告与边界](docs/20261127_01_代码重构_本地验收与待评审事项.md) |
+| 工单与插件：已有后续交付 | 工单可按项目特征组合阶段，Skill 的产物可交给下一阶段；H5 和 UE 有不同的检查、试玩和验收路径。[阶段组装](backend/sop/workflow_composer.py) · [工单链路用例](backend/tests/e2e/test_demo_chain.py) · [插件目录](backend/plugins/) |
+
+## 阶段九：沙箱执行与真实验证（部分实现）
+
+| 原计划 | 现有实现 | 剩余工作 / 验收条件 |
+| --- | --- | --- |
+| 9.1 项目沙箱 | Python、Node.js 和引擎工具已有带超时的本机执行路径；部署流程也能生成 Docker 配置。[TestAgent](backend/agents/test.py) · [CI 执行器](backend/ci_pipeline.py) | 尚未核实平台为每个项目创建和回收 Docker 容器，或在其中限制网络、内存和 CPU。Python / Node.js / Go 在隔离环境中的执行与清理仍待验收。 |
+| 9.2 提交后构建和返工 | 后台 CI 默认关闭。设置 `ADS_CI_SCHEDULER_ENABLED=1` 并重启后，才巡检采用需求分支流程的项目；手动构建和工单自身的测试独立运行。自行管理和本地提交项目可直接构建当前工作区。匹配的 H5 工单在开发后安装缺失依赖、运行 tsc，类型检查失败会回开发阶段；试玩环节执行 Vite 构建。UE 编译失败可记录错误并建缺陷。[CI 调度](backend/ci_pipeline.py) · [H5 返工规则](backend/sop/fragments/h5_typecheck.yaml) · [类型检查](backend/plugins/h5/actions/h5_typecheck.py) · [UE 构建回归](backend/tests/harness/test_ci_build_lifecycle.py) | 通用 Python 项目的依赖安装和真实 import、任意前端的构建命令，以及构建失败日志回到原开发工单的完整链路，仍待验收。 |
+| 9.3 产品验收 | 网页验收可启动本地服务、用 Playwright 截图，按模型能力使用截图或代码证据；插件可补充领域证据。H5 试玩还会检查浏览器运行错误。[产品验收](backend/actions/acceptance_review.py) · [H5 试玩](backend/plugins/h5/actions/h5_playtest.py) | 静态页面截图不覆盖后端 API，也不等同于与基准图做差异比较。通用沙箱内的业务接口断言、报告中的请求与响应证据、基准图对比仍待验收。 |
+| 9.4 测试执行 | TestAgent 可生成测试文件、调用 `python -m pytest` 并解析输出；网页路径会启动 HTTP 服务、检查状态码和内容；UE 可调用 Automation 并输出带编译与试玩结果的报告。[执行与报告](backend/agents/test.py) | 这些路径未证明在项目沙箱中执行。ADS 自身的[覆盖率报告](scripts/coverage_report.py)不等于被测项目的覆盖率。另有明确缺口：内置 CI 的 `_run_tests` 在无用例或某些执行异常时返回成功并注明“跳过”，还不能保证构建通过就代表测试通过。 |
+| 9.5 返工上限与人工处理 | 当前实现对累计 5 次打回、连续 3 次同因失败设限，也支持各阶段独立上限；达到条件进入 `blocked`，可人工解除。实际状态名不是旧计划拟定的 `needs_human_review`。[派单检查](backend/orchestration/ticket_pipeline.py) · [计数与重置](backend/orchestration/failure_counters.py) | 已有次数限制和人工入口，不需重做。每种返工路径是否都传递上一轮完整命令、日志和产物，仍待逐类验收。 |
+| 9.6 执行过程可见 | 工单时间轴可查命令与阶段，UE 构建可推送逐行日志，工单动作可查看耗时与静默状态。[工单时间轴](backend/services/ticket_timeline.py) · [动作进度](backend/services/ticket_progress.py) · [日志回归](backend/tests/harness/test_ci_build_lifecycle.py) | 尚未核实通用沙箱会实时转发 stdout 和 stderr，也未证明所有构建和测试都有可量化的进度条。 |
+
+## 阶段十：进阶功能（部分实现）
+
+| 原计划 | 现有实现 | 剩余工作 / 验收条件 |
+| --- | --- | --- |
+| 10.1 多模型 | 已支持按 Agent 配置模型及恢复继承；并发会话可使用不同模型。另有会话费用和 Agent 耗时统计。[配置回归](backend/tests/api/test_agent_llm_config_routes.py) · [并发注入回归](backend/tests/test_model_injection.py) · [费用统计](backend/repositories/model_usage.py) | 同一任务、同一评分标准下的模型成本 / 质量 / 速度对比，尚缺验收。 |
+| 10.2 项目模板 | 已有 [Web 脚手架](backend/actions/scaffold_web.py)、[H5 项目模板](backend/plugins/h5/actions/instantiate_h5_template.py)及 [UE 模板实例化回归](backend/tests/plugins/test_template_copy_report.py)。 | Web API、全栈、CLI 通用模板及用户自建模板的创建和复用流程，尚缺验收。 |
+| 10.3 实时协作 | 全局、项目、工单有 [SSE 订阅](backend/api/event_streams.py)；[Agent 群聊](backend/tests/api/test_chat_group_replies.py)已有回归。 | 尚未核实面向多位真实用户的 WebSocket 双向协作、身份归属与并发编辑；不能用 SSE 或 Agent 群聊代替验收。 |
+| 10.4 历史分析与学习 | 已有[工单工时及返工统计](backend/services/efficiency.py)、[跨工单失败案例](backend/failure_library.py)和[成功工单提取 Skill 草案](backend/actions/skill_extractor.py)。 | 自动调整提示词并以对照任务验证质量是否提升，尚缺验收。 |
+| 10.5 外部 CI/CD | ADS 仓库本身使用 [GitHub Actions](.github/workflows/ci.yml)；产品内置 CI 能触发构建并记录结果。[内置 CI](backend/ci_pipeline.py) · [部署入口](backend/agents/deploy.py) | 内置部署入口报告任务已启动，构建终态另行通知。用户项目对接 GitHub Actions / GitLab CI、自动触发远端流水线并把最终部署结果回写原工单，仍待验收。 |
+
+**建议下一项：** 先补齐 9.4 的构建结果判定，用“用例通过 / 用例失败 / 无用例 / 执行器异常”四种输入验证页面和工单能区分结果；再以一个示例项目验收 9.1 的容器隔离与回收。后续勾选计划时，同时记录适用的项目类型、代码入口和验收结果。
+
+## 历史里程碑：阶段一至八
+
+以下保留早期各版本交付时的记录。
 
 ## 阶段一: 基础框架搭建 (MVP) ✅
 
@@ -241,72 +281,3 @@
 ### 8.4 后端支持 ✅
 - [x] 新增 api/chat.py: 3 个端点（POST chat, GET history, GET ticket conversations）
 - [x] 新增 chat_messages 表（9 张表总计）
-
----
-
-## 阶段九: 沙箱执行 + 真实验证 (v1.0.0) 🔜
-
-> **核心目标**：让整条流水线从"纯 LLM 文本审查"升级为"真实代码执行验证"。
-> 当前 v0.9.0 的所有 Agent（ProductAgent 验收、TestAgent 测试）都是纯 LLM prompt 文本审查，
-> 没有实际编译/构建/运行代码。v1.0 要解决这个根本性问题。
-
-### 9.1 沙箱执行环境 🔜
-- [ ] Docker 沙箱容器：为每个项目创建隔离的执行环境
-- [ ] 支持多语言运行时（Python / Node.js / Go）
-- [ ] 安全隔离：网络限制、资源限额、超时控制
-- [ ] 沙箱生命周期管理（创建 → 执行 → 清理）
-
-### 9.2 构建验证 🔜
-- [ ] DevAgent 代码提交后自动触发构建验证
-- [ ] Python 项目：pip install + import 检查 + 语法校验
-- [ ] 前端项目：npm install + 构建检查
-- [ ] 构建失败自动打回 DevAgent 返工（附带错误日志）
-
-### 9.3 ProductAgent 验收升级 🔜
-- [ ] **真实验收**替代纯文本审查：在沙箱中启动服务 → 调用 API → 验证响应
-- [ ] 前端功能：截图对比 / Playwright 自动化验证
-- [ ] 验收报告附带实际运行证据（HTTP 响应、截图、日志）
-- [ ] 保留 LLM 辅助审查作为补充（审查代码质量、文档完整性）
-
-### 9.4 TestAgent 测试升级 🔜
-- [ ] **真实执行 pytest**：在沙箱中实际运行 DevAgent 生成的测试用例
-- [ ] 冒烟测试：启动服务 → 发送 HTTP 请求 → 验证状态码和响应
-- [ ] 单元测试：subprocess 执行 `python -m pytest` 并解析结果
-- [ ] 测试覆盖率报告（coverage.py 集成）
-- [ ] 替换当前硬编码桩实现（_smoke_test / _unit_test 永远返回 True）
-
-### 9.5 返工循环控制 🔜
-- [ ] 验收/测试打回增加最大重试次数（默认 3 次）
-- [ ] 超过重试次数自动升级为人工介入（状态 → needs_human_review）
-- [ ] 每轮返工附带上一轮的完整错误上下文（而非仅文字描述）
-
-### 9.6 执行日志增强 🔜
-- [ ] 沙箱执行的 stdout/stderr 实时推送到前端
-- [ ] 构建/测试过程的进度条展示
-- [ ] 执行命令的完整时间线视图
-
----
-
-## 阶段十: 进阶功能 (v1.1.0+) 📋
-
-### 10.1 多 LLM 支持
-- [ ] 不同 Agent 可配置不同 LLM
-- [ ] 模型性能对比（成本/质量/速度）
-
-### 10.2 项目模板系统
-- [ ] 预置项目模板（Web API、全栈应用、CLI 工具等）
-- [ ] 自定义模板创建
-
-### 10.3 实时协作
-- [ ] WebSocket 双向通信
-- [ ] 多用户同时操作
-
-### 10.4 Agent 自我进化
-- [ ] 执行历史分析
-- [ ] 自适应提示词优化
-- [ ] 成功/失败模式学习
-
-### 10.5 CI/CD 集成
-- [ ] 对接 GitHub Actions / GitLab CI
-- [ ] 自动触发外部 CI 流水线
-- [ ] 部署状态回写到工单
