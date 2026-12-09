@@ -44,14 +44,19 @@ def module_name(rel: Path) -> str:
 def is_excluded(rel_posix: str, dirs: list[str]) -> bool:
     padded = "/" + rel_posix
     for d in dirs:
+        if d.startswith("/"):
+            root_dir = d[1:].rstrip("/")
+            if rel_posix == root_dir or rel_posix.startswith(root_dir + "/"):
+                return True
+            continue
         if rel_posix == d or rel_posix.startswith(d + "/") or ("/" + d + "/") in padded:
             return True
     return False
 
 
-def discover_modules(root: Path, exclude_dirs: list[str]) -> dict[str, dict]:
+def discover_modules(root: Path, exclude_dirs: list[str], *, files=None) -> dict[str, dict]:
     out: dict[str, dict] = {}
-    for path in sorted(root.rglob("*.py")):
+    for path in sorted(root.rglob("*.py") if files is None else files):
         rel = path.relative_to(root)
         if is_excluded(rel.as_posix(), exclude_dirs):
             continue
@@ -279,11 +284,11 @@ def bidirectional_pairs(edges) -> set:
 
 # ---------- 汇总 ----------
 
-def run_check(config: dict, phase: str, repo: Path) -> dict:
+def run_check(config: dict, phase: str, repo: Path, *, files=None) -> dict:
     sys.setrecursionlimit(10000)
     scan = config["scan"]
     root = repo / scan["root"]
-    modules = discover_modules(root, scan.get("exclude_dirs", []))
+    modules = discover_modules(root, scan.get("exclude_dirs", []), files=files)
     levels = config["levels"]
     can_import = config["rules"]["can_import"]
     distribution = set(config["boundaries"].get("distribution_modules", []))

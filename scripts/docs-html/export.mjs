@@ -16,10 +16,24 @@ const html = file => file.replace(/\.md$/, '.html');
 const url = (from, to) => path.posix.relative(path.posix.dirname(from), to).split('/').map(encodeURIComponent).join('/');
 const link = (from, to, label) => `<a href="${url(from, to)}">${esc(label)}</a>`;
 
-// 这两篇早期记录属于同一轮项目体检，但文件名早于系列命名约定。
+// 系列命名规则之外需要交付 HTML 的原稿。
 const extra = [
+  'ROADMAP.md',
+  'docs/ADS系统特性总览.md',
   'docs/20261123_01_项目问题与缺失分析.md',
   'dev-notes/2026-11-24_01_项目体检问题修复第一批.md',
+  'docs/20261128_01_WebRacing3D工单重做验收.md',
+  'dev-notes/2026-11-28_01_WebRacing3D工单交付与看板边线.md',
+  'dev-notes/2026-11-28_02_弗罗多AI漫剧制片实测.md',
+  'dev-notes/2026-11-28_03_H3纸船独立工单实测.md',
+  'dev-notes/2026-11-28_04_工单右键删除与回收站.md',
+  'dev-notes/2026-11-28_05_项目画布首版.md',
+  'dev-notes/2026-12-04_02_agy项目聊天P4权限与任务状态.md',
+  'docs/design/project-library/README.md',
+  'docs/design/production-canvas/README.md',
+  'docs/archive/v0.6/测试报告.md',
+  'docs/archive/v0.6/演示指南.md',
+  'docs/setup/SETUP_GITHUB.md',
 ];
 const files = [...new Set([...extra, ...['docs', 'dev-notes'].flatMap(dir =>
   fs.readdirSync(path.join(root, dir)).filter(name => name.includes('代码重构') && name.endsWith('.md'))

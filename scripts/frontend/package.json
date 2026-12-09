@@ -1,0 +1,14 @@
+{
+  "name": "ads-frontend-checks",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "check": "node check.mjs && node --test protocol.test.mjs && node legacy.mjs",
+    "smoke": "playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.64.1",
+    "eslint": "9.39.4",
+    "globals": "16.5.0"
+  }
+}
