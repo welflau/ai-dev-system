@@ -1,0 +1,1078 @@
+/* ==================== D 右侧工作台 ==================== */
+.right-workbench {
+    grid-column: 3;
+    grid-row: 1;
+    display: none;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+    background: var(--bg-card);
+    border-left: 1px solid var(--border);
+    overflow: hidden;
+    z-index: 40;
+    position: relative;
+}
+.project-layout.right-open .right-workbench {
+    display: flex;
+}
+/* 外侧分隔条跨在两列边界上；工作台内的工单/对话分屏有独立手柄。 */
+.rw-width-resizer {
+    display: none;
+    grid-area: 1 / 3 / 2 / 4;
+    z-index: 41;
+}
+.project-layout.right-open .rw-width-resizer {
+    display: grid;
+}
+
+.rw-toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    height: var(--shell-titlebar-height);
+    min-height: var(--shell-titlebar-height);
+    max-height: var(--shell-titlebar-height);
+    padding: 0 8px 0 4px;
+    border-bottom: 1px solid var(--border);
+    flex-shrink: 0;
+    background: var(--bg-elevated);
+    box-sizing: border-box;
+}
+.rw-tabs {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    min-width: 0;
+}
+.rw-tab {
+    border: none;
+    background: transparent;
+    color: var(--text-secondary);
+    font-size: 13px;
+    font-weight: 500;
+    padding: 6px 12px;
+    border-radius: 6px;
+    cursor: pointer;
+    transition: background 0.15s, color 0.15s;
+}
+.rw-tab:hover {
+    background: var(--bg-hover);
+    color: var(--text);
+}
+.rw-tab.active {
+    background: rgba(79, 70, 229, 0.15);
+    color: var(--primary-light);
+}
+.project-layout.right-split .rw-tabs {
+    /* 分屏时 Tab 仅作状态指示，点击仍可切焦点半边 */
+    opacity: 0.95;
+}
+.rw-toolbar-actions {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    flex-shrink: 0;
+}
+.rw-tool-btn {
+    width: 28px;
+    height: 28px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 6px;
+    color: var(--text-secondary);
+}
+.rw-tool-btn:hover {
+    background: var(--bg-hover);
+    color: var(--text);
+}
+.rw-tool-btn.active {
+    color: var(--primary-light);
+    background: rgba(79, 70, 229, 0.15);
+}
+
+/* ---- 右侧面板开关（标题栏常驻 + 面板工具栏各一个）---- */
+.ws-right-toggle {
+    width: 28px;
+    height: 28px;
+    flex-shrink: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    border: none;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--text-secondary);
+    cursor: pointer;
+}
+.ws-right-toggle:hover {
+    background: var(--bg-hover);
+    color: var(--text);
+}
+/* 面板开着时高亮（图标那半边实心已经表达了"开"，这里只做轻提示） */
+.ws-right-toggle.active {
+    color: var(--primary-light);
+}
+/* 标题栏那个钉在最右侧 */
+#mainWsRightToggle {
+    margin-left: auto;
+}
+/* 面板打开时标题栏那个让位给面板工具栏里的那个 ——
+   两个同时出现会在同一行挨着，看起来像两个不同功能的按钮 */
+.project-layout.right-open #mainWsRightToggle {
+    display: none;
+}
+/* 非项目壳层（列表页）没有右侧工作台，藏掉开关 */
+body:not(.shell-project) #mainWsRightToggle {
+    display: none;
+}
+/* 顶栏那个是列表页的 AI 面板开关；进项目后主舞台标题栏有自己的，
+   同一行两个面板图标会互相解释不清，所以项目内藏掉顶栏这个 */
+body.shell-project #topbarChatToggle {
+    display: none;
+}
+
+.rw-body {
+    flex: 1;
+    display: flex;
+    flex-direction: row;
+    min-height: 0;
+    min-width: 0;
+    overflow: hidden;
+    position: relative;
+}
+.rw-pane {
+    min-width: 0;
+    min-height: 0;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    position: absolute;
+    inset: 0;
+    visibility: hidden;
+    pointer-events: none;
+    z-index: 0;
+}
+/* Tab 模式：只显示当前 pane（不用 display:none，否则切回来 scrollTop 会丢） */
+.project-layout.right-open:not(.right-split) .rw-pane.active-pane {
+    visibility: visible;
+    pointer-events: auto;
+    position: relative;
+    inset: auto;
+    z-index: 1;
+    flex: 1;
+}
+/* 分屏模式：两半都显示 */
+.project-layout.right-split .rw-pane {
+    visibility: visible;
+    pointer-events: auto;
+    position: relative;
+    inset: auto;
+}
+.project-layout.right-split #rwTicketPane {
+    flex: var(--rw-split-left, 1) 1 0;
+}
+.project-layout.right-split #rwChatPane {
+    flex: var(--rw-split-right, 1) 1 0;
+}
+.rw-resizer {
+    display: none;
+    width: 5px;
+    flex-shrink: 0;
+    cursor: col-resize;
+    background: transparent;
+    position: relative;
+    z-index: 2;
+}
+.project-layout.right-split .rw-resizer {
+    display: block;
+}
+.rw-resizer::after {
+    content: '';
+    position: absolute;
+    left: 2px;
+    top: 20%;
+    bottom: 20%;
+    width: 1px;
+    background: var(--border);
+    transition: background 0.15s, box-shadow 0.15s;
+}
+.rw-resizer:hover::after,
+.rw-resizer.dragging::after {
+    background: var(--primary);
+    box-shadow: 0 0 6px rgba(79, 70, 229, 0.35);
+}
+
+/* 挂入工作台后：取消 fixed / 抽屉滑入，改为填满 pane */
+.shell-project .right-workbench .chat-panel,
+.shell-project .right-workbench .drawer {
+    position: relative !important;
+    top: auto !important;
+    right: auto !important;
+    left: auto !important;
+    bottom: auto !important;
+    width: 100% !important;
+    max-width: none !important;
+    min-width: 0 !important;
+    height: 100% !important;
+    max-height: none !important;
+    transform: none !important;
+    box-shadow: none !important;
+    border-left: none !important;
+    z-index: auto !important;
+    display: flex !important;
+}
+.shell-project .right-workbench .chat-panel-resize,
+.shell-project .right-workbench .drawer-resize-handle {
+    display: none !important;
+}
+.shell-project .right-workbench .drawer-overlay {
+    display: none !important;
+}
+/* 壳层内隐藏面板自身关闭/Dock（由工作台工具栏统一关） */
+.shell-project .right-workbench #chatPanelCloseBtn,
+.shell-project .right-workbench #drawerDockBtn,
+.shell-project .right-workbench #drawerCloseBtn {
+    display: none !important;
+}
+/* 分屏时隐藏内层重复标题可保留；工具栏已有 Tab */
+.shell-project.shell-right-split .rw-toolbar .rw-tab.active {
+    box-shadow: inset 0 -2px 0 var(--primary);
+}
+
+/* 壳层下废弃 Dock 占位 */
+body.shell-project.has-docked-drawer .main-container {
+    padding-right: 0 !important;
+}
+
+.sidebar {
+    width: var(--sidebar-width);
+    min-width: var(--sidebar-width);
+    background: var(--bg-card);
+    border-right: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    padding: 0;
+    grid-row: 1;
+    transition: width 0.2s ease, min-width 0.2s ease;
+    overflow: hidden;
+}
+
+.sidebar-header {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    height: var(--shell-titlebar-height);
+    min-height: var(--shell-titlebar-height);
+    max-height: var(--shell-titlebar-height);
+    padding: 0 12px 0 10px;
+    border-bottom: 1px solid var(--border);
+    flex-shrink: 0;
+    box-sizing: border-box;
+}
+.sidebar-header h3 {
+    flex: 1;
+    min-width: 0;
+    font-size: 15px;
+    font-weight: 600;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+/* Cursor 风格侧栏收起/展开按钮 */
+.sidebar-toggle-btn {
+    flex-shrink: 0;
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border: none;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--text-secondary);
+    cursor: pointer;
+    transition: background 0.15s, color 0.15s;
+}
+.sidebar-toggle-btn:hover {
+    background: var(--bg-hover);
+    color: var(--text);
+}
+.sidebar-toggle-btn:focus-visible {
+    outline: 1px solid var(--primary);
+    outline-offset: 1px;
+}
+.sidebar-toggle-btn svg {
+    display: block;
+}
+/* 侧栏收起：整栏隐藏（不留左侧一条），展开钮挂到内容区标题栏 */
+.project-layout.sidebar-collapsed .sidebar {
+    display: none;
+}
+.sidebar-toggle-park {
+    display: none;
+}
+.sidebar-toggle-in-title {
+    display: none;
+    flex-shrink: 0;
+}
+.project-layout.sidebar-collapsed .sidebar-toggle-in-title {
+    display: inline-flex;
+}
+/* 文档 Tab 栏与标题栏同高时也可挂展开钮 */
+.main-ws-tabbar .sidebar-toggle-in-title {
+    margin-right: 4px;
+}
+
+.sidebar-nav {
+    flex: 1;
+    padding: 8px;
+}
+
+.nav-item {
+    display: block;
+    padding: 10px 12px;
+    border-radius: var(--radius-sm);
+    color: var(--text-secondary);
+    text-decoration: none;
+    font-size: 14px;
+    cursor: pointer;
+    transition: var(--transition);
+    margin-bottom: 2px;
+}
+.nav-item:hover {
+    background: var(--bg-hover);
+    color: var(--text);
+}
+.nav-item.active {
+    background: rgba(79, 70, 229, 0.15);
+    color: var(--primary-light);
+}
+
+.sidebar-footer {
+    padding: 12px;
+    border-top: 1px solid var(--border);
+}
+
+.content-area {
+    flex: 1;
+    overflow-y: auto;
+    overflow-x: auto;    /* 允许横向滚动条，不能 hidden */
+    padding: 20px;
+    padding-bottom: 28px;
+    min-width: 0;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+}
+
+/* 壳层：去掉顶 padding，让工作区 Tab 与侧栏/右栏顶行齐平 */
+body.shell-project .content-area {
+    padding-top: 0;
+}
+/* 有文档 Tab 时页面内容已隐藏；无文档时页面标题行顶对齐，不再额外垫高 */
+body.shell-project .content-area > .tab-content.active:not(.ws-hidden) {
+    padding-top: 0;
+}
+
+/* 壳层看板页内标题：顶栏已由 main-ws-tabbar 承担，此处仅作内容标题+筛选 */
+body.shell-project .board-header {
+    height: auto;
+    min-height: 32px;
+    max-height: none;
+    margin: 10px 0 12px;
+    padding: 0;
+    border-bottom: none;
+    background: transparent;
+    box-sizing: border-box;
+    gap: 10px;
+    overflow: visible;
+}
+body.shell-project .board-header h2 {
+    font-size: 15px;
+    font-weight: 600;
+    margin: 0;
+    margin-right: auto;
+    flex-shrink: 0;
+    white-space: nowrap;
+    line-height: 1.2;
+}
+body.shell-project .board-filters {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 1;
+    min-width: 0;
+}
+body.shell-project .board-filters select {
+    height: 26px;
+    max-width: 120px;
+    padding: 0 8px;
+    font-size: 12px;
+    line-height: 24px;
+    border-radius: 5px;
+    flex-shrink: 1;
+    min-width: 0;
+}
+body.shell-project .board-filters .btn,
+body.shell-project .board-filters .btn-sm {
+    height: 26px;
+    padding: 0 10px;
+    font-size: 12px;
+    line-height: 24px;
+    white-space: nowrap;
+    flex-shrink: 0;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    box-sizing: border-box;
+}
+
+/* 文档 Tab 激活时隐藏页面内容（保留 DOM，便于切回） */
+.content-area > .tab-content.ws-hidden {
+    display: none !important;
+}
+.content-area > .tab-content.active:not(.ws-hidden) {
+    flex: 1;
+    min-height: 0;
+    /* 让每个 tab 自己成为滚动容器：滚动条画在 tab 内部（内容区右侧），
+       不再延伸到 tab 上方的空白带里。上一版没这条时滚动条属于外层
+       .content-area，视觉上包括了标题栏上方 20px 的 padding —— 用户投诉的
+       就是这个。
+       注意：只解决「滚动条位置」，标题本身仍会随 tab 内滚被卷走 —— 需要
+       某个 tab 的标题真正钉在顶部，就在那个 tab 内自己套 sticky wrapper
+       （参考 chat-trace 的 .chat-trace-sticky）。 */
+    overflow-y: auto;
+    overflow-x: auto;
+    /* 抵消外层 .content-area padding-right:20px（styles.css:799），
+       滚动条紧贴内容区右边缘，不再多出一条 20px 暗色带；
+       padding-right 补回来让 tab 内容宽度不变 */
+    margin-right: -20px;
+    padding-right: 20px;
+    scrollbar-gutter: stable;
+}
+
+/* 工单看板 Tab：独立固定顶部筛选栏 + 底部常驻横向滚动条，任何垂直位置都能直接左右拉动看板 */
+#tab-board.tab-content.active:not(.ws-hidden) {
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    padding-bottom: 4px;
+}
+#tab-board > .board-header {
+    flex-shrink: 0;
+}
+#tab-board > .board {
+    flex: 1;
+    min-height: 0;
+    width: 100%;
+    min-width: 0;
+    overflow-x: auto;
+    overflow-y: auto;
+    padding-bottom: 10px;
+}
+#tab-board > .board::-webkit-scrollbar {
+    height: 10px;
+    width: 6px;
+}
+#tab-board > .board::-webkit-scrollbar-track {
+    background: rgba(15, 23, 42, 0.45);
+    border-radius: 5px;
+}
+#tab-board > .board::-webkit-scrollbar-thumb {
+    background: rgba(148, 163, 184, 0.45);
+    border-radius: 5px;
+}
+#tab-board > .board::-webkit-scrollbar-thumb:hover {
+    background: rgba(148, 163, 184, 0.75);
+}
+/* 有工作区文档时隐藏页面并锁滚动；标题栏常驻时同样顶对齐 */
+.content-area.ws-doc-active {
+    padding-top: 0;
+    overflow: hidden;
+}
+.content-area.ws-tabbar-active {
+    padding-top: 0;
+}
+
+/* ==================== C 主舞台工作区 Tabs（标题栏常驻） ==================== */
+.main-ws-tabbar {
+    display: none;
+    align-items: center;
+    gap: 4px;
+    flex-shrink: 0;
+    height: var(--shell-titlebar-height);
+    min-height: var(--shell-titlebar-height);
+    max-height: var(--shell-titlebar-height);
+    margin: 0 -20px 0;
+    padding: 0 8px;
+    border-bottom: 1px solid var(--border);
+    background: var(--bg-elevated);
+    /* 横向滚动交给 .main-ws-tabs 自己：右上角的面板开关要常驻，
+       不能跟着文档 Tab 一起被滚出可视区 */
+    overflow: hidden;
+    box-sizing: border-box;
+}
+body.shell-project .main-ws-tabbar,
+.content-area.ws-tabbar-active .main-ws-tabbar {
+    margin-right: -20px;
+}
+.main-ws-tabs {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    min-width: 0;
+    flex: 1;
+    overflow-x: auto;
+    scrollbar-width: none;
+}
+.main-ws-tabs::-webkit-scrollbar {
+    height: 0;
+}
+.main-ws-tab {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    max-width: 180px;
+    height: 28px;
+    padding: 0 8px;
+    border: none;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--text-secondary);
+    font-size: 12px;
+    cursor: pointer;
+    white-space: nowrap;
+}
+.main-ws-tab:hover {
+    background: var(--bg-hover);
+    color: var(--text);
+}
+.main-ws-tab.active {
+    background: rgba(79, 70, 229, 0.15);
+    color: var(--primary-light);
+}
+.main-ws-tab-page {
+    font-weight: 600;
+    flex-shrink: 0;
+}
+.main-ws-tab-label {
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.main-ws-tab-close {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 16px;
+    height: 16px;
+    border-radius: 4px;
+    font-size: 14px;
+    line-height: 1;
+    opacity: 0.55;
+}
+.main-ws-tab-close:hover {
+    opacity: 1;
+    background: rgba(255, 255, 255, 0.08);
+}
+.main-ws-host {
+    display: none;
+    flex: 1;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+    overflow: hidden;
+    margin: 0 -20px -28px;
+    background: var(--bg);
+}
+.main-ws-pane-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    height: var(--shell-titlebar-height);
+    min-height: var(--shell-titlebar-height);
+    max-height: var(--shell-titlebar-height);
+    padding: 0 12px;
+    border-bottom: 1px solid var(--border);
+    flex-shrink: 0;
+    box-sizing: border-box;
+}
+.main-ws-pane-path {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 12px;
+    color: var(--text-secondary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    min-width: 0;
+    flex: 1;
+}
+.main-ws-crumb {
+    color: var(--text-muted);
+    flex-shrink: 1;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.main-ws-crumb.current {
+    color: var(--text);
+    font-weight: 500;
+    flex-shrink: 0;
+}
+.main-ws-crumb-sep {
+    color: var(--text-muted);
+    opacity: 0.5;
+    margin: 0 2px;
+    flex-shrink: 0;
+}
+.main-ws-pane-actions {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    flex-shrink: 0;
+}
+.main-ws-tool-btn {
+    width: 28px;
+    height: 28px;
+    font-size: 15px;
+    border-radius: 6px;
+    color: var(--text-secondary);
+}
+.main-ws-tool-btn:hover,
+.main-ws-tool-btn.active {
+    background: var(--bg-hover);
+    color: var(--text);
+}
+.main-ws-badge {
+    font-size: 11px;
+    color: var(--text-muted);
+    padding: 2px 6px;
+    border-radius: 4px;
+    background: var(--bg-elevated);
+}
+.main-ws-findbar {
+    display: none;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 12px;
+    border-bottom: 1px solid var(--border);
+    background: var(--bg-elevated);
+    flex-shrink: 0;
+}
+.main-ws-findbar input {
+    flex: 1;
+    min-width: 120px;
+    max-width: 320px;
+    height: 28px;
+    padding: 0 10px;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: var(--bg);
+    color: var(--text);
+    font-size: 12px;
+}
+.main-ws-find-count {
+    font-size: 11px;
+    color: var(--text-muted);
+    min-width: 48px;
+}
+.main-ws-split {
+    display: flex;
+    flex: 1;
+    min-height: 0;
+}
+.main-ws-pane-body {
+    flex: 1;
+    min-height: 0;
+    min-width: 0;
+    overflow: auto;
+    background: var(--surface-code, var(--ads-c-1e1e2e));
+}
+.main-ws-attachment-text {
+    max-width: 78ch;
+    margin: 0 auto;
+    padding: clamp(16px, 3vw, 40px);
+    font: inherit;
+    font-size: 15px;
+    line-height: 1.85;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+.main-ws-tree {
+    display: none;
+    flex-direction: column;
+    width: 220px;
+    flex-shrink: 0;
+    border-left: 1px solid var(--border);
+    background: var(--bg-elevated);
+    min-height: 0;
+}
+.main-ws-tree-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 6px 10px 6px 12px;
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--text-muted);
+    border-bottom: 1px solid var(--border);
+    flex-shrink: 0;
+}
+.main-ws-tree-refresh-btn {
+    width: 22px;
+    height: 22px;
+    font-size: 13px;
+    line-height: 1;
+    color: var(--text-muted);
+    border-radius: 4px;
+    cursor: pointer;
+}
+.main-ws-tree-refresh-btn:hover {
+    color: var(--text);
+    background: var(--bg-hover);
+}
+.main-ws-tree-err-box {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 8px;
+    padding: 12px;
+}
+.main-ws-tree-retry-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 4px 10px;
+    font-size: 11px;
+    border-radius: 5px;
+    color: var(--text);
+    background: rgba(99, 102, 241, 0.16);
+    border: 1px solid rgba(99, 102, 241, 0.4);
+    cursor: pointer;
+    transition: background 0.15s ease, border-color 0.15s ease;
+}
+.main-ws-tree-retry-btn:hover {
+    background: rgba(99, 102, 241, 0.28);
+    border-color: rgba(99, 102, 241, 0.7);
+}
+.main-ws-tree-list {
+    flex: 1;
+    overflow: auto;
+    padding: 4px 0;
+    font-size: 12px;
+}
+.main-ws-tree-item {
+    padding: 3px 10px 3px calc(10px + var(--d, 0) * 12px);
+    cursor: default;
+    color: var(--text-secondary);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.main-ws-tree-item.file {
+    cursor: pointer;
+}
+.main-ws-tree-item.file:hover {
+    background: var(--bg-hover);
+    color: var(--text);
+}
+.main-ws-tree-item.file.active {
+    background: rgba(79, 70, 229, 0.18);
+    color: var(--primary-light);
+}
+.main-ws-tree-item.dir {
+    color: var(--text-muted);
+    font-weight: 500;
+    cursor: pointer;
+}
+.main-ws-tree-item.dir:hover {
+    background: var(--bg-hover);
+    color: var(--text);
+}
+.main-ws-tree-arrow {
+    display: inline-block;
+    width: 12px;
+    margin-right: 2px;
+    color: var(--text-muted);
+}
+.main-ws-loading, .main-ws-error {
+    padding: 24px;
+    color: var(--text-muted);
+    font-size: 13px;
+}
+.main-ws-error { color: var(--danger, var(--ads-c-f87171)); }
+.main-ws-diff-empty {
+    padding: 8px 16px;
+    font-size: 11px;
+    color: var(--text-muted);
+    border-bottom: 1px solid var(--border);
+}
+.main-ws-code-block {
+    min-height: 100%;
+}
+.main-ws-code {
+    margin: 0;
+    padding: 8px 0;
+    font-size: 12px;
+    line-height: 1.55;
+    color: var(--text);
+    font-family: 'JetBrains Mono', 'Fira Code', ui-monospace, Consolas, monospace;
+    background: transparent !important;
+    overflow-x: auto;
+}
+.main-ws-code code {
+    display: block;
+    background: transparent !important;
+    padding: 0 !important;
+    font-family: inherit;
+    font-size: inherit;
+    line-height: inherit;
+}
+.main-ws-line {
+    display: flex;
+    align-items: flex-start;
+    min-height: 1.55em;
+    padding-right: 16px;
+}
+.main-ws-line:hover {
+    background: rgba(255, 255, 255, 0.03);
+}
+.main-ws-line.find-hit {
+    background: rgba(234, 179, 8, 0.12);
+}
+.main-ws-line.find-active {
+    background: rgba(234, 179, 8, 0.28);
+    outline: 1px solid rgba(234, 179, 8, 0.5);
+}
+/* 代码引用卡/报错链接跳转定位的行范围高亮（openRepoFileFromChat(path, start, end)） */
+.main-ws-line.main-ws-line-hl {
+    background: rgba(124, 106, 247, 0.16);
+    box-shadow: inset 2px 0 0 var(--primary);
+}
+.main-ws-line.main-ws-line-hl .main-ws-ln {
+    color: var(--primary);
+}
+.main-ws-ln {
+    display: inline-block;
+    width: 3.2em;
+    flex-shrink: 0;
+    padding-right: 12px;
+    text-align: right;
+    color: rgba(255, 255, 255, 0.22);
+    user-select: none;
+    font-variant-numeric: tabular-nums;
+}
+.main-ws-diff-block .main-ws-ln {
+    width: 2.6em;
+    padding-right: 6px;
+}
+.main-ws-diff-block .main-ws-ln.old {
+    border-right: 1px solid rgba(255, 255, 255, 0.06);
+}
+.main-ws-line-code {
+    flex: 1;
+    min-width: 0;
+    white-space: pre;
+    word-break: normal;
+}
+.main-ws-code-block.wrap .main-ws-line-code {
+    white-space: pre-wrap;
+    word-break: break-word;
+}
+.main-ws-line.diff-add {
+    background: rgba(40, 167, 69, 0.15);
+}
+.main-ws-line.diff-add .main-ws-line-code { color: var(--ads-c-a8ff78); }
+.main-ws-line.diff-del {
+    background: rgba(220, 53, 69, 0.12);
+}
+.main-ws-line.diff-del .main-ws-line-code { color: var(--ads-c-ff7b7b); }
+.main-ws-line.diff-hunk .main-ws-line-code { color: var(--ads-c-79c0ff); }
+.main-ws-line.diff-meta .main-ws-line-code { color: var(--text-muted); }
+.main-ws-md {
+    box-sizing: border-box;
+    width: min(820px, 100%);
+    margin: 0 auto;
+    padding: 42px 28px 88px;
+    min-height: 100%;
+    background: var(--bg);
+}
+.main-ws-img {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 24px;
+    background: var(--bg);
+    min-height: 100%;
+}
+.main-ws-img img {
+    max-width: 100%;
+    max-height: calc(100vh - 220px);
+    border-radius: 6px;
+}
+.model-preview {
+    position: relative;
+    width: 100%;
+    height: 100%;
+    min-height: 420px;
+    background: #14141c;
+}
+.model-preview model-viewer {
+    width: 100%;
+    height: 100%;
+    min-height: 420px;
+    background: #14141c;
+}
+.main-ws-pane-body > .model-preview,
+.main-ws-pane-body > .model-preview model-viewer {
+    min-height: calc(100vh - 220px);
+}
+.model-preview-loading {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--text-muted);
+    font-size: 13px;
+    z-index: 1;
+    pointer-events: none;
+}
+/* 图片查看器缩放百分比角标（.es-image-viewer 内，absolute 不参与 flex 居中） */
+.es-image-zoom {
+    position: absolute;
+    right: 14px;
+    bottom: 14px;
+    padding: 3px 9px;
+    font-size: 11px;
+    color: var(--text-muted);
+    background: rgba(0, 0, 0, 0.45);
+    border-radius: 6px;
+    pointer-events: none;
+    user-select: none;
+}
+
+/* Cursor 风格文件菜单 */
+.main-ws-file-menu {
+    position: fixed;
+    z-index: 5000;
+    min-width: 220px;
+    padding: 6px;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: var(--bg-elevated);
+    box-shadow: 0 8px 28px rgba(0, 0, 0, 0.45);
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+}
+.main-ws-menu-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    width: 100%;
+    padding: 7px 10px;
+    border: none;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--text);
+    font-size: 12px;
+    text-align: left;
+    cursor: pointer;
+}
+.main-ws-menu-item:hover:not([disabled]) {
+    background: var(--bg-hover);
+}
+.main-ws-menu-item[disabled] {
+    opacity: 0.4;
+    cursor: default;
+}
+.main-ws-menu-sep {
+    height: 1px;
+    margin: 4px 6px;
+    background: var(--border);
+}
+.main-ws-switch {
+    width: 32px;
+    height: 18px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.15);
+    position: relative;
+    flex-shrink: 0;
+    transition: background 0.15s;
+}
+.main-ws-switch::after {
+    content: '';
+    position: absolute;
+    top: 2px;
+    left: 2px;
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    background: var(--ads-c-fff);
+    transition: transform 0.15s;
+}
+.main-ws-switch.on {
+    background: var(--ads-c-22c55e);
+}
+.main-ws-switch.on::after {
+    transform: translateX(14px);
+}
+
+/* 仓库文件页激活时让 content-area 切换为 flex 列，使 workspace 能撑满高度 */
+.content-area:has(#tab-repo.active) {
+    display: flex;
+    flex-direction: column;
+    overflow-y: hidden; /* 内部 workspace 自己滚动 */
+}
+
+.tab-content { display: none; }
+.tab-content.active { display: block; }
+
+/* 仓库文件 tab 需要 flex 列布局让 workspace 撑满剩余高度 */
+#tab-repo.active {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    min-height: 0;
+}
+
+/* repo tab 内的 page-header 固定高度，不拉伸。
+   标题和右侧按钮之间的空位留给文件过滤框。 */
+#tab-repo .page-header {
+    flex-shrink: 0;
+}
+#tab-repo .page-header h2 {
+    margin-right: 0;
+    flex-shrink: 0;
+}
+#tab-repo input.repo-file-search {
+    flex: 1;
+    min-width: 160px;
+    width: auto;
+    margin: 0 8px;
+    padding: 6px 10px;
+    font-size: 13px;
+}
+
+/* page-header 和 workspace 中间多了一条 VCS 子 Tab 栏，
+   它也不能参与拉伸，否则 workspace 的 flex:1 会被稀释 */
+#tab-repo .repo-vcs-bar {
+    flex-shrink: 0;
+}
+
+/* workspace 撑满剩余空间 */
+#tab-repo .repo-workspace {
+    flex: 1;
+    min-height: 0;
+    height: auto;
+}
+

@@ -1,43 +1,70 @@
 <!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-theme="dark">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>AI 自动开发系统</title>
+    <title>Arda Develop System</title>
+ <link rel="icon" type="image/x-icon" href="/static/assets/arda-logo.ico?v=3">
     <!-- UI 主题引导：在样式表之前尽早应用，避免刷新时先渲染默认配色再跳变 -->
     <script>
     (function () {
         try {
             var t = localStorage.getItem('ads_theme');
-            if (t === 'light' || t === 'dark') document.documentElement.setAttribute('data-theme', t);
+            if (t === 'normal') document.documentElement.removeAttribute('data-theme');
+            else if (t === 'light') document.documentElement.setAttribute('data-theme', t);
         } catch (e) {}
     })();
     </script>
-    <link rel="stylesheet" href="/static/styles.css?v=20261117a">
+    <link rel="stylesheet" href="/static/css/theme.css">
+    <link rel="stylesheet" href="/static/css/shell.css">
+    <link rel="stylesheet" href="/static/css/workspace.css">
+    <link rel="stylesheet" href="/static/css/board.css">
+    <link rel="stylesheet" href="/static/css/project-canvas.css">
+    <link rel="stylesheet" href="/static/css/logs.css">
+    <link rel="stylesheet" href="/static/css/drawer.css">
+    <link rel="stylesheet" href="/static/css/forms-knowledge.css">
+    <link rel="stylesheet" href="/static/css/conversations-outputs.css">
+    <link rel="stylesheet" href="/static/css/repository.css">
+    <link rel="stylesheet" href="/static/css/settings-tickets.css">
+    <link rel="stylesheet" href="/static/css/chat-panel.css">
+    <link rel="stylesheet" href="/static/css/chat-content.css">
+    <link rel="stylesheet" href="/static/css/roadmap-delivery.css">
+    <link rel="stylesheet" href="/static/css/discussion-sessions.css">
+    <link rel="stylesheet" href="/static/css/reasoning-controls.css">
+    <link rel="stylesheet" href="/static/css/timeline.css">
+    <link rel="stylesheet" href="/static/css/automation-tasks.css">
+    <link rel="stylesheet" href="/static/css/trace-external-sessions.css">
     <!-- highlight.js 语法高亮 -->
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/atom-one-dark.min.css">
     <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
     <!-- marked.js Markdown 渲染 -->
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/marked/9.1.6/marked.min.js"></script>
+    <script src="/static/vendor/marked-9.1.6/marked.min.js"></script>
+    <script src="/static/vendor/dompurify-3.4.14/purify.min.js"></script>
 </head>
 <body>
+    <!-- 启动遮罩：恢复上次项目 / 会话期间先盖住默认显示的项目列表，避免刷新后先闪一下列表再进项目 -->
+    <div id="bootVeil" style="position:fixed;inset:0;z-index:30000;display:flex;align-items:center;justify-content:center;background:var(--bg);color:var(--text-muted);font-size:13px;letter-spacing:.5px;">正在恢复工作区…</div>
+    <script>
+        // 兜底：主脚本没跑起来也不能把页面一直盖着
+        setTimeout(function () { var v = document.getElementById('bootVeil'); if (v) v.remove(); }, 8000);
+    </script>
     <!-- ==================== 顶栏 ==================== -->
     <header class="top-bar">
         <div class="top-bar-left">
-            <div class="logo">🤖 AI Dev System</div>
+ <div class="logo"><img class="logo-mark" src="/static/assets/arda-logo.png?v=3" alt="" width="28" height="28"><span>Arda Develop System</span></div>
             <nav class="breadcrumb" id="breadcrumb">
-                <a href="#" onclick="showProjectList()">项目列表</a>
+                <a href="#" data-ui-action="showProjectList">项目列表</a>
             </nav>
         </div>
         <div class="top-bar-right">
             <!-- 权限审批通知按钮（有待审批时显示红点） -->
             <button class="btn btn-sm perm-notify-btn" id="permNotifyBtn"
-                    onclick="showPermissionModal()" title="待审批操作"
+                    data-ui-action="showPermissionModal" title="待审批操作"
                     style="display:none; position:relative;">
                 🔒 审批
                 <span class="perm-badge" id="permBadge">0</span>
             </button>
-            <div class="llm-status" id="llmStatus" onclick="showLLMConfigModal()" style="cursor:pointer;" title="点击配置 LLM">
+            <div class="llm-status" id="llmStatus" data-ui-action="showLLMConfigModal" style="cursor:pointer;" title="点击配置 LLM">
                 <span class="dot"></span>
                 <span class="text">检测中...</span>
             </div>
@@ -45,7 +72,7 @@
                  mainWsRightToggle，这个由 CSS 藏掉 —— 同一行不放两个面板图标。
                  图标和位置都跟项目内那个对齐：窗口右上角就这一个开关。 -->
             <button type="button" class="btn-icon ws-right-toggle" id="topbarChatToggle"
-                    onclick="toggleChatPanel()" title="显示 AI 助手面板"
+                    data-ui-action="toggleChatPanel" title="显示 AI 助手面板"
                     aria-label="显示 AI 助手面板" aria-expanded="false">
                 <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
                     <rect x="1.1" y="2.6" width="13.8" height="10.8" rx="1.6"
@@ -58,11 +85,11 @@
     </header>
 
     <!-- ==================== 权限审批弹窗 ==================== -->
-    <div id="permissionModal" class="modal-overlay" style="display:none;" onclick="if(event.target===this)closePermissionModal()">
+    <div id="permissionModal" class="modal-overlay" style="display:none;" data-ui-local="dismissPermission">
         <div class="modal-box perm-modal-box">
             <div class="modal-header">
                 <h3>🔒 待审批操作</h3>
-                <button class="modal-close" onclick="closePermissionModal()">✕</button>
+                <button class="modal-close" data-ui-action="closePermissionModal">✕</button>
             </div>
             <div class="modal-body">
                 <p class="perm-hint">AI 正在请求执行以下高风险操作，请确认是否允许：</p>
@@ -75,19 +102,19 @@
 
     <!-- ==================== 全局对话追踪弹窗（项目列表页入口）==================== -->
     <div id="globalChatTraceModal" class="modal-overlay" style="display:none;"
-         onclick="if(event.target===this)closeGlobalChatTraceModal()">
+         data-ui-local="dismissChatTrace">
         <div class="modal-box global-trace-modal-box">
             <div class="modal-header">
                 <h3>🗂 全局对话追踪</h3>
-                <button class="modal-close" onclick="closeGlobalChatTraceModal()">✕</button>
+                <button class="modal-close" data-ui-action="closeGlobalChatTraceModal">✕</button>
             </div>
             <div class="modal-body">
                 <p class="chat-trace-subtitle">看全局 AI 助手（项目列表页那一个）的历史会话轨迹。项目内 AI 助手的会话请到对应项目的「设置 → 对话追踪」查看。</p>
                 <div class="chat-trace-toolbar">
                     <label>会话：
-                        <select id="globalChatTraceSessionSel" onchange="loadGlobalChatTraceDetail()"></select>
+                        <select id="globalChatTraceSessionSel" data-ui-change="loadGlobalChatTraceDetail"></select>
                     </label>
-                    <button class="btn btn-ghost btn-sm" onclick="loadGlobalChatTrace()">🔄 刷新</button>
+                    <button class="btn btn-ghost btn-sm" data-ui-action="loadGlobalChatTrace">🔄 刷新</button>
                     <span id="globalChatTraceMeta" class="chat-trace-meta"></span>
                 </div>
                 <div id="globalChatTraceBody" class="chat-trace-body">
@@ -100,21 +127,21 @@
     <!-- ==================== 系统指标条 ==================== -->
     <div class="metrics-bar" id="metricsBar">
         <div class="metric-item metric-item-clickable" id="metric-processing"
-             onclick="toggleProcessingPanel()" title="Orchestrator 正在处理的工单数（点击展开明细）">
+             data-ui-action="toggleProcessingPanel" title="Orchestrator 正在处理的工单数（点击展开明细）">
             <span class="metric-icon">⚙️</span>
             <span class="metric-label">处理中</span>
             <span class="metric-value" id="mv-processing">—</span>
         </div>
         <div class="metric-sep"></div>
         <div class="metric-item metric-item-clickable" id="metric-tasks"
-             onclick="toggleAsyncTasksPanel()" title="asyncio 活跃任务数（点击展开明细，>50 表示负载高）">
+             data-ui-action="toggleAsyncTasksPanel" title="asyncio 活跃任务数（点击展开明细，>50 表示负载高）">
             <span class="metric-icon">🔄</span>
             <span class="metric-label">异步任务</span>
             <span class="metric-value" id="mv-tasks">—</span>
         </div>
         <div class="metric-sep"></div>
         <div class="metric-item metric-item-clickable" id="metric-aigen"
-             onclick="toggleAiGenTasksPanel()" title="累计提交的 AI 生成任务数（生图/生视频，点击展开明细）">
+             data-ui-action="toggleAiGenTasksPanel" title="累计提交的 AI 生成任务数（生图/生视频，点击展开明细）">
             <span class="metric-icon">🎬</span>
             <span class="metric-label">AI 任务</span>
             <span class="metric-value" id="mv-aigen">—</span>
@@ -151,7 +178,7 @@
         </div>
         <div class="metric-sep"></div>
         <div class="metric-item metric-item-clickable" id="metric-hooks"
-             onclick="toggleHooksPanel()" title="Hook 系统状态（点击展开详情）">
+             data-ui-action="toggleHooksPanel" title="Hook 系统状态（点击展开详情）">
             <span class="metric-icon">🔧</span>
             <span class="metric-label">Hooks</span>
             <span class="metric-value" id="mv-hooks">—</span>
@@ -160,7 +187,7 @@
     <div id="hooksPanel" class="hooks-panel" style="display:none;">
         <div class="hooks-panel-header">
             <span class="hooks-panel-title">🔧 Hook 运行状态</span>
-            <button class="hooks-panel-close" onclick="toggleHooksPanel()">✕</button>
+            <button class="hooks-panel-close" data-ui-action="toggleHooksPanel">✕</button>
         </div>
         <div class="hooks-panel-body" id="hooksPanelBody">
             <div style="color:var(--text-muted);font-size:12px;padding:8px;">加载中...</div>
@@ -172,8 +199,8 @@
             <span class="hooks-panel-title">⚙️ 处理中工单</span>
             <span style="display:flex;align-items:center;gap:6px;">
                 <button class="hooks-panel-close" style="position:static;font-size:11px;padding:2px 6px;"
-                        onclick="_loadProcessingPanel()" title="立即刷新">↻</button>
-                <button class="hooks-panel-close" onclick="toggleProcessingPanel()">✕</button>
+                        data-ui-action="_loadProcessingPanel" title="立即刷新">↻</button>
+                <button class="hooks-panel-close" data-ui-action="toggleProcessingPanel">✕</button>
             </span>
         </div>
         <div class="hooks-panel-body" id="processingPanelBody">
@@ -186,8 +213,8 @@
             <span class="hooks-panel-title">🔄 异步任务明细</span>
             <span style="display:flex;align-items:center;gap:6px;">
                 <button class="hooks-panel-close" style="position:static;font-size:11px;padding:2px 6px;"
-                        onclick="_loadAsyncTasksPanel()" title="立即刷新">↻</button>
-                <button class="hooks-panel-close" onclick="toggleAsyncTasksPanel()">✕</button>
+                        data-ui-action="_loadAsyncTasksPanel" title="立即刷新">↻</button>
+                <button class="hooks-panel-close" data-ui-action="toggleAsyncTasksPanel">✕</button>
             </span>
         </div>
         <div class="hooks-panel-body" id="asyncTasksPanelBody">
@@ -200,8 +227,8 @@
             <span class="hooks-panel-title">🎬 AI 任务（生图 / 生视频）</span>
             <span style="display:flex;align-items:center;gap:6px;">
                 <button class="hooks-panel-close" style="position:static;font-size:11px;padding:2px 6px;"
-                        onclick="_loadAiGenTasksPanel()" title="立即刷新">↻</button>
-                <button class="hooks-panel-close" onclick="toggleAiGenTasksPanel()">✕</button>
+                        data-ui-action="_loadAiGenTasksPanel" title="立即刷新">↻</button>
+                <button class="hooks-panel-close" data-ui-action="toggleAiGenTasksPanel">✕</button>
             </span>
         </div>
         <div class="hooks-panel-body" id="aiGenTasksPanelBody">
@@ -219,7 +246,7 @@
                      面板标题与按钮放工具条上，内容区只留主体（随 switchGlobalPanel 切换显隐） -->
                 <div class="global-toolbar">
                     <button type="button" class="sidebar-toggle-btn" id="globalSidebarToggleBtn"
-                            onclick="toggleGlobalSidebar()" title="收起侧栏"
+                            data-ui-action="toggleGlobalSidebar" title="收起侧栏"
                             aria-label="收起侧栏" aria-expanded="true">
                         <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
                             <path d="M2 1.5A1.5 1.5 0 0 0 .5 3v10A1.5 1.5 0 0 0 2 14.5h12a1.5 1.5 0 0 0 1.5-1.5V3A1.5 1.5 0 0 0 14 1.5H2zM2 2.5h3v11H2a.5.5 0 0 1-.5-.5V3a.5.5 0 0 1 .5-.5zm4 0h8a.5.5 0 0 1 .5.5v10a.5.5 0 0 1-.5.5H6v-11z"/>
@@ -228,13 +255,11 @@
 
                     <!-- 面板：项目 -->
                     <div class="gt-panel-title on" data-gt-panel="projects">
-                        <span class="gt-title">我的项目</span>
+                        <span class="gt-title">工作台</span>
                     </div>
                     <div class="gt-panel-actions on" data-gt-panel="projects">
-                        <button class="btn btn-ghost" onclick="showSystemSettingsModal()">⚙️ 系统设置</button>
-                        <button class="btn btn-ghost" onclick="showGlobalChatTraceModal()">🗂 全局对话追踪</button>
-                        <button class="btn btn-secondary" onclick="showImportProjectModal()">📥 导入现有工程</button>
-                        <button class="btn btn-primary" onclick="showCreateProjectModal()">+ 新建项目</button>
+                        <button class="btn btn-ghost" data-ui-action="showSystemSettingsModal">⚙️ 系统设置</button>
+                        <button class="btn btn-ghost" data-ui-action="showGlobalChatTraceModal">🗂 全局对话追踪</button>
                     </div>
 
                     <!-- 面板：知识库 -->
@@ -259,10 +284,10 @@
                 <!-- 全局侧边栏（仅导航） -->
                 <aside class="sidebar" id="globalSidebar">
                     <nav class="sidebar-nav">
-                        <a class="nav-item active" data-global-panel="projects" onclick="switchGlobalPanel('projects')">🏠 项目</a>
-                        <a class="nav-item" data-global-panel="knowledge" onclick="switchGlobalPanel('knowledge')">📚 知识库</a>
-                        <a class="nav-item" data-global-panel="assets" onclick="switchGlobalPanel('assets')">🖼️ 资产库</a>
-                        <a class="nav-item" data-global-panel="agents" onclick="switchGlobalPanel('agents')">🤖 Agent</a>
+                        <a class="nav-item active" data-global-panel="projects" data-ui-action="switchGlobalPanel" data-ui-arg="projects">🏠 项目</a>
+                        <a class="nav-item" data-global-panel="knowledge" data-ui-action="switchGlobalPanel" data-ui-arg="knowledge">📚 知识库</a>
+                        <a class="nav-item" data-global-panel="assets" data-ui-action="switchGlobalPanel" data-ui-arg="assets">🖼️ 资产库</a>
+                        <a class="nav-item" data-global-panel="agents" data-ui-action="switchGlobalPanel" data-ui-arg="agents">🤖 Agent</a>
                     </nav>
                 </aside>
 
@@ -270,7 +295,35 @@
                 <div class="global-content">
                     <!-- 面板：项目列表（默认） -->
                     <div class="global-panel active" id="globalPanel-projects">
-                        <div class="project-grid" id="projectGrid"></div>
+                        <div class="project-library">
+                            <div class="library-eyebrow" lang="en">WORKSPACE LIBRARY</div>
+                            <div class="library-heading">
+                                <div><h1>项目库</h1><p>浏览项目，进入你的开发工作区。</p></div>
+                                <div class="library-actions">
+                                    <button type="button" class="btn btn-secondary" data-ui-action="showImportProjectModal">导入项目</button>
+                                    <button type="button" class="btn btn-primary" data-ui-action="showCreateProjectModal">+ 新建项目</button>
+                                </div>
+                            </div>
+                            <div class="library-toolbar">
+                                <div class="library-filters" role="group" aria-label="按项目状态筛选">
+                                    <button type="button" data-project-filter="all" aria-pressed="true">全部项目 <span>—</span></button>
+                                    <button type="button" data-project-filter="active" aria-pressed="false">进行中 <span>—</span></button>
+                                    <button type="button" data-project-filter="archived" aria-pressed="false">已归档 <span>—</span></button>
+                                </div>
+                                <div class="library-tools">
+                                    <label class="library-search">
+                                        <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 4 4"/></svg>
+                                        <input id="librarySearch" type="search" aria-label="搜索项目" placeholder="搜索项目或技术栈">
+                                    </label>
+                                    <select id="librarySort" aria-label="项目排序"><option value="default">默认顺序</option><option value="name">名称 A–Z</option></select>
+                                </div>
+                            </div>
+                            <div class="library-feedback" id="libraryFeedback">
+                                <span role="status">正在加载项目…</span>
+                                <button type="button" class="btn btn-secondary" id="libraryRetry" hidden>重试</button>
+                            </div>
+                            <div class="project-grid" id="projectGrid" aria-busy="true"></div>
+                        </div>
                     </div>
 
                     <!-- 面板：全局知识库 -->
@@ -301,16 +354,16 @@
                     </div>
                     <div class="log-panel-actions">
                         <input id="globalLogSearchInput" type="text" placeholder="搜索日志…"
-                               oninput="filterGlobalLogPanel()"
+                               data-ui-input="filterGlobalLogPanel"
                                class="log-search-input" title="关键词过滤">
-                        <select id="globalLogLevelFilter" onchange="filterGlobalLogPanel()" title="日志级别">
+                        <select id="globalLogLevelFilter" data-ui-change="filterGlobalLogPanel" title="日志级别">
                             <option value="">全部级别</option>
                             <option value="info">INFO</option>
                             <option value="warn">WARN</option>
                             <option value="error">ERROR</option>
                         </select>
-                        <button class="btn-icon log-panel-btn" onclick="clearGlobalLogPanel()" title="清空日志">🗑️</button>
-                        <button class="btn-icon log-panel-btn" onclick="toggleGlobalLogPanel()" id="globalLogPanelToggle" title="展开/收起">▼</button>
+                        <button class="btn-icon log-panel-btn" data-ui-action="clearGlobalLogPanel" title="清空日志">🗑️</button>
+                        <button class="btn-icon log-panel-btn" data-ui-action="toggleGlobalLogPanel" id="globalLogPanelToggle" title="展开/收起">▼</button>
                     </div>
                 </div>
                 <div class="log-panel-body" id="globalLogPanelBody">
@@ -331,7 +384,7 @@
                 <aside class="sidebar" id="projectSidebar">
                     <div class="sidebar-header">
                         <button type="button" class="sidebar-toggle-btn" id="sidebarToggleBtn"
-                                onclick="toggleProjectSidebar()" title="收起侧栏"
+                                data-ui-action="toggleProjectSidebar" title="收起侧栏"
                                 aria-label="收起侧栏" aria-expanded="true">
                             <!-- Cursor 风格：左侧栏布局图标 -->
                             <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
@@ -341,144 +394,148 @@
                         <h3 id="sidebarProjectName"></h3>
                     </div>
                     <nav class="sidebar-nav">
-                        <a class="nav-item" data-tab="requirements" onclick="switchTab('requirements')">
-                            📋 需求列表
+                        <a class="nav-item nav-item-top" data-tab="requirements" data-ui-action="switchTab" data-ui-arg="requirements">
+                            <span class="nav-item-icon" aria-hidden="true">📋</span><span>需求列表</span>
                         </a>
 
                         <div class="sidebar-nav-group">
-                            <a class="nav-item nav-item-group active" data-nav-group="tickets" onclick="toggleNavGroup('tickets')">
+                            <a class="nav-item nav-item-group active" data-nav-group="tickets" data-ui-action="toggleNavGroup" data-ui-arg="tickets">
                                 <span class="nav-item-icon">🎫</span>
                                 <span>工单</span>
                                 <span class="nav-item-arrow expanded" id="ticketsArrow">▸</span>
                             </a>
                             <div class="nav-drawer open" id="ticketsDrawer">
-                                <a class="nav-item nav-sub-item active" data-tab="board" onclick="switchTab('board')">
+                                <a class="nav-item nav-sub-item active" data-tab="board" data-ui-action="switchTab" data-ui-arg="board">
                                     <span class="nav-item-icon">📌</span> 看板
                                 </a>
-                                <a class="nav-item nav-sub-item" data-tab="ticket-list" onclick="switchTab('ticket-list')">
+                                <a class="nav-item nav-sub-item" data-tab="ticket-list" data-ui-action="switchTab" data-ui-arg="ticket-list">
                                     <span class="nav-item-icon">📋</span> 列表
                                 </a>
-                                <a class="nav-item nav-sub-item" data-tab="ticket-graph" onclick="switchTab('ticket-graph')">
+                                <a class="nav-item nav-sub-item" data-tab="ticket-graph" data-ui-action="switchTab" data-ui-arg="ticket-graph">
                                     <span class="nav-item-icon">🔗</span> 关系图
                                 </a>
-                                <a class="nav-item nav-sub-item" data-tab="bugs" onclick="switchTab('bugs')">
+                                <a class="nav-item nav-sub-item" data-tab="bugs" data-ui-action="switchTab" data-ui-arg="bugs">
                                     <span class="nav-item-icon">🐛</span> BUG 列表
                                 </a>
                             </div>
                         </div>
 
+                        <button type="button" class="nav-item nav-item-top" data-tab="canvas" data-ui-action="switchTab" data-ui-arg="canvas">
+                            <span class="nav-item-icon" aria-hidden="true">▦</span><span>画布</span>
+                        </button>
+
                         <div class="sidebar-nav-group">
-                            <a class="nav-item nav-item-group" data-nav-group="flow" onclick="toggleNavGroup('flow')">
+                            <a class="nav-item nav-item-group" data-nav-group="flow" data-ui-action="toggleNavGroup" data-ui-arg="flow">
                                 <span class="nav-item-icon">🔄</span>
                                 <span>流程</span>
                                 <span class="nav-item-arrow" id="flowArrow">▸</span>
                             </a>
                             <div class="nav-drawer" id="flowDrawer">
-                                <a class="nav-item nav-sub-item" data-tab="flow" onclick="switchTab('flow')">
+                                <a class="nav-item nav-sub-item" data-tab="flow" data-ui-action="switchTab" data-ui-arg="flow">
                                     <span class="nav-item-icon">🔄</span> 流程
                                 </a>
-                                <a class="nav-item nav-sub-item" data-tab="roadmap" onclick="switchTab('roadmap')">
+                                <a class="nav-item nav-sub-item" data-tab="roadmap" data-ui-action="switchTab" data-ui-arg="roadmap">
                                     <span class="nav-item-icon">🗺️</span> Roadmap
                                 </a>
-                                <a class="nav-item nav-sub-item" data-tab="cicd" onclick="switchTab('cicd')">
+                                <a class="nav-item nav-sub-item" data-tab="cicd" data-ui-action="switchTab" data-ui-arg="cicd">
                                     <span class="nav-item-icon">🚀</span> 交付 &amp; 环境
                                 </a>
                             </div>
                         </div>
 
                         <div class="sidebar-nav-group">
-                            <a class="nav-item nav-item-group" data-nav-group="files" onclick="toggleNavGroup('files')">
+                            <a class="nav-item nav-item-group" data-nav-group="files" data-ui-action="toggleNavGroup" data-ui-arg="files">
                                 <span class="nav-item-icon">📂</span>
                                 <span>文件</span>
                                 <span class="nav-item-arrow" id="filesArrow">▸</span>
                             </a>
                             <div class="nav-drawer" id="filesDrawer">
-                                <a class="nav-item nav-sub-item" data-tab="repo" onclick="switchTab('repo')">
+                                <a class="nav-item nav-sub-item" data-tab="repo" data-ui-action="switchTab" data-ui-arg="repo">
                                     <span class="nav-item-icon">📂</span> 仓库文件
                                 </a>
                             </div>
                         </div>
 
-                        <a class="nav-item" data-tab="external-sessions" onclick="switchTab('external-sessions')">
-                            📜 外部会话
+                        <a class="nav-item nav-item-top" data-tab="external-sessions" data-ui-action="switchTab" data-ui-arg="external-sessions">
+                            <span class="nav-item-icon" aria-hidden="true">📜</span><span>外部会话</span>
                         </a>
 
                         <div class="sidebar-nav-group">
-                            <a class="nav-item nav-item-group" data-nav-group="agent" onclick="toggleNavGroup('agent')">
+                            <a class="nav-item nav-item-group" data-nav-group="agent" data-ui-action="toggleNavGroup" data-ui-arg="agent">
                                 <span class="nav-item-icon">🤖</span>
                                 <span>Agent</span>
                                 <span class="nav-item-arrow" id="agentArrow">▸</span>
                             </a>
                             <div class="nav-drawer" id="agentDrawer">
-                                <a class="nav-item nav-sub-item" data-tab="agents" onclick="switchTab('agents')">
+                                <a class="nav-item nav-sub-item" data-tab="agents" data-ui-action="switchTab" data-ui-arg="agents">
                                     <span class="nav-item-icon">👁</span> Agent 监控
                                 </a>
-                                <a class="nav-item nav-sub-item" data-tab="settings-agents" onclick="switchTab('settings-agents')">
+                                <a class="nav-item nav-sub-item" data-tab="settings-agents" data-ui-action="switchTab" data-ui-arg="settings-agents">
                                     <span class="nav-item-icon">🧩</span> Agent / 扩展
                                 </a>
-                                <a class="nav-item nav-sub-item" data-tab="bundles" onclick="switchTab('bundles')">
+                                <a class="nav-item nav-sub-item" data-tab="bundles" data-ui-action="switchTab" data-ui-arg="bundles">
                                     <span class="nav-item-icon">📦</span> 套件与插件
                                 </a>
                             </div>
                         </div>
 
                         <div class="sidebar-nav-group">
-                            <a class="nav-item nav-item-group" data-nav-group="knowledge" onclick="toggleNavGroup('knowledge')">
+                            <a class="nav-item nav-item-group" data-nav-group="knowledge" data-ui-action="toggleNavGroup" data-ui-arg="knowledge">
                                 <span class="nav-item-icon">📚</span>
                                 <span>知识</span>
                                 <span class="nav-item-arrow" id="knowledgeArrow">▸</span>
                             </a>
                             <div class="nav-drawer" id="knowledgeDrawer">
-                                <a class="nav-item nav-sub-item" data-tab="settings-knowledge" onclick="switchTab('settings-knowledge')">
+                                <a class="nav-item nav-sub-item" data-tab="settings-knowledge" data-ui-action="switchTab" data-ui-arg="settings-knowledge">
                                     <span class="nav-item-icon">📚</span> 知识库
                                 </a>
-                                <a class="nav-item nav-sub-item" data-tab="settings-assets" onclick="switchTab('settings-assets')">
+                                <a class="nav-item nav-sub-item" data-tab="settings-assets" data-ui-action="switchTab" data-ui-arg="settings-assets">
                                     <span class="nav-item-icon">🖼️</span> 资产库
                                 </a>
                             </div>
                         </div>
 
-                        <a class="nav-item" data-tab="automation" onclick="switchTab('automation')">
-                            ⚡ 自动化
+                        <a class="nav-item nav-item-top" data-tab="automation" data-ui-action="switchTab" data-ui-arg="automation">
+                            <span class="nav-item-icon" aria-hidden="true">⚡</span><span>自动化</span>
                         </a>
                     </nav>
                     <div class="sidebar-settings">
                         <div class="sidebar-nav-group">
-                            <a class="nav-item nav-item-group nav-item-settings" data-nav-group="settings" onclick="toggleNavGroup('settings')">
+                            <a class="nav-item nav-item-group nav-item-settings" data-nav-group="settings" data-ui-action="toggleNavGroup" data-ui-arg="settings">
                                 <span class="nav-item-icon">⚙️</span>
                                 <span>设置</span>
                                 <span class="nav-item-arrow" id="settingsArrow">▸</span>
                             </a>
                             <div class="nav-drawer" id="settingsDrawer">
-                                <a class="nav-item nav-sub-item" data-tab="stats" onclick="switchTab('stats')">
+                                <a class="nav-item nav-sub-item" data-tab="stats" data-ui-action="switchTab" data-ui-arg="stats">
                                     <span class="nav-item-icon">📊</span> 统计面板
                                 </a>
-                                <a class="nav-item nav-sub-item" data-tab="chat-trace" onclick="switchTab('chat-trace')">
+                                <a class="nav-item nav-sub-item" data-tab="chat-trace" data-ui-action="switchTab" data-ui-arg="chat-trace">
                                     <span class="nav-item-icon">🗂</span> 对话追踪
                                 </a>
-                                <a class="nav-item nav-sub-item" data-tab="logs" onclick="switchTab('logs')">
+                                <a class="nav-item nav-sub-item" data-tab="logs" data-ui-action="switchTab" data-ui-arg="logs">
                                     <span class="nav-item-icon">📝</span> 操作日志
                                 </a>
-                                <a class="nav-item nav-sub-item" data-tab="settings-general" onclick="switchTab('settings-general')">
+                                <a class="nav-item nav-sub-item" data-tab="settings-general" data-ui-action="switchTab" data-ui-arg="settings-general">
                                     <span class="nav-item-icon">📋</span> 基本信息
                                 </a>
-                                <a class="nav-item nav-sub-item" data-tab="settings-repo" onclick="switchTab('settings-repo')">
+                                <a class="nav-item nav-sub-item" data-tab="settings-repo" data-ui-action="switchTab" data-ui-arg="settings-repo">
                                     <span class="nav-item-icon">📂</span> 仓库配置
                                 </a>
-                                <a class="nav-item nav-sub-item" data-tab="settings-sop" onclick="switchTab('settings-sop')">
+                                <a class="nav-item nav-sub-item" data-tab="settings-sop" data-ui-action="switchTab" data-ui-arg="settings-sop">
                                     <span class="nav-item-icon">🔧</span> 基础 SOP 模板
                                 </a>
-                                <a class="nav-item nav-sub-item" data-tab="settings-danger" onclick="switchTab('settings-danger')">
+                                <a class="nav-item nav-sub-item" data-tab="settings-danger" data-ui-action="switchTab" data-ui-arg="settings-danger">
                                     <span class="nav-item-icon">⚠️</span> 高级设置
                                 </a>
                             </div>
                         </div>
                     </div>
                     <div class="sidebar-footer" style="display:none;">
-                        <button class="btn btn-accent btn-block" onclick="showCreateRequirementModal()">
+                        <button class="btn btn-accent btn-block" data-ui-action="showCreateRequirementModal">
                             + 提交需求
                         </button>
-                        <button class="btn btn-danger btn-block" style="margin-top:6px;" onclick="showCreateBugModal()">
+                        <button class="btn btn-danger btn-block" style="margin-top:6px;" data-ui-action="showCreateBugModal">
                             🐛 上报 BUG
                         </button>
                     </div>
@@ -489,7 +546,7 @@
 
                 <!-- 侧栏收起且标题栏未挂上按钮时的兜底展开（仅标题行高度，非左侧竖条） -->
                 <button type="button" class="sidebar-expand-fallback" id="sidebarExpandFallback"
-                        onclick="toggleProjectSidebar()" title="打开侧栏" aria-label="打开侧栏">
+                        data-ui-action="toggleProjectSidebar" title="打开侧栏" aria-label="打开侧栏">
                     <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
                         <path d="M2 1.5A1.5 1.5 0 0 0 .5 3v10A1.5 1.5 0 0 0 2 14.5h12a1.5 1.5 0 0 0 1.5-1.5V3A1.5 1.5 0 0 0 14 1.5H2zM2 2.5h3v11H2a.5.5 0 0 1-.5-.5V3a.5.5 0 0 1 .5-.5zm4 0h8a.5.5 0 0 1 .5.5v10a.5.5 0 0 1-.5.5H6v-11z"/>
                     </svg>
@@ -501,7 +558,7 @@
                     <!-- 侧栏收起时，展开按钮寄存在此，再挂到当前页标题栏 -->
                     <div class="sidebar-toggle-park" id="sidebarTogglePark" aria-hidden="true">
                         <button type="button" class="sidebar-toggle-btn sidebar-toggle-in-title" id="sidebarToggleInTitle"
-                                onclick="toggleProjectSidebar()" title="打开侧栏"
+                                data-ui-action="toggleProjectSidebar" title="打开侧栏"
                                 aria-label="打开侧栏" aria-expanded="false">
                             <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
                                 <path d="M2 1.5A1.5 1.5 0 0 0 .5 3v10A1.5 1.5 0 0 0 2 14.5h12a1.5 1.5 0 0 0 1.5-1.5V3A1.5 1.5 0 0 0 14 1.5H2zM2 2.5h3v11H2a.5.5 0 0 1-.5-.5V3a.5.5 0 0 1 .5-.5zm4 0h8a.5.5 0 0 1 .5.5v10a.5.5 0 0 1-.5.5H6v-11z"/>
@@ -513,14 +570,14 @@
                     <!-- 主舞台标题栏常驻：侧栏展开钮 + 页面 Tab + 打开的文档 Tabs -->
                     <div class="main-ws-tabbar" id="mainWsTabBar" style="display:none;" role="tablist">
                         <button type="button" class="main-ws-tab main-ws-tab-page" id="mainWsPageTab"
-                                onclick="adsShell.focusPage()" title="回到当前页面">看板</button>
+                                data-ui-local="focusPage" title="回到当前页面">看板</button>
                         <div class="main-ws-tabs" id="mainWsTabs"></div>
                         <!-- 右侧面板开关：面板关着时它是唯一的入口，所以必须常驻在标题栏，
                              不能只放在面板自己的工具栏里（跟着面板一起消失就没法再打开了）。
                              面板打开时由 CSS 隐藏，换成 rwToggleBtn —— 两者在同一行同一位置，
                              视觉上就是窗口右上角那一个按钮（Cursor 的做法）。 -->
                         <button type="button" class="btn-icon ws-right-toggle" id="mainWsRightToggle"
-                                onclick="adsShell.toggleRight()" title="显示右侧面板"
+                                data-ui-local="toggleRight" title="显示右侧面板"
                                 aria-label="显示右侧面板" aria-expanded="false">
                             <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
                                 <rect x="1.1" y="2.6" width="13.8" height="10.8" rx="1.6"
@@ -533,14 +590,16 @@
                     <div class="main-ws-host" id="mainWsHost" style="display:none;"></div>
 
                     <!-- Tab: 工单看板 -->
+                    <section class="tab-content" id="tab-canvas" aria-label="项目画布"></section>
                     <div id="tab-board" class="tab-content active">
                         <div class="board-header">
                             <h2>工单看板</h2>
                             <div class="board-filters">
-                                <select id="filterRequirement" onchange="refreshBoard()">
+                                <button type="button" class="btn btn-sm open-ticket-trash">回收站</button>
+                                <select id="filterRequirement" data-ui-change="refreshBoard">
                                     <option value="">全部需求</option>
                                 </select>
-                                <select id="filterModule" onchange="refreshBoard()">
+                                <select id="filterModule" data-ui-change="refreshBoard">
                                     <option value="">全部模块</option>
                                     <option value="frontend">前端</option>
                                     <option value="backend">后端</option>
@@ -549,13 +608,13 @@
                                     <option value="testing">测试</option>
                                     <option value="deploy">部署</option>
                                 </select>
-                                <button class="btn btn-primary btn-sm" onclick="showCreateDirectTicketModal()" title="直接创建工单，不经过需求拆单">
+                                <button class="btn btn-primary btn-sm" data-ui-action="showCreateDirectTicketModal" title="直接创建工单，不经过需求拆单">
                                     ✚ 直接创建工单
                                 </button>
                             </div>
                         </div>
                         <div class="board" id="kanbanBoard">
-                            <div class="board-column" data-status="pending" ondragover="boardDragOver(event)" ondrop="boardDrop(event, 'pending')">
+                            <div class="board-column" data-status="pending" data-ui-dragover="boardDragOver" data-ui-drop="dropTicket">
                                 <div class="column-header">
                                     <span class="column-status-dot" style="border:2px solid var(--text-muted);border-radius:50%;width:10px;height:10px;display:inline-block;"></span>
                                     <span class="column-title">待规划</span>
@@ -563,7 +622,7 @@
                                 </div>
                                 <div class="column-body" id="col-pending"></div>
                             </div>
-                            <div class="board-column" data-status="in_progress" ondragover="boardDragOver(event)" ondrop="boardDrop(event, 'in_progress')">
+                            <div class="board-column" data-status="in_progress" data-ui-dragover="boardDragOver" data-ui-drop="dropTicket">
                                 <div class="column-header">
                                     <span class="column-status-dot" style="background:var(--warning,#f97316);border-radius:50%;width:10px;height:10px;display:inline-block;"></span>
                                     <span class="column-title">进行中</span>
@@ -571,7 +630,7 @@
                                 </div>
                                 <div class="column-body" id="col-in_progress"></div>
                             </div>
-                            <div class="board-column" data-status="in_review" ondragover="boardDragOver(event)" ondrop="boardDrop(event, 'in_review')">
+                            <div class="board-column" data-status="in_review" data-ui-dragover="boardDragOver" data-ui-drop="dropTicket">
                                 <div class="column-header">
                                     <span class="column-status-dot" style="background:var(--success);border-radius:50%;width:10px;height:10px;display:inline-block;"></span>
                                     <span class="column-title">审核中</span>
@@ -579,7 +638,7 @@
                                 </div>
                                 <div class="column-body" id="col-in_review"></div>
                             </div>
-                            <div class="board-column" data-status="done" ondragover="boardDragOver(event)" ondrop="boardDrop(event, 'done')">
+                            <div class="board-column" data-status="done" data-ui-dragover="boardDragOver" data-ui-drop="dropTicket">
                                 <div class="column-header">
                                     <span class="column-status-dot" style="background:var(--primary);border-radius:50%;width:10px;height:10px;display:inline-block;"></span>
                                     <span class="column-title">已完成</span>
@@ -587,7 +646,7 @@
                                 </div>
                                 <div class="column-body" id="col-done"></div>
                             </div>
-                            <div class="board-column board-column-blocked" data-status="blocked" ondragover="boardDragOver(event)" ondrop="boardDrop(event, 'blocked')">
+                            <div class="board-column board-column-blocked" data-status="blocked" data-ui-dragover="boardDragOver" data-ui-drop="dropTicket">
                                 <div class="column-header">
                                     <span class="column-status-dot" style="background:var(--error);border-radius:50%;width:10px;height:10px;display:inline-block;"></span>
                                     <span class="column-title">已阻塞</span>
@@ -595,7 +654,7 @@
                                 </div>
                                 <div class="column-body" id="col-blocked"></div>
                             </div>
-                            <div class="board-column board-column-cancelled" data-status="cancelled" ondragover="boardDragOver(event)" ondrop="boardDrop(event, 'cancelled')">
+                            <div class="board-column board-column-cancelled" data-status="cancelled" data-ui-dragover="boardDragOver" data-ui-drop="dropTicket">
                                 <div class="column-header">
                                     <span class="column-status-dot" style="background:var(--text-muted);border-radius:50%;width:10px;height:10px;display:inline-block;"></span>
                                     <span class="column-title">已取消</span>
@@ -610,7 +669,7 @@
                     <div id="tab-requirements" class="tab-content">
                         <div class="page-header">
                             <h2>需求列表</h2>
-                            <button class="btn btn-primary" style="display:none;" onclick="showCreateRequirementModal()">+ 提交需求</button>
+                            <button class="btn btn-primary" style="display:none;" data-ui-action="showCreateRequirementModal">+ 提交需求</button>
                         </div>
                         <div class="requirement-list" id="requirementList"></div>
                     </div>
@@ -621,7 +680,7 @@
                             <h2>工单列表</h2>
                             <div class="ticket-list-actions">
                                 <div class="ticket-list-filters">
-                                    <select id="ticketListStatusFilter" onchange="loadTicketList()">
+                                    <select id="ticketListStatusFilter" data-ui-change="loadTicketList">
                                         <option value="">全部状态</option>
                                         <option value="pending">待规划</option>
                                         <option value="todo">待办</option>
@@ -631,7 +690,7 @@
                                         <option value="blocked">已阻塞</option>
                                         <option value="cancelled">已取消</option>
                                     </select>
-                                    <select id="ticketListModuleFilter" onchange="loadTicketList()">
+                                    <select id="ticketListModuleFilter" data-ui-change="loadTicketList">
                                         <option value="">全部模块</option>
                                         <option value="frontend">前端</option>
                                         <option value="backend">后端</option>
@@ -642,8 +701,9 @@
                                     </select>
                                 </div>
                                 <div class="ticket-list-view-toggle">
-                                    <button class="btn btn-sm ticket-view-btn active" id="viewBtnTable" onclick="switchTicketListView('table')" title="列表视图">📋</button>
-                                    <button class="btn btn-sm ticket-view-btn" id="viewBtnBoard" onclick="switchTicketListView('board')" title="看板视图">📌</button>
+                                    <button type="button" class="btn btn-sm open-ticket-trash">回收站</button>
+                                    <button class="btn btn-sm ticket-view-btn active" id="viewBtnTable" data-ui-action="switchTicketListView" data-ui-arg="table" title="列表视图">📋</button>
+                                    <button class="btn btn-sm ticket-view-btn" id="viewBtnBoard" data-ui-action="switchTicketListView" data-ui-arg="board" title="看板视图">📌</button>
                                 </div>
                             </div>
                         </div>
@@ -655,14 +715,14 @@
                         <div class="page-header">
                             <h2>🔗 工单关系图</h2>
                             <div class="graph-actions">
-                                <select id="graphReqFilter" onchange="loadTicketGraph()">
+                                <select id="graphReqFilter" data-ui-change="loadTicketGraph">
                                     <option value="">全部需求</option>
                                 </select>
                                 <div class="graph-legend">
                                     <span class="graph-legend-item"><span class="gl-line gl-parent"></span> 父子关系</span>
                                     <span class="graph-legend-item"><span class="gl-line gl-dep"></span> 前后依赖</span>
                                 </div>
-                                <button class="btn btn-sm" onclick="loadTicketGraph()">🔄 刷新</button>
+                                <button class="btn btn-sm" data-ui-action="loadTicketGraph">🔄 刷新</button>
                             </div>
                         </div>
                         <div class="ticket-graph-container" id="ticketGraphContainer">
@@ -685,11 +745,11 @@
                             <h2>🗺️ Roadmap</h2>
                             <div class="roadmap-actions">
                                 <div class="roadmap-view-toggle">
-                                    <button class="btn btn-sm roadmap-view-btn active" id="roadmapViewGantt" onclick="switchRoadmapView('gantt')">📊 甘特图</button>
-                                    <button class="btn btn-sm roadmap-view-btn" id="roadmapViewList" onclick="switchRoadmapView('list')">📋 列表</button>
+                                    <button class="btn btn-sm roadmap-view-btn active" id="roadmapViewGantt" data-ui-action="switchRoadmapView" data-ui-arg="gantt">📊 甘特图</button>
+                                    <button class="btn btn-sm roadmap-view-btn" id="roadmapViewList" data-ui-action="switchRoadmapView" data-ui-arg="list">📋 列表</button>
                                 </div>
-                                <button class="btn btn-sm" onclick="regenerateRoadmap()" title="AI 重新生成里程碑">🤖 重新规划</button>
-                                <button class="btn btn-sm" onclick="loadRoadmap()">🔄 刷新</button>
+                                <button class="btn btn-sm" data-ui-action="regenerateRoadmap" title="AI 重新生成里程碑">🤖 重新规划</button>
+                                <button class="btn btn-sm" data-ui-action="loadRoadmap">🔄 刷新</button>
                             </div>
                         </div>
                         <!-- 汇总卡片 -->
@@ -709,14 +769,14 @@
                         <div class="page-header">
                             <h2>🐛 BUG 列表</h2>
                             <div class="header-actions">
-                                <select id="bugStatusFilter" class="form-select" onchange="loadBugs()" style="width:120px;">
+                                <select id="bugStatusFilter" class="form-select" data-ui-change="loadBugs" style="width:120px;">
                                     <option value="">全部状态</option>
                                     <option value="open">待处理</option>
                                     <option value="in_dev">修复中</option>
                                     <option value="in_test">测试中</option>
                                     <option value="fixed">已修复</option>
                                 </select>
-                                <button class="btn btn-primary" onclick="showCreateBugModal()">+ 上报 BUG</button>
+                                <button class="btn btn-primary" data-ui-action="showCreateBugModal">+ 上报 BUG</button>
                             </div>
                         </div>
                         <div id="bugList" class="bug-list">
@@ -730,23 +790,23 @@
                             <h2>📂 仓库文件</h2>
                             <input id="repoFileSearch" class="repo-file-search" type="text"
                                 placeholder="过滤文件名或路径…"
-                                oninput="_repoSearchInput(this.value)"
+                                data-ui-input="_repoSearchInput"
                                 autocomplete="off">
                             <div class="repo-actions">
-                                <select id="repoBranchSelect" class="branch-select" onchange="switchRepoBranch(this.value)">
+                                <select id="repoBranchSelect" class="branch-select" data-ui-change="switchRepoBranch">
                                     <option value="">加载中...</option>
                                 </select>
-                                <button class="btn btn-sm" onclick="loadRepoPage(true)">🔄 刷新</button>
-                                <button class="btn btn-sm" id="gitLogToggleBtn" onclick="toggleGitLogPanel()">📜 提交记录</button>
+                                <button class="btn btn-sm" data-ui-action="loadRepoPage" data-ui-args='[true]'>🔄 刷新</button>
+                                <button class="btn btn-sm" id="gitLogToggleBtn" data-ui-action="toggleGitLogPanel">📜 提交记录</button>
                             </div>
                         </div>
                         <!-- VCS 子 Tab：Git / P4 是宿主的；引擎目录 Tab 由匹配的插件追加 -->
                         <div class="repo-vcs-bar">
                             <div class="inner-tabs" role="tablist" id="repoVcsTabs">
-                                <button class="inner-tab active" data-vcs-tab="git" onclick="switchRepoVcsTab('git')">
+                                <button class="inner-tab active" data-vcs-tab="git" data-ui-action="switchRepoVcsTab" data-ui-arg="git">
                                     <span>🌿 Git</span><span class="repo-vcs-count" id="repoVcsCountGit"></span>
                                 </button>
-                                <button class="inner-tab" data-vcs-tab="p4" onclick="switchRepoVcsTab('p4')">
+                                <button class="inner-tab" data-vcs-tab="p4" data-ui-action="switchRepoVcsTab" data-ui-arg="p4">
                                     <span>🔷 P4</span><span class="repo-vcs-count" id="repoVcsCountP4"></span>
                                 </button>
                             </div>
@@ -776,7 +836,7 @@
                             <div class="git-log-sidebar" id="gitLogPanel" style="display:none;">
                                 <div class="git-log-sidebar-header">
                                     <span>📜 提交记录</span>
-                                    <button class="icon-btn" onclick="toggleGitLogPanel()" title="关闭">✕</button>
+                                    <button class="icon-btn" data-ui-action="toggleGitLogPanel" title="关闭">✕</button>
                                 </div>
                                 <div class="git-log-list" id="gitLogList">
                                     <div class="log-panel-empty">加载中...</div>
@@ -804,7 +864,7 @@
                         <div class="pipeline-page">
                             <!-- 返回栏 + 标题 -->
                             <div class="pipeline-back-bar">
-                                <button class="btn btn-sm" onclick="switchTab('requirements')">← 返回需求列表</button>
+                                <button class="btn btn-sm" data-ui-action="switchTab" data-ui-arg="requirements">← 返回需求列表</button>
                                 <h2 id="pipelineReqTitle">Pipeline</h2>
                                 <span class="req-status" id="pipelineReqStatus"></span>
                             </div>
@@ -838,8 +898,8 @@
                             </div>
                             <!-- 控制栏 -->
                             <div class="pipeline-controls">
-                                <label class="pl-checkbox"><input type="checkbox" id="plExpandJobs" checked onchange="toggleExpandJobs()"> 展开 Job</label>
-                                <a class="pl-link" onclick="scrollToPipelineLogs()">📋 查看日志</a>
+                                <label class="pl-checkbox"><input type="checkbox" id="plExpandJobs" checked data-ui-change="toggleExpandJobs"> 展开 Job</label>
+                                <a class="pl-link" data-ui-action="scrollToPipelineLogs">📋 查看日志</a>
                             </div>
                             <!-- Stage 主体（横向流水线）-->
                             <div class="pipeline-body" id="pipelineBody">
@@ -860,7 +920,7 @@
                                           style="font-size:11px; padding:3px 8px;"
                                           title="当前项目匹配的 CI 策略">-</span>
                                     <div id="deliveryBuildTriggers" style="display:flex; gap:6px;"></div>
-                                    <button class="btn btn-sm" onclick="loadDeliveryPage()">🔄 刷新</button>
+                                    <button class="btn btn-sm" data-ui-action="loadDeliveryPage">🔄 刷新</button>
                                 </div>
                             </div>
                             <p id="deliveryStrategyDesc" style="color:var(--text-muted);font-size:12px;margin:0 0 14px 0;"></p>
@@ -887,7 +947,7 @@
                             <h2 style="margin:0;">🤖 Agent 监控</h2>
                             <div style="display:flex; gap:8px; align-items:center;">
                                 <span id="agentPollIndicator" style="font-size:12px; color:var(--text-muted);">自动刷新中...</span>
-                                <button class="btn btn-sm" onclick="loadAgentMonitor()">🔄 刷新</button>
+                                <button class="btn btn-sm" data-ui-action="loadAgentMonitor">🔄 刷新</button>
                             </div>
                         </div>
                         <div id="agentMonitorGrid"></div>
@@ -914,9 +974,9 @@
                             </div>
                             <div class="chat-trace-toolbar">
                                 <label>会话：
-                                    <select id="chatTraceSessionSel" onchange="loadChatTraceDetail()"></select>
+                                    <select id="chatTraceSessionSel" data-ui-change="loadChatTraceDetail"></select>
                                 </label>
-                                <button class="btn btn-ghost btn-sm" onclick="loadChatTrace()">🔄 刷新</button>
+                                <button class="btn btn-ghost btn-sm" data-ui-action="loadChatTrace">🔄 刷新</button>
                                 <span id="chatTraceMeta" class="chat-trace-meta"></span>
                             </div>
                         </div>
@@ -932,7 +992,7 @@
                                 <h2 style="margin:0 0 4px;">自动化</h2>
                                 <p class="automation-subtitle">管理自动化任务并查看近期运行记录。</p>
                             </div>
-                            <button class="btn-primary" onclick="showAddAutomationModal()">+ 添加</button>
+                            <button class="btn-primary" data-ui-action="showAddAutomationModal">+ 添加</button>
                         </div>
 
                         <!-- 模板卡片区 -->
@@ -951,24 +1011,22 @@
                                 已安排
                                 <span class="automation-count" id="automationTaskCount">0</span>
                             </div>
-                            <div id="automationTaskList">
-                                <div class="automation-empty" style="display:none;" id="automationTaskEmpty">
-                                    暂无自动化任务，从模板入手或点击「+ 添加」创建。
-                                </div>
+                            <div id="automationTaskList"></div>
+                            <div class="automation-empty" style="display:none;" id="automationTaskEmpty">
+                                暂无自动化任务，从模板入手或点击「+ 添加」创建。
                             </div>
                         </div>
 
                         <!-- 近期运行记录 -->
                         <div class="automation-section">
                             <div class="automation-section-title">近期运行记录</div>
-                            <div id="automationRunList">
-                                <div class="automation-empty" id="automationRunEmpty">暂无运行记录</div>
-                            </div>
+                            <div id="automationRunList"></div>
+                            <div class="automation-empty" id="automationRunEmpty">暂无运行记录</div>
                         </div>
                     </div>
 
                     <!-- 自动化：添加弹窗 -->
-                    <div id="automationModal" class="modal-overlay" style="display:none;" onclick="if(event.target===this)closeAutomationModal()">
+                    <div id="automationModal" class="modal-overlay" data-ui-local="dismissAutomation">
                         <div class="modal-content automation-modal">
                             <h3 style="margin:0 0 20px;">添加自动化任务</h3>
 
@@ -981,7 +1039,7 @@
                             <!-- 工作空间 -->
                             <div class="automation-field">
                                 <label class="automation-label">工作空间</label>
-                                <div class="automation-workspace-selector" id="autoWorkspaceSelector" onclick="toggleAutoWorkspaceDropdown()">
+                                <div class="automation-workspace-selector" id="autoWorkspaceSelector" data-ui-action="toggleAutoWorkspaceDropdown">
                                     <span id="autoWorkspaceLabel">+ 选择项目</span>
                                     <div class="automation-workspace-dropdown" id="autoWorkspaceDropdown" style="display:none;"></div>
                                 </div>
@@ -994,14 +1052,14 @@
                                 <div class="automation-prompt-wrap">
                                     <textarea id="autoPrompt" class="automation-textarea" rows="5" placeholder="关注当天 AI 领域的重要动态，筛选 3-5 条有价值的信息，简要说明事件内容及值得关注的原因。"></textarea>
                                     <div class="automation-prompt-footer">
-                                        <div class="automation-model-select" onclick="toggleAutoModelDropdown()">
+                                        <div class="automation-model-select" data-ui-action="toggleAutoModelDropdown">
                                             <span id="autoModelLabel">Auto</span>
                                             <span>∨</span>
                                             <div class="automation-model-dropdown" id="autoModelDropdown" style="display:none;">
-                                                <div class="automation-model-option" onclick="selectAutoModel('auto','Auto')">Auto</div>
-                                                <div class="automation-model-option" onclick="selectAutoModel('claude-sonnet-4-6','Sonnet 4.6')">Sonnet 4.6</div>
-                                                <div class="automation-model-option" onclick="selectAutoModel('claude-opus-4-8','Opus 4.8')">Opus 4.8</div>
-                                                <div class="automation-model-option" onclick="selectAutoModel('claude-haiku-4-5-20251001','Haiku 4.5')">Haiku 4.5</div>
+                                                <div class="automation-model-option" data-ui-stop data-ui-action="selectAutoModel" data-ui-args='[&quot;auto&quot;,&quot;Auto&quot;]'>Auto</div>
+                                                <div class="automation-model-option" data-ui-stop data-ui-action="selectAutoModel" data-ui-args='[&quot;claude-sonnet-4-6&quot;,&quot;Sonnet 4.6&quot;]'>Sonnet 4.6</div>
+                                                <div class="automation-model-option" data-ui-stop data-ui-action="selectAutoModel" data-ui-args='[&quot;claude-opus-4-8&quot;,&quot;Opus 4.8&quot;]'>Opus 4.8</div>
+                                                <div class="automation-model-option" data-ui-stop data-ui-action="selectAutoModel" data-ui-args='[&quot;claude-haiku-4-5-20251001&quot;,&quot;Haiku 4.5&quot;]'>Haiku 4.5</div>
                                             </div>
                                         </div>
                                         <input type="hidden" id="autoModel" value="auto">
@@ -1013,9 +1071,9 @@
                             <div class="automation-field">
                                 <label class="automation-label">执行频率</label>
                                 <div class="automation-freq-tabs">
-                                    <button class="automation-freq-tab active" data-freq="daily" onclick="switchAutoFreq('daily')">每天</button>
-                                    <button class="automation-freq-tab" data-freq="interval" onclick="switchAutoFreq('interval')">按间隔</button>
-                                    <button class="automation-freq-tab" data-freq="once" onclick="switchAutoFreq('once')">单次</button>
+                                    <button class="automation-freq-tab active" data-freq="daily" data-ui-action="switchAutoFreq" data-ui-arg="daily">每天</button>
+                                    <button class="automation-freq-tab" data-freq="interval" data-ui-action="switchAutoFreq" data-ui-arg="interval">按间隔</button>
+                                    <button class="automation-freq-tab" data-freq="once" data-ui-action="switchAutoFreq" data-ui-arg="once">单次</button>
                                 </div>
 
                                 <!-- 每天配置 -->
@@ -1064,8 +1122,8 @@
                             </div>
 
                             <div class="automation-modal-actions">
-                                <button class="btn-secondary" onclick="closeAutomationModal()">取消</button>
-                                <button class="btn-primary" onclick="submitAddAutomation()">添加</button>
+                                <button class="btn-secondary" data-ui-action="closeAutomationModal">取消</button>
+                                <button class="btn-primary" data-ui-action="submitAddAutomation">添加</button>
                             </div>
                         </div>
                     </div>
@@ -1075,7 +1133,7 @@
                         <div class="settings-page">
                             <div class="settings-page-header">
                                 <h2>📋 基本信息</h2>
-                                <button class="btn btn-primary btn-sm" onclick="saveProjectSettings()">💾 保存更改</button>
+                                <button class="btn btn-primary btn-sm" data-ui-action="saveProjectSettings">💾 保存更改</button>
                             </div>
                             <div class="settings-card">
                                 <div class="form-group">
@@ -1099,18 +1157,14 @@
                                     </select>
                                 </div>
                                 <div class="form-group">
-                                    <label>运行模式</label>
-                                    <div style="display:flex;flex-direction:column;gap:8px;margin-top:4px;">
-                                        <label style="font-size:13px;cursor:pointer;display:flex;align-items:flex-start;gap:8px;line-height:1.4;">
-                                            <input type="radio" name="settingsProjectMode" value="manual" style="margin-top:3px;">
-                                            <span><strong>手动挡</strong> — 工单/对话可改文件，<em>不</em>自动 git commit / push，也不自动 p4 submit；由你本地提交</span>
-                                        </label>
-                                        <label style="font-size:13px;cursor:pointer;display:flex;align-items:flex-start;gap:8px;line-height:1.4;">
-                                            <input type="radio" name="settingsProjectMode" value="auto" style="margin-top:3px;">
-                                            <span><strong>自动挡</strong> — 工单流转后自动写入并 git commit（默认）</span>
-                                        </label>
-                                    </div>
-                                    <small class="form-hint">混合 Git/P4 或需人工审改时建议用手动挡</small>
+                                    <label for="settingsGitWorkflow">项目 Git 策略</label>
+                                    <select id="settingsGitWorkflow">
+                                        <option value="manual">自行管理 · 只写文件</option>
+                                        <option value="local">本地提交 · 沿用当前分支</option>
+                                        <option value="managed">需求分支流程 · 自动建分支与合并</option>
+                                    </select>
+                                    <label><input type="checkbox" id="settingsGitAutoPush"> 自动推送到配置的远端</label>
+                                    <small id="settingsGitPolicyHint" class="form-hint"></small>
                                 </div>
                                 <div class="form-group">
                                     <label>项目 ID</label>
@@ -1127,7 +1181,7 @@
                             <div class="settings-card" style="margin-top:16px;">
                                 <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:8px;">
                                     <h3 class="settings-card-title" style="margin:0;">🏷 项目特征</h3>
-                                    <button class="btn btn-sm btn-ghost" onclick="saveProjectTraits()">💾 保存特征</button>
+                                    <button class="btn btn-sm btn-ghost" data-ui-action="saveProjectTraits">💾 保存特征</button>
                                 </div>
                                 <p class="settings-description" style="margin-bottom:12px;">
                                     项目的 traits 决定了会按什么 SOP 流程调度 / 注入哪些 Skill / 启用哪些 MCP。
@@ -1137,7 +1191,7 @@
                                 <div style="display:flex; align-items:center; gap:12px; margin-bottom:14px;">
                                     <label style="font-size:13px; color:var(--text-muted);">当前 Preset：</label>
                                     <select id="traitsPresetSelect" class="form-control" style="max-width:260px;"
-                                            onchange="applyPresetToTraits(this.value)">
+                                            data-ui-change="applyPresetToTraits">
                                         <option value="">（无，自由组合）</option>
                                     </select>
                                 </div>
@@ -1158,7 +1212,7 @@
                                     <select id="traitAddVal" class="form-control" style="max-width:200px;">
                                         <option value="">值</option>
                                     </select>
-                                    <button class="btn btn-sm btn-ghost" onclick="addProjectTrait()">+ 添加</button>
+                                    <button class="btn btn-sm btn-ghost" data-ui-action="addProjectTrait">+ 添加</button>
                                     <span style="flex:1;"></span>
                                     <span id="projectTraitsUnknowns" style="font-size:11px; color:var(--warning, #f59e0b);"></span>
                                 </div>
@@ -1177,7 +1231,7 @@
                             <div class="settings-card" id="ueConfigCard" style="margin-top:16px; display:none;">
                                 <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:8px;">
                                     <h3 class="settings-card-title" style="margin:0;">🎮 UE 引擎配置</h3>
-                                    <button class="btn btn-sm btn-ghost" onclick="saveProjectUEConfig()">💾 保存 UE 配置</button>
+                                    <button class="btn btn-sm btn-ghost" data-ui-action="saveProjectUEConfig">💾 保存 UE 配置</button>
                                 </div>
                                 <p class="settings-description" style="margin-bottom:12px;">
                                     持久化本项目的 UE 引擎路径 / .uproject / target / 平台配置。
@@ -1237,7 +1291,7 @@
                                 <div id="remotesList" class="remotes-list">
                                     <span style="color:var(--text-muted);font-size:12px;">加载中...</span>
                                 </div>
-                                <button class="btn btn-sm btn-outline add-remote-toggle" onclick="toggleAddRemote(this)">＋ 添加 Remote</button>
+                                <button class="btn btn-sm btn-outline add-remote-toggle" data-ui-local="openRemote">＋ 添加 Remote</button>
                                 <div class="add-remote-section" id="addRemoteSection" style="display:none;">
                                     <div class="add-remote-field">
                                         <label class="add-remote-sublabel">名称</label>
@@ -1248,23 +1302,23 @@
                                         <input type="text" id="newRemoteUrl" placeholder="https://github.com/org/repo.git">
                                     </div>
                                     <div style="display:flex;gap:6px;margin-top:4px;">
-                                        <button class="btn btn-sm btn-primary" style="flex:1;" onclick="addRemote()">确认添加</button>
-                                        <button class="btn btn-sm" onclick="toggleAddRemote(document.querySelector('.add-remote-toggle'))">取消</button>
+                                        <button class="btn btn-sm btn-primary" style="flex:1;" data-ui-action="addRemote">确认添加</button>
+                                        <button class="btn btn-sm" data-ui-local="cancelRemote">取消</button>
                                     </div>
                                 </div>
                                 <div class="form-group">
                                     <label>本地仓库路径</label>
                                     <div class="input-with-action">
                                         <input type="text" id="settingsRepoPath" readonly disabled>
-                                        <button class="btn btn-sm" onclick="copyToClipboard(document.getElementById('settingsRepoPath').value)" title="复制路径">📋</button>
-                                        <button class="btn btn-sm btn-warning-outline" id="btnEditRepoPath" onclick="startEditRepoPath()" title="修改本地路径">✏️ 修改</button>
+                                        <button class="btn btn-sm" data-ui-local="copyRepoPath" title="复制路径">📋</button>
+                                        <button class="btn btn-sm btn-warning-outline" id="btnEditRepoPath" data-ui-action="startEditRepoPath" title="修改本地路径">✏️ 修改</button>
                                     </div>
                                     <div id="repoPathEditArea" style="display:none; margin-top:8px;">
                                         <div class="warning-banner">⚠️ 此操作会切换 AI 读写代码的本地目录，请确保新路径正确。</div>
                                         <div class="input-with-action" style="margin-top:6px;">
                                             <input type="text" id="settingsRepoPathNew" placeholder="输入新的绝对路径，例: D:/Projects/MyGame">
-                                            <button class="btn btn-sm btn-primary" onclick="saveRepoPath()">保存</button>
-                                            <button class="btn btn-sm" onclick="cancelEditRepoPath()">取消</button>
+                                            <button class="btn btn-sm btn-primary" data-ui-action="saveRepoPath">保存</button>
+                                            <button class="btn btn-sm" data-ui-action="cancelEditRepoPath">取消</button>
                                         </div>
                                         <small id="repoPathHint" class="form-hint"></small>
                                     </div>
@@ -1294,7 +1348,7 @@
                                         <span class="repo-status-value" id="repoFileCount">-</span>
                                     </div>
                                 </div>
-                                <button class="btn btn-sm" onclick="refreshRepoStatus()" style="margin-top:12px;">🔄 刷新状态</button>
+                                <button class="btn btn-sm" data-ui-action="refreshRepoStatus" style="margin-top:12px;">🔄 刷新状态</button>
                             </div>
                             <div class="settings-card">
                                 <h3 class="settings-card-title">🌿 分支管理</h3>
@@ -1312,18 +1366,18 @@
                             <div class="settings-page-header">
                                 <h2>🔧 基础 SOP 模板</h2>
                                 <div class="sop-header-actions">
-                                    <button class="btn btn-sm" id="sopBtnReload" onclick="reloadSOP()">🔄 重载配置</button>
-                                    <button class="btn btn-sm" id="sopBtnEdit" onclick="toggleSOPEditMode()">✏️ 编辑</button>
-                                    <button class="btn btn-sm" id="sopBtnAddStage" onclick="openStageEditorNew()" style="display:none;">+ 新增阶段</button>
-                                    <button class="btn btn-sm" id="sopBtnDiscard" onclick="discardSOPChanges()" style="display:none;">↻ 放弃修改</button>
-                                    <button class="btn btn-sm btn-primary" id="sopBtnSave" onclick="saveSOPConfig()" style="display:none;">💾 保存并重载</button>
+                                    <button class="btn btn-sm" id="sopBtnReload" data-ui-action="reloadSOP">🔄 重载配置</button>
+                                    <button class="btn btn-sm" id="sopBtnEdit" data-ui-action="toggleSOPEditMode">✏️ 编辑</button>
+                                    <button class="btn btn-sm" id="sopBtnAddStage" data-ui-action="openStageEditorNew" style="display:none;">+ 新增阶段</button>
+                                    <button class="btn btn-sm" id="sopBtnDiscard" data-ui-action="discardSOPChanges" style="display:none;">↻ 放弃修改</button>
+                                    <button class="btn btn-sm btn-primary" id="sopBtnSave" data-ui-action="saveSOPConfig" style="display:none;">💾 保存并重载</button>
                                 </div>
                             </div>
                             <!-- 说明横幅 -->
                             <div style="background:var(--bg);border:1px solid var(--border);border-radius:6px;padding:10px 14px;margin-bottom:16px;font-size:12px;color:var(--text-muted);line-height:1.6;">
                                 🔧 <strong style="color:var(--text-secondary);">这是所有项目共用的基础流程骨架</strong>，包含通用阶段和状态转换规则。<br>
                                 实际运行的流程 = 基础模板 + 按项目 Traits 动态注入的 Fragment。<br>
-                                <span style="color:var(--primary-light,#a5b4fc);cursor:pointer;" onclick="if(currentProjectId){switchTab('flow')}else{showToast('请先进入项目','info')}">
+                                <span style="color:var(--primary-light,#a5b4fc);cursor:pointer;" data-ui-local="projectFlow">
                                     → 查看当前项目的完整运行流程
                                 </span>
                             </div>
@@ -1337,7 +1391,7 @@
                         <div class="modal modal-lg">
                             <div class="modal-header">
                                 <h3 id="sopStageModalTitle">编辑阶段</h3>
-                                <button class="btn-icon" onclick="closeModal('sopStageModal')">&times;</button>
+                                <button class="btn-icon" data-ui-action="closeModal" data-ui-arg="sopStageModal">&times;</button>
                             </div>
                             <div class="modal-body">
                                 <div class="form-group">
@@ -1392,8 +1446,8 @@
                                 </div>
                             </div>
                             <div class="modal-footer">
-                                <button class="btn" onclick="closeModal('sopStageModal')">取消</button>
-                                <button class="btn btn-primary" onclick="saveStageFromModal()">确认</button>
+                                <button class="btn" data-ui-action="closeModal" data-ui-arg="sopStageModal">取消</button>
+                                <button class="btn btn-primary" data-ui-action="saveStageFromModal">确认</button>
                             </div>
                         </div>
                     </div>
@@ -1407,7 +1461,7 @@
                             <div class="empty-state" style="padding:32px; text-align:center;">
                                 <div style="font-size:36px; margin-bottom:12px;">🚀</div>
                                 <p style="margin-bottom:8px;">环境管理已合并到「交付 &amp; 环境」主入口</p>
-                                <button class="btn btn-primary" onclick="switchTab('cicd')">前往「交付 &amp; 环境」 →</button>
+                                <button class="btn btn-primary" data-ui-action="switchTab" data-ui-arg="cicd">前往「交付 &amp; 环境」 →</button>
                             </div>
                         </div>
                     </div>
@@ -1421,27 +1475,27 @@
 
                             <!-- 内部 Tab 切换条 -->
                             <div class="inner-tabs" role="tablist">
-                                <button class="inner-tab active" data-inner-tab="agents" onclick="switchAgentConfigTab('agents')">
+                                <button class="inner-tab active" data-inner-tab="agents" data-ui-action="switchAgentConfigTab" data-ui-arg="agents">
                                     🤖 Agent
                                 </button>
-                                <button class="inner-tab" data-inner-tab="mcp" onclick="switchAgentConfigTab('mcp')">
+                                <button class="inner-tab" data-inner-tab="mcp" data-ui-action="switchAgentConfigTab" data-ui-arg="mcp">
                                     🔌 MCP 扩展
                                 </button>
-                                <button class="inner-tab" data-inner-tab="skills" onclick="switchAgentConfigTab('skills')">
+                                <button class="inner-tab" data-inner-tab="skills" data-ui-action="switchAgentConfigTab" data-ui-arg="skills">
                                     🎓 Skills
                                 </button>
-                                <button class="inner-tab" data-inner-tab="commands" onclick="switchAgentConfigTab('commands')">
+                                <button class="inner-tab" data-inner-tab="commands" data-ui-action="switchAgentConfigTab" data-ui-arg="commands">
                                     ⚡ Commands
                                 </button>
-                                <button class="inner-tab" data-inner-tab="rules" onclick="switchAgentConfigTab('rules')">
+                                <button class="inner-tab" data-inner-tab="rules" data-ui-action="switchAgentConfigTab" data-ui-arg="rules">
                                     📋 Rules
                                 </button>
-                                <button class="inner-tab" data-inner-tab="hooks" onclick="switchAgentConfigTab('hooks')">
+                                <button class="inner-tab" data-inner-tab="hooks" data-ui-action="switchAgentConfigTab" data-ui-arg="hooks">
                                     🪝 Hooks
                                 </button>
                                 <!-- ConfigPack 已移到「📦 套件与插件」页 —— 它和 Plugin 同属内容容器，
                                      跟这里的 6 个内容类型（Agent/MCP/Skills/...）不是一个维度 -->
-                                <button class="inner-tab" data-inner-tab="openspec" onclick="switchAgentConfigTab('openspec')">
+                                <button class="inner-tab" data-inner-tab="openspec" data-ui-action="switchAgentConfigTab" data-ui-arg="openspec">
                                     📐 OpenSpec
                                 </button>
                             </div>
@@ -1463,7 +1517,7 @@
                                     </p>
                                     <div style="display:flex; align-items:center; gap:12px;">
                                         <label class="toggle-switch">
-                                            <input type="checkbox" id="agentToolsToggle" aria-label="Agent 工具开关" disabled onchange="toggleAgentTools(this.checked)">
+                                            <input type="checkbox" id="agentToolsToggle" aria-label="Agent 工具开关" disabled data-ui-change="toggleAgentTools">
                                             <span class="toggle-slider"></span>
                                         </label>
                                         <span id="agentToolsLabel" aria-live="polite" style="font-size:13px; color:var(--text-muted);">正在读取…</span>
@@ -1480,7 +1534,7 @@
                                     </p>
                                     <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:12px;">
                                         <h3 class="settings-card-title" style="margin:0;">已配置的 MCP Server</h3>
-                                        <button class="btn btn-sm btn-ghost" onclick="loadMCPStatus()">🔄 刷新</button>
+                                        <button class="btn btn-sm btn-ghost" data-ui-action="loadMCPStatus">🔄 刷新</button>
                                     </div>
                                     <div id="mcpServerList"><div class="empty-state-sm">加载中...</div></div>
                                 </div>
@@ -1493,8 +1547,8 @@
                                     <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:4px;">
                                         <h3 class="settings-card-title" style="margin:0;">系统 Skills（按需加载）</h3>
                                         <div style="display:flex;gap:6px;">
-                                            <button class="btn btn-sm btn-primary" onclick="showProjectSkillMarketplace()">🛒 市场</button>
-                                            <button class="btn btn-sm btn-ghost" onclick="loadProjectSkills()">🔄 刷新</button>
+                                            <button class="btn btn-sm btn-primary" data-ui-action="showProjectSkillMarketplace">🛒 市场</button>
+                                            <button class="btn btn-sm btn-ghost" data-ui-action="loadProjectSkills">🔄 刷新</button>
                                         </div>
                                     </div>
                                     <p class="settings-description" style="margin-bottom:12px;">
@@ -1511,7 +1565,7 @@
                                     <div id="customSkillsList" style="margin-bottom:12px;"></div>
                                     <label class="btn btn-sm btn-secondary" style="cursor:pointer;">
                                         ＋ 上传自定义 Skill (.md)
-                                        <input type="file" accept=".md" style="display:none;" onchange="uploadCustomSkill(this)">
+                                        <input type="file" accept=".md" style="display:none;" data-ui-change="uploadCustomSkill">
                                     </label>
                                 </div>
                             </div>
@@ -1523,7 +1577,7 @@
                                 <div class="settings-card">
                                     <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:4px;">
                                         <h3 class="settings-card-title" style="margin:0;">Commands</h3>
-                                        <button class="btn btn-sm btn-ghost" onclick="loadProjectCommands()">🔄 刷新</button>
+                                        <button class="btn btn-sm btn-ghost" data-ui-action="loadProjectCommands">🔄 刷新</button>
                                     </div>
                                     <p class="settings-description" style="margin-bottom:12px;">
                                         内置系统命令 + 项目 .claude/commands/ + 已安装 ConfigPack 提供的命令。
@@ -1537,7 +1591,7 @@
                                 <div class="settings-card">
                                     <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:4px;">
                                         <h3 class="settings-card-title" style="margin:0;">Rules</h3>
-                                        <button class="btn btn-sm btn-ghost" onclick="loadProjectRules()">🔄 刷新</button>
+                                        <button class="btn btn-sm btn-ghost" data-ui-action="loadProjectRules">🔄 刷新</button>
                                     </div>
                                     <p class="settings-description" style="margin-bottom:12px;">
                                         内置规则 + 项目 .claude/rules/ + 已安装 ConfigPack 提供的规则。
@@ -1551,7 +1605,7 @@
                                 <div class="settings-card">
                                     <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:4px;">
                                         <h3 class="settings-card-title" style="margin:0;">Hooks</h3>
-                                        <button class="btn btn-sm btn-ghost" onclick="loadProjectHooks()">🔄 刷新</button>
+                                        <button class="btn btn-sm btn-ghost" data-ui-action="loadProjectHooks">🔄 刷新</button>
                                     </div>
                                     <p class="settings-description" style="margin-bottom:12px;">
                                         内置（~/.claude/settings.json）+ 项目（.claude/.codebuddy/settings.json）+ ConfigPack 提供的 Hook 配置。
@@ -1568,7 +1622,7 @@
                                 <div class="settings-card" id="openspecDashboardCard" style="margin-bottom:12px;">
                                     <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;">
                                         <h3 class="settings-card-title" style="margin:0;">📊 三层覆盖率</h3>
-                                        <button class="btn btn-sm btn-ghost" onclick="loadOpenSpecDashboard()">🔄</button>
+                                        <button class="btn btn-sm btn-ghost" data-ui-action="loadOpenSpecDashboard">🔄</button>
                                     </div>
                                     <div id="openspecDashboardContent" style="font-size:12px;color:var(--text-muted);">加载中…</div>
                                 </div>
@@ -1576,7 +1630,7 @@
                                 <div class="settings-card" id="openspecInstalledCard" style="display:none;">
                                     <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:4px;">
                                         <h3 class="settings-card-title" style="margin:0;">📐 已安装的 OpenSpec 内容</h3>
-                                        <button class="btn btn-sm btn-ghost" onclick="loadOpenSpecStatus()">🔄 刷新</button>
+                                        <button class="btn btn-sm btn-ghost" data-ui-action="loadOpenSpecStatus">🔄 刷新</button>
                                     </div>
                                     <p class="settings-description" style="margin-bottom:12px;">
                                         OpenSpec 初始化后提供的 Skills 与 Commands 已标注「来源：OpenSpec」显示在各面板中。
@@ -1588,7 +1642,7 @@
                                 <div class="settings-card" style="margin-top:0;" id="openspecActionsCard">
                                     <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:4px;">
                                         <h3 class="settings-card-title" style="margin:0;">📐 OpenSpec</h3>
-                                        <button class="btn btn-sm btn-ghost" onclick="loadOpenSpecStatus()">🔄 刷新</button>
+                                        <button class="btn btn-sm btn-ghost" data-ui-action="loadOpenSpecStatus">🔄 刷新</button>
                                     </div>
                                     <p class="settings-description" style="margin-bottom:12px;">
                                         OpenSpec 为项目提供接口规范与技术文档能力，通过 npm 全局安装后在项目中初始化使用。
@@ -1606,10 +1660,10 @@
                                             通过 npm 全局安装 openspec CLI 工具。安装过也可以重新运行以更新到最新版本。
                                         </p>
                                         <div style="display:flex;gap:8px;flex-wrap:wrap;">
-                                            <button class="btn btn-sm btn-primary" onclick="runOpenSpecCmd('install_en')" id="openspecInstallEnBtn">
+                                            <button class="btn btn-sm btn-primary" data-ui-action="runOpenSpecCmd" data-ui-arg="install_en" id="openspecInstallEnBtn">
                                                 🌐 安装（英文版）
                                             </button>
-                                            <button class="btn btn-sm btn-secondary" onclick="runOpenSpecCmd('install_cn')" id="openspecInstallCnBtn">
+                                            <button class="btn btn-sm btn-secondary" data-ui-action="runOpenSpecCmd" data-ui-arg="install_cn" id="openspecInstallCnBtn">
                                                 🇨🇳 安装（中文版）
                                             </button>
                                         </div>
@@ -1630,10 +1684,10 @@
                                             ℹ️ 初始化过程有交互选择 harness，ADS 将自动确认默认配置（<b>Claude Code + CodeBuddy</b>）。
                                         </div>
                                         <div style="display:flex;gap:8px;flex-wrap:wrap;">
-                                            <button class="btn btn-sm btn-primary" onclick="runOpenSpecCmd('init_en')" id="openspecInitEnBtn">
+                                            <button class="btn btn-sm btn-primary" data-ui-action="runOpenSpecCmd" data-ui-arg="init_en" id="openspecInitEnBtn">
                                                 🌐 初始化（英文版）
                                             </button>
-                                            <button class="btn btn-sm btn-secondary" onclick="runOpenSpecCmd('init_cn')" id="openspecInitCnBtn">
+                                            <button class="btn btn-sm btn-secondary" data-ui-action="runOpenSpecCmd" data-ui-arg="init_cn" id="openspecInitCnBtn">
                                                 🇨🇳 初始化（中文版）
                                             </button>
                                         </div>
@@ -1648,7 +1702,7 @@
                                 <div class="settings-card" id="openspecConsoleCard" style="margin-top:16px;display:none;">
                                     <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;">
                                         <h3 class="settings-card-title" style="margin:0;">控制台输出</h3>
-                                        <button class="btn btn-xs btn-ghost" onclick="clearOpenSpecConsole()">清空</button>
+                                        <button class="btn btn-xs btn-ghost" data-ui-action="clearOpenSpecConsole">清空</button>
                                     </div>
                                     <pre id="openspecConsole" style="
                                         background:var(--bg-tertiary,#1e1e1e);
@@ -1687,13 +1741,13 @@
                             </div>
 
                             <div class="inner-tabs" role="tablist">
-                                <button class="inner-tab active" data-inner-tab="packs" onclick="switchBundleTab('packs')">
+                                <button class="inner-tab active" data-inner-tab="packs" data-ui-action="switchBundleTab" data-ui-arg="packs">
                                     📦 ConfigPack<span class="bundle-tab-count" id="bundleCountPacks"></span>
                                 </button>
-                                <button class="inner-tab" data-inner-tab="ads" onclick="switchBundleTab('ads')">
+                                <button class="inner-tab" data-inner-tab="ads" data-ui-action="switchBundleTab" data-ui-arg="ads">
                                     ⚙️ ADS 套件<span class="bundle-tab-count" id="bundleCountAds"></span>
                                 </button>
-                                <button class="inner-tab" data-inner-tab="plugins" onclick="switchBundleTab('plugins')">
+                                <button class="inner-tab" data-inner-tab="plugins" data-ui-action="switchBundleTab" data-ui-arg="plugins">
                                     🧩 Plugin<span class="bundle-tab-count" id="bundleCountPlugins"></span>
                                 </button>
                             </div>
@@ -1706,7 +1760,7 @@
                                             已安装 ConfigPack（项目级）
                                             <span class="bundle-scope-badge bundle-scope-project">项目级 · 可装可卸</span>
                                         </h3>
-                                        <button class="btn btn-sm btn-ghost" onclick="loadProjectPacks()">🔄 刷新</button>
+                                        <button class="btn btn-sm btn-ghost" data-ui-action="loadProjectPacks">🔄 刷新</button>
                                     </div>
                                     <p class="settings-description" style="margin-bottom:12px;">
                                         项目级安装写入当前项目 <code>.{cli}/packs/&lt;pack&gt;/</code>，只对该项目生效。
@@ -1721,7 +1775,7 @@
                                             用户级安装
                                             <span class="bundle-scope-badge bundle-scope-process">跨项目 · 多 CLI</span>
                                         </h3>
-                                        <button class="btn btn-sm btn-ghost" onclick="loadUserPacks()">🔄 刷新</button>
+                                        <button class="btn btn-sm btn-ghost" data-ui-action="loadUserPacks">🔄 刷新</button>
                                     </div>
                                     <p class="settings-description" style="margin-bottom:12px;">
                                         写入用户主目录的 <code>~/.claude/</code>、<code>~/.codebuddy/</code>、<code>~/.cursor/</code>、<code>~/.workbuddy/</code>
@@ -1735,7 +1789,7 @@
                                     <h3 class="settings-card-title" style="margin-bottom:8px;">安装更多 Pack</h3>
                                     <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin-bottom:10px; padding:8px 10px; border:1px solid var(--border-color); border-radius:8px;">
                                         <label for="packInstallScope" style="font-size:12px; font-weight:600; white-space:nowrap;">安装范围</label>
-                                        <select id="packInstallScope" class="form-select" style="font-size:12px; padding:4px 8px; max-width:280px;" onchange="onPackScopeChange()">
+                                        <select id="packInstallScope" class="form-select" style="font-size:12px; padding:4px 8px; max-width:280px;" data-ui-change="onPackScopeChange">
                                             <option value="project">当前项目（项目级，只对该项目生效）</option>
                                             <option value="user">用户目录（跨项目 · 4 个 CLI 通用）</option>
                                         </select>
@@ -1755,7 +1809,7 @@
                                             ADS 成套插件
                                             <span class="bundle-scope-badge bundle-scope-process">进程级 · trait 启用</span>
                                         </h3>
-                                        <button class="btn btn-sm btn-ghost" onclick="loadAdsPluginList()">🔄 刷新</button>
+                                        <button class="btn btn-sm btn-ghost" data-ui-action="loadAdsPluginList">🔄 刷新</button>
                                     </div>
                                     <p class="settings-description" style="margin-bottom:12px;">
                                         领域 Action 套件放在 <code>backend/plugins/</code>，由注册表加载。
@@ -1778,10 +1832,10 @@
                                         <div style="display:flex;gap:6px;align-items:center;">
                                             <label style="font-size:11px;color:var(--text-muted);display:flex;align-items:center;gap:4px;cursor:pointer;"
                                                    title="市场目录是整仓克隆下来的，里面绝大多数插件你并没有安装">
-                                                <input type="checkbox" id="bundlePluginShowAll" onchange="loadPluginList()">
+                                                <input type="checkbox" id="bundlePluginShowAll" data-ui-change="loadPluginList">
                                                 含市场里未安装的
                                             </label>
-                                            <button class="btn btn-sm btn-ghost" onclick="loadPluginList()">🔄 刷新</button>
+                                            <button class="btn btn-sm btn-ghost" data-ui-action="loadPluginList">🔄 刷新</button>
                                         </div>
                                     </div>
                                     <p class="settings-description" style="margin-bottom:12px;">
@@ -1812,7 +1866,7 @@
                             <div class="settings-card">
                                 <div class="settings-card-title-row">
                                     <h3 class="settings-card-title">🔍 FTS 索引</h3>
-                                    <button class="btn btn-xs btn-outline" onclick="loadKnowledgeIndexBrowser()" title="刷新">🔄</button>
+                                    <button class="btn btn-xs btn-outline" data-ui-action="loadKnowledgeIndexBrowser" title="刷新">🔄</button>
                                 </div>
                                 <p class="settings-description" style="margin-bottom:10px;">
                                     查看已写入 SQLite FTS5 的文档条目，可按范围筛选并用全文搜索验证命中效果。
@@ -1821,19 +1875,19 @@
                                 <div class="kb-index-toolbar">
                                     <input type="text" id="kbIndexSearch" class="kb-index-search"
                                            placeholder="全文搜索索引… 如 知识库 / FTS / v0.19"
-                                           onkeydown="if(event.key==='Enter')loadKnowledgeIndexBrowser({resetOffset:true})">
-                                    <select id="kbIndexScope" class="kb-index-scope" onchange="loadKnowledgeIndexBrowser({resetOffset:true})">
+                                           data-ui-keydown="submitKnowledgeSearch">
+                                    <select id="kbIndexScope" class="kb-index-scope" data-ui-change="searchKnowledgeList">
                                         <option value="all">全部范围</option>
                                         <option value="system">系统 (docs/dev-notes)</option>
                                         <option value="global">全局文档</option>
                                         <option value="project">项目文档</option>
                                     </select>
-                                    <select id="kbIndexSort" class="kb-index-scope" title="排序" onchange="loadKnowledgeIndexBrowser({resetOffset:true})">
+                                    <select id="kbIndexSort" class="kb-index-scope" title="排序" data-ui-change="searchKnowledgeList">
                                         <option value="updated">按更新时间</option>
                                         <option value="hits">按命中次数</option>
                                         <option value="rank">按相关度</option>
                                     </select>
-                                    <button class="btn btn-sm btn-primary" onclick="loadKnowledgeIndexBrowser({resetOffset:true})">搜索</button>
+                                    <button class="btn btn-sm btn-primary" data-ui-local="searchKnowledge">搜索</button>
                                 </div>
                                 <div id="kbIndexList" class="kb-index-list"><div class="empty-state-sm">加载中...</div></div>
                                 <div id="kbIndexPager" class="kb-index-pager"></div>
@@ -1856,7 +1910,7 @@
                                         <h3 class="settings-card-title">🌐 全局知识库</h3>
                                         <p class="settings-description" style="margin-top:2px;">所有项目共享，适合放编码规范、技术栈说明、安全规则等。（上限 2000 字符/次注入）</p>
                                     </div>
-                                    <button class="btn btn-sm btn-primary" onclick="showKnowledgeEditor('global', null)">+ 新建文档</button>
+                                    <button class="btn btn-sm btn-primary" data-ui-action="showKnowledgeEditor" data-ui-args='[&quot;global&quot;,null]'>+ 新建文档</button>
                                 </div>
                                 <div id="globalDocsList"><div class="empty-state-sm">加载中...</div></div>
                             </div>
@@ -1875,14 +1929,14 @@
                                         <input type="text" id="newScanPath" placeholder="相对仓库根目录，如 Docs">
                                     </div>
                                     <div style="display:flex;gap:6px;margin-top:4px;">
-                                        <button class="btn btn-sm btn-primary" style="flex:1;" onclick="addScanPath()">确认添加</button>
-                                        <button class="btn btn-sm" onclick="toggleAddScanPath(false)">取消</button>
+                                        <button class="btn btn-sm btn-primary" style="flex:1;" data-ui-action="addScanPath">确认添加</button>
+                                        <button class="btn btn-sm" data-ui-action="toggleAddScanPath" data-ui-args='[false]'>取消</button>
                                     </div>
                                 </div>
-                                <button class="btn btn-sm btn-outline add-remote-toggle" style="margin-top:8px;" onclick="toggleAddScanPath(true)">＋ 添加路径</button>
+                                <button class="btn btn-sm btn-outline add-remote-toggle" style="margin-top:8px;" data-ui-action="toggleAddScanPath" data-ui-args='[true]'>＋ 添加路径</button>
                                 <div style="margin-top:10px;display:flex;gap:8px;align-items:center;">
-                                    <button class="btn btn-sm btn-primary" onclick="syncKnowledge()">🔄 立即同步</button>
-                                    <button class="btn btn-xs btn-outline" onclick="previewSync()">预览文件</button>
+                                    <button class="btn btn-sm btn-primary" data-ui-action="syncKnowledge">🔄 立即同步</button>
+                                    <button class="btn btn-xs btn-outline" data-ui-action="previewSync">预览文件</button>
                                 </div>
                             </div>
 
@@ -1893,7 +1947,7 @@
                                         <h3 class="settings-card-title">📁 项目知识库</h3>
                                         <p class="settings-description" style="margin-top:2px;">仅当前项目使用，适合放接口文档、业务规则、数据库设计等。（上限 3000 字符/次注入）</p>
                                     </div>
-                                    <button class="btn btn-sm btn-primary" onclick="showKnowledgeEditor('project', currentProjectId)">+ 新建文档</button>
+                                    <button class="btn btn-sm btn-primary" data-ui-local="editProjectKnowledge">+ 新建文档</button>
                                 </div>
                                 <div id="projectDocsList"><div class="empty-state-sm">加载中...</div></div>
                             </div>
@@ -1909,8 +1963,8 @@
                             </div>
                             <div class="settings-card">
                                 <div style="display:flex; gap:8px; margin-bottom:12px; flex-wrap:wrap;">
-                                    <input type="text" id="assetSearchQ" placeholder="搜索名称/标签..." style="flex:1; min-width:160px; padding:6px 10px; background:var(--bg); border:1px solid var(--border); border-radius:var(--radius-sm); color:var(--text);" oninput="searchArtAssets()">
-                                    <select id="assetTypeFilter" onchange="searchArtAssets()" style="padding:6px 8px; background:var(--bg); border:1px solid var(--border); border-radius:var(--radius-sm); color:var(--text);">
+                                    <input type="text" id="assetSearchQ" placeholder="搜索名称/标签..." style="flex:1; min-width:160px; padding:6px 10px; background:var(--bg); border:1px solid var(--border); border-radius:var(--radius-sm); color:var(--text);" data-ui-input="searchArtAssets">
+                                    <select id="assetTypeFilter" data-ui-change="searchArtAssets" style="padding:6px 8px; background:var(--bg); border:1px solid var(--border); border-radius:var(--radius-sm); color:var(--text);">
                                         <option value="">全部类型</option>
                                         <option value="icon">图标</option>
                                         <option value="illustration">插画</option>
@@ -1920,7 +1974,7 @@
                                         <option value="animation">动画</option>
                                         <option value="audio">音频</option>
                                     </select>
-                                    <select id="assetSourceFilter" onchange="searchArtAssets()" style="padding:6px 8px; background:var(--bg); border:1px solid var(--border); border-radius:var(--radius-sm); color:var(--text);">
+                                    <select id="assetSourceFilter" data-ui-change="searchArtAssets" style="padding:6px 8px; background:var(--bg); border:1px solid var(--border); border-radius:var(--radius-sm); color:var(--text);">
                                         <option value="">全部来源</option>
                                         <option value="iconify">Iconify</option>
                                         <option value="kenney">Kenney</option>
@@ -1950,14 +2004,14 @@
                                             <strong>归档项目</strong>
                                             <p>项目将被归档，不再接受新需求。可以后续恢复。</p>
                                         </div>
-                                        <button class="btn btn-danger-outline btn-sm" onclick="archiveProject()">归档项目</button>
+                                        <button class="btn btn-danger-outline btn-sm" data-ui-action="archiveProject">归档项目</button>
                                     </div>
                                     <div class="danger-action-item">
                                         <div>
                                             <strong>删除项目</strong>
                                             <p>永久删除项目及所有关联的需求、工单、日志数据。此操作不可恢复。</p>
                                         </div>
-                                        <button class="btn btn-danger btn-sm" onclick="deleteProject()">删除项目</button>
+                                        <button class="btn btn-danger btn-sm" data-ui-action="deleteProject">删除项目</button>
                                     </div>
                                 </div>
                             </div>
@@ -1976,15 +2030,15 @@
                         </div>
                         <div class="log-panel-actions">
                             <input id="logSearchInput" type="text" placeholder="搜索日志…"
-                                   oninput="filterLogPanel()"
+                                   data-ui-input="filterLogPanel"
                                    class="log-search-input" title="关键词过滤（支持 tool: agent: error:）">
-                            <select id="logLevelFilter" onchange="filterLogPanel()" title="日志级别">
+                            <select id="logLevelFilter" data-ui-change="filterLogPanel" title="日志级别">
                                 <option value="">全部级别</option>
                                 <option value="info">INFO</option>
                                 <option value="warn">WARN</option>
                                 <option value="error">ERROR</option>
                             </select>
-                            <select id="logAgentFilter" onchange="filterLogPanel()" title="Agent 筛选">
+                            <select id="logAgentFilter" data-ui-change="filterLogPanel" title="Agent 筛选">
                                 <option value="">全部 Agent</option>
                                 <option value="ChatAssistant">💬 ChatAssistant</option>
                                 <option value="ProductAgent">ProductAgent</option>
@@ -1996,9 +2050,9 @@
                                 <option value="Orchestrator">Orchestrator</option>
                                 <option value="CI/CD">CI/CD</option>
                             </select>
-                            <button class="btn-icon log-panel-btn" onclick="clearLogPanel()" title="清空日志">🗑️</button>
-                            <button class="btn-icon log-panel-btn" onclick="toggleAutoScroll()" id="autoScrollBtn" title="自动滚动">⬇️</button>
-                            <button class="btn-icon log-panel-btn" onclick="toggleLogPanel()" id="logPanelToggle" title="展开/收起">▼</button>
+                            <button class="btn-icon log-panel-btn" data-ui-action="clearLogPanel" title="清空日志">🗑️</button>
+                            <button class="btn-icon log-panel-btn" data-ui-action="toggleAutoScroll" id="autoScrollBtn" title="自动滚动">⬇️</button>
+                            <button class="btn-icon log-panel-btn" data-ui-action="toggleLogPanel" id="logPanelToggle" title="展开/收起">▼</button>
                         </div>
                     </div>
                     <div class="log-panel-body" id="logPanelBody">
@@ -2015,16 +2069,16 @@
                     <div class="rw-toolbar" id="rwToolbar">
                         <div class="rw-tabs" role="tablist">
                             <button type="button" class="rw-tab active" role="tab" id="rwTabTicket"
-                                    data-rw-tab="ticket" onclick="adsShell.setRightTab('ticket')">工单</button>
+                                    data-rw-tab="ticket" data-ui-local="rightTab" data-ui-arg="ticket">工单</button>
                             <button type="button" class="rw-tab" role="tab" id="rwTabChat"
-                                    data-rw-tab="chat" onclick="adsShell.setRightTab('chat')">对话</button>
+                                    data-rw-tab="chat" data-ui-local="rightTab" data-ui-arg="chat">对话</button>
                         </div>
                         <div class="rw-toolbar-actions">
                             <button type="button" class="btn-icon rw-tool-btn" id="rwSplitBtn"
-                                    onclick="adsShell.toggleRightSplit()" title="一键分屏：工单 | 对话">⊞</button>
+                                    data-ui-local="rightSplit" title="一键分屏：工单 | 对话">⊞</button>
                             <!-- 和 mainWsRightToggle 是同一个开关的两个位置：面板开着时显示这个 -->
                             <button type="button" class="btn-icon rw-tool-btn ws-right-toggle" id="rwToggleBtn"
-                                    onclick="adsShell.toggleRight()" title="隐藏右侧面板"
+                                    data-ui-local="toggleRight" title="隐藏右侧面板"
                                     aria-label="隐藏右侧面板" aria-expanded="true">
                                 <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
                                     <rect x="1.1" y="2.6" width="13.8" height="10.8" rx="1.6"
@@ -2041,6 +2095,9 @@
                         <div class="rw-pane" id="rwChatPane" data-pane="chat"></div>
                     </div>
                 </aside>
+                <div class="side-panel-resizer rw-width-resizer" id="rwWidthResizer"
+                     role="separator" aria-label="调整右侧工作台宽度" aria-orientation="vertical"
+                     aria-controls="rightWorkbench" tabindex="0" title="拖拽调整右侧工作台宽度"></div>
 
             </div>
         </section>
@@ -2048,27 +2105,36 @@
 
     <!-- ==================== 全局聊天面板（列表页 fixed；项目页挂入右侧工作台） ==================== -->
     <div class="chat-panel" id="chatPanel">
-        <div class="chat-panel-resize" id="chatPanelResize"></div>
+        <div class="side-panel-resizer chat-panel-resize" id="chatPanelResize"
+             role="separator" aria-label="调整 AI 助手宽度" aria-orientation="vertical"
+             aria-controls="chatPanel" tabindex="0" title="拖拽调整 AI 助手宽度"></div>
         <div class="chat-panel-header">
-            <div class="chat-panel-title" id="chatPanelTitleArea" onclick="toggleProjectSwitcher()" style="cursor:default;">
+            <div class="chat-panel-title" id="chatPanelTitleArea" data-ui-action="toggleProjectSwitcher" style="cursor:default;">
                 <span class="chat-panel-icon" id="chatPanelIcon" title="AI 助手模型配置"
-                      onclick="event.stopPropagation();showAgentLlmConfigModal('ChatAssistant')"
+                      data-ui-local="assistantModel"
                       style="cursor:pointer;">💬</span>
                 <span id="chatPanelTitle">AI 助手</span>
                 <span id="chatPanelSessionTitle" style="display:none;" title=""></span>
                 <span id="chatPanelSwitchArrow" style="display:none;font-size:10px;margin-left:4px;opacity:.6;">▾</span>
             </div>
             <div class="chat-panel-actions">
-                <button class="btn-icon chat-panel-btn" id="chatModeBtn" onclick="toggleChatMode()" title="切换模式">
+                <button class="btn-icon chat-panel-btn" id="chatModeBtn" data-ui-action="toggleChatMode" title="切换模式">
                     🔄
                 </button>
-                <button class="btn-icon chat-panel-btn" onclick="onNewChatClick()" title="新建" id="newChatBtn">＋</button>
-                <button class="btn-icon chat-panel-btn" onclick="toggleMemoryPanel()" title="记忆管理" id="chatMemoryBtn">🧠</button>
-                <button class="btn-icon chat-panel-btn" onclick="toggleSessionMaterials()" title="本会话素材" id="chatMaterialsBtn">🖼<span id="chatMaterialsBadge" class="chat-sm-badge" style="display:none;">0</span></button>
-                <button class="btn-icon chat-panel-btn" onclick="toggleChatHistory()" title="历史对话" id="chatHistoryBtn">🕐</button>
-                <button class="btn-icon chat-panel-btn" id="chatSplitBtn" onclick="addChatSplitPane()" title="新增分屏" style="display:none;">⊞</button>
-                <button class="btn-icon chat-panel-btn" id="chatFullscreenBtn" onclick="toggleChatFullscreen()" title="全屏">⛶</button>
-                <button class="btn-icon chat-panel-btn" id="chatPanelCloseBtn" onclick="toggleChatPanel()" title="收起面板">✕</button>
+                <button class="btn-icon chat-panel-btn" data-ui-action="onNewChatClick" title="新建" id="newChatBtn">＋</button>
+                <button class="btn-icon chat-panel-btn" data-ui-action="toggleMemoryPanel" title="记忆管理" id="chatMemoryBtn">🧠</button>
+                <button class="btn-icon chat-panel-btn" data-ui-action="toggleSessionMaterials" title="本会话素材" id="chatMaterialsBtn">🖼<span id="chatMaterialsBadge" class="chat-sm-badge" style="display:none;">0</span></button>
+                <button class="btn-icon chat-panel-btn" data-ui-action="toggleChatHistory" title="历史对话" id="chatHistoryBtn">🕐</button>
+                <button type="button" class="btn-icon chat-panel-btn" id="chatSessionInfoBtn"
+                        data-ui-action="toggleChatSessionInfo" aria-label="会话信息" title="会话信息"
+                        aria-expanded="false" aria-controls="chatSessionInfo">
+                    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" aria-hidden="true">
+                        <circle cx="8" cy="8" r="6"></circle><path d="M8 7v4" stroke-linecap="round"></path><circle cx="8" cy="5" r=".65" fill="currentColor" stroke="none"></circle>
+                    </svg>
+                </button>
+                <button class="btn-icon chat-panel-btn" id="chatSplitBtn" data-ui-action="addChatSplitPane" title="新增分屏" style="display:none;">⊞</button>
+                <button class="btn-icon chat-panel-btn" id="chatFullscreenBtn" data-ui-action="toggleChatFullscreen" title="全屏">⛶</button>
+                <button class="btn-icon chat-panel-btn" id="chatPanelCloseBtn" data-ui-action="toggleChatPanel" title="收起面板">✕</button>
             </div>
             <div id="chatHeaderProjectLabel" style="
                 position:absolute; left:50%; transform:translateX(-50%);
@@ -2076,6 +2142,24 @@
                 white-space:nowrap; pointer-events:none; display:none;
             "></div>
         </div>
+        <aside id="chatSessionInfo" aria-labelledby="chatSessionInfoTitle" hidden>
+            <header class="chat-info-header">
+                <h2 id="chatSessionInfoTitle">会话信息</h2>
+                <div class="chat-info-actions">
+                    <button type="button" class="btn-icon" data-ui-action="reloadChatSessionInfo" aria-label="刷新会话信息" title="刷新">↻</button>
+                    <button type="button" class="btn-icon" id="chatSessionInfoClose" data-ui-action="dismissChatSessionInfo" aria-label="关闭会话信息" title="关闭">×</button>
+                </div>
+            </header>
+            <div class="chat-info-scroll">
+                <p id="chatSessionInfoStatus" class="chat-info-note" role="status"></p>
+                <div id="chatSessionInfoSections" hidden>
+                    <details open><summary>环境 <span id="chatInfoScope" class="chat-info-caption"></span></summary><div id="chatInfoEnvironment"></div></details>
+                    <details open><summary>多模态任务 <span id="chatInfoMediaCount" class="chat-info-caption"></span></summary><div id="chatInfoMedia"></div></details>
+                    <details open><summary>上下文</summary><div id="chatInfoContext"></div></details>
+                    <details open><summary>Token</summary><div id="chatInfoTokens"></div></details>
+                </div>
+            </div>
+        </aside>
         <!-- 记忆管理面板 -->
         <div id="memoryPanel" class="chat-history-panel" style="display:none;">
             <div class="chat-history-panel-header">
@@ -2083,23 +2167,23 @@
                 <div style="display:flex;gap:6px;align-items:center;">
                     <input id="memorySearchInput" type="text" placeholder="搜索记忆…"
                         style="font-size:12px;padding:3px 8px;background:var(--bg);border:1px solid var(--border);border-radius:6px;color:var(--text);width:140px;"
-                        oninput="loadMemoryPanel(this.value)">
-                    <button class="btn-icon" onclick="toggleMemoryPanel()" title="关闭">✕</button>
+                        data-ui-input="loadMemoryPanel">
+                    <button class="btn-icon" data-ui-action="toggleMemoryPanel" title="关闭">✕</button>
                 </div>
             </div>
             <div style="padding:6px 10px;display:flex;gap:6px;flex-wrap:wrap;">
-                <button class="btn btn-xs" onclick="loadMemoryPanel('','all')" id="memFilterAll" style="background:var(--primary);color:#fff;">全部</button>
-                <button class="btn btn-xs" onclick="loadMemoryPanel('','user_profile')" id="memFilterUser">👤 用户</button>
-                <button class="btn btn-xs" onclick="loadMemoryPanel('','behavior_feedback')" id="memFilterFeedback">💬 反馈</button>
-                <button class="btn btn-xs" onclick="loadMemoryPanel('','project_context')" id="memFilterProject">📁 项目</button>
-                <button class="btn btn-xs" onclick="loadMemoryPanel('','external_ref')" id="memFilterExternal">🔗 外部</button>
+                <button class="btn btn-xs" data-ui-action="loadMemoryPanel" data-ui-args='[&quot;&quot;,&quot;all&quot;]' id="memFilterAll" style="background:var(--primary);color:#fff;">全部</button>
+                <button class="btn btn-xs" data-ui-action="loadMemoryPanel" data-ui-args='[&quot;&quot;,&quot;user_profile&quot;]' id="memFilterUser">👤 用户</button>
+                <button class="btn btn-xs" data-ui-action="loadMemoryPanel" data-ui-args='[&quot;&quot;,&quot;behavior_feedback&quot;]' id="memFilterFeedback">💬 反馈</button>
+                <button class="btn btn-xs" data-ui-action="loadMemoryPanel" data-ui-args='[&quot;&quot;,&quot;project_context&quot;]' id="memFilterProject">📁 项目</button>
+                <button class="btn btn-xs" data-ui-action="loadMemoryPanel" data-ui-args='[&quot;&quot;,&quot;external_ref&quot;]' id="memFilterExternal">🔗 外部</button>
             </div>
             <div id="memoryPanelList" style="overflow-y:auto;flex:1;padding:0 8px 8px;"></div>
         </div>
         <div id="sessionMaterialsPanel" class="chat-history-panel" style="display:none;">
             <div class="chat-history-panel-header">
                 <span style="font-weight:600;font-size:13px;">本会话素材</span>
-                <button class="btn-icon" onclick="toggleSessionMaterials()" title="关闭">✕</button>
+                <button class="btn-icon" data-ui-action="toggleSessionMaterials" title="关闭">✕</button>
             </div>
             <div id="sessionMaterialsList" class="sm-list"></div>
         </div>
@@ -2108,20 +2192,20 @@
             <div class="chat-history-panel-header">
                 <span>历史对话</span>
                 <div style="display:flex;gap:6px;align-items:center;">
-                    <button class="btn-sm" onclick="deleteAllChatSessions()" style="font-size:11px;color:var(--text-muted);">清空全部</button>
-                    <button class="btn-icon chat-panel-btn" onclick="toggleChatHistory()" title="关闭" style="font-size:14px;">✕</button>
+                    <button class="btn-sm" data-ui-action="deleteAllChatSessions" style="font-size:11px;color:var(--text-muted);">清空全部</button>
+                    <button class="btn-icon chat-panel-btn" data-ui-action="toggleChatHistory" title="关闭" style="font-size:14px;">✕</button>
                 </div>
             </div>
             <div id="chatHistoryList" class="chat-history-list"></div>
         </div>
         <div class="chat-panel-mode-bar" id="chatModeBar">
-            <button class="chat-mode-tab active" id="chatModeGlobal" onclick="setChatMode('global')">
+            <button class="chat-mode-tab active" id="chatModeGlobal" data-ui-action="setChatMode" data-ui-arg="global">
                 💬 AI助手
             </button>
-            <button class="chat-mode-tab" id="chatModeJob" onclick="setChatMode('job')">
+            <button class="chat-mode-tab" id="chatModeJob" data-ui-action="setChatMode" data-ui-arg="job">
                 🔧 工单
             </button>
-            <button class="chat-mode-tab" id="chatModeGroup" onclick="setChatMode('group')">
+            <button class="chat-mode-tab" id="chatModeGroup" data-ui-action="setChatMode" data-ui-arg="group">
                 👥 群聊
             </button>
         </div>
@@ -2151,24 +2235,24 @@
                             padding:8px 12px 0 12px;border-bottom:1px solid var(--border);flex-shrink:0;">
                     <span style="font-size:12px;font-weight:600;">🔄 后台任务</span>
                     <div style="display:flex;gap:4px;align-items:center;">
-                        <button class="btn-icon" onclick="_clearOldCliTasks()" title="清除已完成任务" style="font-size:11px;opacity:.6;">🗑</button>
-                        <button class="btn-icon" onclick="_refreshTasksPanel()" title="刷新" style="font-size:12px;">↻</button>
-                        <button class="btn-icon" id="tasksHostToggleBtn" onclick="_toggleTasksHost()"
+                        <button class="btn-icon" data-ui-action="_clearOldCliTasks" title="清除已完成任务" style="font-size:11px;opacity:.6;">🗑</button>
+                        <button class="btn-icon" data-ui-action="_refreshTasksPanel" title="刷新" style="font-size:12px;">↻</button>
+                        <button class="btn-icon" id="tasksHostToggleBtn" data-ui-action="_toggleTasksHost"
                                 title="在中间 Tab / 右侧栏之间切换" style="font-size:12px;">⇄</button>
-                        <button class="btn-icon" onclick="_closeTasksSplitPane()" style="font-size:14px;">✕</button>
+                        <button class="btn-icon" data-ui-action="_closeTasksSplitPane" style="font-size:14px;">✕</button>
                     </div>
                 </div>
                 <!-- 状态过滤标签页 -->
                 <div id="tasksFilterTabs" style="display:flex;gap:0;padding:0 12px;border-bottom:1px solid var(--border);flex-shrink:0;">
-                    <button class="tasks-tab active" data-filter="all"     onclick="_setTasksFilter('all')">全部<span class="tasks-tab-count"></span></button>
-                    <button class="tasks-tab"         data-filter="running" onclick="_setTasksFilter('running')">进行中<span class="tasks-tab-count"></span></button>
-                    <button class="tasks-tab"         data-filter="success" onclick="_setTasksFilter('success')">完成<span class="tasks-tab-count"></span></button>
-                    <button class="tasks-tab"         data-filter="error"   onclick="_setTasksFilter('error')">失败<span class="tasks-tab-count"></span></button>
+                    <button class="tasks-tab active" data-filter="all"     data-ui-action="_setTasksFilter" data-ui-arg="all">全部<span class="tasks-tab-count"></span></button>
+                    <button class="tasks-tab"         data-filter="running" data-ui-action="_setTasksFilter" data-ui-arg="running">进行中<span class="tasks-tab-count"></span></button>
+                    <button class="tasks-tab"         data-filter="success" data-ui-action="_setTasksFilter" data-ui-arg="success">完成<span class="tasks-tab-count"></span></button>
+                    <button class="tasks-tab"         data-filter="error"   data-ui-action="_setTasksFilter" data-ui-arg="error">失败<span class="tasks-tab-count"></span></button>
                 </div>
                 <!-- 搜索框 -->
                 <div style="padding:4px 8px;border-bottom:1px solid var(--border);flex-shrink:0;">
                     <input id="tasksSearchInput" type="text" placeholder="🔍 搜索任务…"
-                        oninput="_tasksSearch(this.value)"
+                        data-ui-input="_tasksSearch"
                         style="width:100%;box-sizing:border-box;background:rgba(255,255,255,.05);border:1px solid var(--border);
                                border-radius:4px;padding:3px 7px;font-size:11px;color:var(--text);outline:none;">
                 </div>
@@ -2177,7 +2261,7 @@
                     <!-- 拖拽调宽手柄 -->
                     <div id="tasksPanelResizer" style="width:4px;flex-shrink:0;cursor:col-resize;background:transparent;
                          border-right:1px solid var(--border);transition:background .15s;"
-                         onmousedown="_tasksPanelResizeStart(event)"
+                         data-ui-mousedown="_tasksPanelResizeStart"
                          title="拖拽调整宽度"></div>
                     <div id="tasksPanelOutput" style="flex:1;overflow:auto;padding:0;font-family:monospace;
                          font-size:11px;line-height:1.5;color:var(--text);">
@@ -2191,7 +2275,7 @@
 
         <div class="chat-panel-input" id="chatPanelInput">
             <div class="chat-running-tasks-bar" id="chatRunningTasksBar" style="display:none;">
-                <button type="button" class="chat-running-tasks-pill" id="chatRunningTasksPill" onclick="_openTasksPanel()" title="查看后台任务 (/tasks)">
+                <button type="button" class="chat-running-tasks-pill" id="chatRunningTasksPill" data-ui-action="_openTasksPanel" title="查看后台任务 (/tasks)">
                     <span class="chat-running-tasks-dots" aria-hidden="true">
                         <i></i><i></i><i></i><i></i><i></i><i></i>
                     </span>
@@ -2199,29 +2283,29 @@
                 </button>
             </div>
             <div class="chat-input-wrap chat-input-box"
-                 ondragover="handleChatDragOver(event)"
-                 ondragleave="handleChatDragLeave(event)"
-                 ondrop="handleChatDrop(event)">
+                 data-ui-dragover="handleChatDragOver"
+                 data-ui-dragleave="handleChatDragLeave"
+                 data-ui-drop="handleChatDrop">
                 <!-- 图片预览区（有图片时显示在输入框上部，撑高输入框） -->
                 <div class="chat-image-previews" id="chatImagePreviews"></div>
                 <div class="chat-input-row">
                     <!-- 附件按钮（带附件数量角标） -->
-                    <button class="chat-attach-btn" id="chatAttachBtn" onclick="openFileAttachment()" title="上传附件（图片、PDF、Word、代码）">
+                    <button class="chat-attach-btn" id="chatAttachBtn" data-ui-action="openFileAttachment" title="上传附件（图片、PDF、Word、代码）">
                         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.44 11.05l-9.19 9.19a6 6 0 01-8.49-8.49l9.19-9.19a4 4 0 015.66 5.66l-9.2 9.19a2 2 0 01-2.83-2.83l8.49-8.48"/></svg>
                         <span class="chat-attach-badge" id="chatAttachBadge" style="display:none;">0</span>
                     </button>
                     <!-- 新话题开关（仅群聊显示）：点亮后下一条消息强制开新话题 -->
-                    <button class="chat-attach-btn" id="forceNewTopicBtn" onclick="toggleForceNewTopic()"
+                    <button class="chat-attach-btn" id="forceNewTopicBtn" data-ui-action="toggleForceNewTopic"
                             title="下一条消息强制开新话题" style="display:none;font-size:13px;">🆕</button>
                     <!-- 隐藏文件输入 -->
                     <input type="file" id="chatFileInput" multiple
                         accept="image/*,.pdf,.docx,.txt,.md,.py,.js,.ts,.jsx,.tsx,.html,.css,.json,.yaml,.yml,.toml,.sh,.sql,.rs,.go,.java,.cpp,.c,.rb,.php"
-                        style="display:none" onchange="handleFileInputChange(event)">
-                    <div class="chat-input-editor" onclick="if(event.target===this)document.getElementById('chatInput')?.focus()">
+                        style="display:none" data-ui-change="handleFileInputChange">
+                    <div class="chat-input-editor" data-ui-local="focusChatInput">
                         <div class="chat-doc-previews" id="chatDocPreviews"></div>
-                        <textarea id="chatInput" placeholder="输入消息... (Enter 发送, Shift+Enter 换行)" rows="1" onkeydown="handleChatKeydown(event)" oninput="autoResizeChatInput(); _onChatInputChange(this.value)"></textarea>
+                        <textarea id="chatInput" placeholder="输入消息... (Enter 发送, Shift+Enter 换行)" rows="1" data-ui-keydown="handleChatKeydown" data-ui-input="editChat"></textarea>
                     </div>
-                    <button class="chat-send-btn" id="chatSendBtn" onclick="sendChatMessage()" title="发送">
+                    <button class="chat-send-btn" id="chatSendBtn" data-ui-action="sendChatMessage" title="发送">
                         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 2L11 13"/><path d="M22 2L15 22L11 13L2 9L22 2Z"/></svg>
                     </button>
                 </div>
@@ -2230,7 +2314,7 @@
     </div>
 
     <!-- ==================== Job 日志抽屉 ==================== -->
-    <div class="job-drawer-overlay" id="jobDrawerOverlay" onclick="closeJobLogPanel()"></div>
+    <div class="job-drawer-overlay" id="jobDrawerOverlay" data-ui-action="closeJobLogPanel"></div>
     <aside class="job-drawer" id="pipelineJobLogPanel">
         <div class="job-log-header">
             <div class="job-log-title">
@@ -2238,12 +2322,12 @@
                 <span id="jobLogTitle">Job</span>
             </div>
             <div class="job-log-tabs">
-                <button class="job-log-tab active" onclick="switchJobLogTab('log')">📋 日志</button>
-                <button class="job-log-tab" onclick="switchJobLogTab('ai')">🤖 AI 对话</button>
-                <button class="job-log-tab" onclick="switchJobLogTab('artifacts')">📦 产出文件</button>
-                <button class="job-log-tab" onclick="switchJobLogTab('commands')">⚙️ 配置</button>
+                <button class="job-log-tab active" data-ui-action="switchJobLogTab" data-ui-arg="log">📋 日志</button>
+                <button class="job-log-tab" data-ui-action="switchJobLogTab" data-ui-arg="ai">🤖 AI 对话</button>
+                <button class="job-log-tab" data-ui-action="switchJobLogTab" data-ui-arg="artifacts">📦 产出文件</button>
+                <button class="job-log-tab" data-ui-action="switchJobLogTab" data-ui-arg="commands">⚙️ 配置</button>
             </div>
-            <button class="btn-icon" onclick="closeJobLogPanel()">&times;</button>
+            <button class="btn-icon" data-ui-action="closeJobLogPanel">&times;</button>
         </div>
         <div class="job-log-body" id="jobLogBody">
             <div class="job-log-entries" id="jobLogEntries">
@@ -2253,19 +2337,19 @@
     </aside>
 
     <!-- ==================== 工单详情（项目页挂入右侧工作台；非壳层时作抽屉兜底） ==================== -->
-    <div class="drawer-overlay" id="drawerOverlay" onclick="closeDrawer()"></div>
+    <div class="drawer-overlay" id="drawerOverlay" data-ui-action="closeDrawer"></div>
     <aside class="drawer" id="ticketDrawer">
         <div class="drawer-resize-handle" id="drawerResizeHandle"></div>
         <div class="drawer-header">
             <div class="drawer-title-wrap">
                 <div class="drawer-title" id="drawerTitle"></div>
-                <span class="drawer-status-pill" id="drawerStatusPill" style="display:none;" onclick="jumpToActiveTimelineStep()" title="点击快速定位到时间轴当前步骤"></span>
+                <span class="drawer-status-pill" id="drawerStatusPill" style="display:none;" data-ui-action="jumpToActiveTimelineStep" title="点击快速定位到时间轴当前步骤"></span>
             </div>
             <div class="drawer-header-actions">
-                <button class="btn-icon" id="drawerFullscreenBtn" onclick="toggleTicketFullscreen()" title="全屏">⛶</button>
-                <button class="btn-icon" id="drawerDockBtn" onclick="toggleDrawerDock()"
+                <button class="btn-icon" id="drawerFullscreenBtn" data-ui-action="toggleTicketFullscreen" title="全屏">⛶</button>
+                <button class="btn-icon" id="drawerDockBtn" data-ui-action="toggleDrawerDock"
                         title="切换 浮动/固定（Dock）模式" style="display:none;">📌</button>
-                <button class="btn-icon" id="drawerCloseBtn" onclick="closeDrawer()" title="关闭">&times;</button>
+                <button class="btn-icon" id="drawerCloseBtn" data-ui-action="closeDrawer" title="关闭">&times;</button>
             </div>
         </div>
         <div class="drawer-body" id="drawerBody"></div>
@@ -2276,7 +2360,7 @@
         <div class="modal modal-lg">
             <div class="modal-header">
                 <h3>新建项目</h3>
-                <button class="btn-icon" onclick="closeModal('createProjectModal')">&times;</button>
+                <button class="btn-icon" data-ui-action="closeModal" data-ui-arg="createProjectModal">&times;</button>
             </div>
             <div class="modal-body">
 
@@ -2287,21 +2371,21 @@
                         <span class="doc-import-hint">上传需求文档，AI 自动填写项目信息</span>
                     </div>
                     <div class="doc-drop-zone" id="docDropZone"
-                         onclick="document.getElementById('docFileInput').click()"
-                         ondragover="handleDocDragOver(event)"
-                         ondragleave="handleDocDragLeave(event)"
-                         ondrop="handleDocDrop(event)">
+                         data-ui-local="pickDocument"
+                         data-ui-dragover="handleDocDragOver"
+                         data-ui-dragleave="handleDocDragLeave"
+                         data-ui-drop="handleDocDrop">
                         <div class="doc-drop-icon">📂</div>
                         <div class="doc-drop-text">点击或拖拽文档到此处</div>
                         <div class="doc-drop-sub">支持 .md .txt .json .yaml .html 等文本格式，可多选</div>
                     </div>
-                    <input type="file" id="docFileInput" multiple accept=".txt,.md,.markdown,.rst,.json,.yaml,.yml,.toml,.xml,.html,.htm,.csv,.log,.conf,.ini" style="display:none" onchange="handleDocFileSelect(event)">
+                    <input type="file" id="docFileInput" multiple accept=".txt,.md,.markdown,.rst,.json,.yaml,.yml,.toml,.xml,.html,.htm,.csv,.log,.conf,.ini" style="display:none" data-ui-change="handleDocFileSelect">
                     <div class="doc-file-list" id="docFileList" style="display:none"></div>
                     <div class="doc-analyze-bar" id="docAnalyzeBar" style="display:none">
-                        <button class="btn btn-sm btn-accent" id="docAnalyzeBtn" onclick="analyzeProjectDocs()">
+                        <button class="btn btn-sm btn-accent" id="docAnalyzeBtn" data-ui-action="analyzeProjectDocs">
                             <span id="docAnalyzeBtnText">✨ AI 分析文档并填写信息</span>
                         </button>
-                        <button class="btn btn-sm" onclick="clearProjectDocs()">清除文档</button>
+                        <button class="btn btn-sm" data-ui-action="clearProjectDocs">清除文档</button>
                     </div>
                 </div>
 
@@ -2326,14 +2410,14 @@
                     <label>本地仓库路径</label>
                     <div class="input-with-button">
                         <input type="text" id="projectLocalPath" placeholder="留空则使用默认路径 backend/projects/{project_id}/">
-                        <button type="button" class="btn btn-sm" onclick="selectLocalPath()" title="选择文件夹">📁</button>
+                        <button type="button" class="btn btn-sm" data-ui-action="selectLocalPath" title="选择文件夹">📁</button>
                     </div>
                     <small class="form-hint">可选：指定本地 Git 仓库的绝对路径（如 D:/MyProject），或点击右侧按钮选择文件夹</small>
                 </div>
             </div>
             <div class="modal-footer">
-                <button class="btn" onclick="closeModal('createProjectModal')">取消</button>
-                <button class="btn btn-primary" onclick="createProject()">创建</button>
+                <button class="btn" data-ui-action="closeModal" data-ui-arg="createProjectModal">取消</button>
+                <button class="btn btn-primary" data-ui-action="createProject">创建</button>
             </div>
         </div>
     </div>
@@ -2343,18 +2427,18 @@
         <div class="modal">
             <div class="modal-header">
                 <h3>导入现有工程</h3>
-                <button class="btn-icon" onclick="closeModal('importProjectModal')">&times;</button>
+                <button class="btn-icon" data-ui-action="closeModal" data-ui-arg="importProjectModal">&times;</button>
             </div>
             <div class="modal-body">
                 <div class="form-group">
                     <label>导入方式</label>
                     <div class="radio-group">
                         <label class="radio-label">
-                            <input type="radio" name="importType" value="remote" checked onchange="handleImportTypeChange()">
+                            <input type="radio" name="importType" value="remote" checked data-ui-change="handleImportTypeChange">
                             远程 Git 仓库
                         </label>
                         <label class="radio-label">
-                            <input type="radio" name="importType" value="local" onchange="handleImportTypeChange()">
+                            <input type="radio" name="importType" value="local" data-ui-change="handleImportTypeChange">
                             本地文件夹
                         </label>
                     </div>
@@ -2375,7 +2459,7 @@
                         <label>本地文件夹路径 <span class="required">*</span></label>
                         <div class="input-with-button">
                             <input type="text" id="importLocalPath" placeholder="输入本地项目的文件夹路径">
-                            <button type="button" class="btn btn-sm" onclick="selectImportLocalPath()" title="点击输入路径">📁</button>
+                            <button type="button" class="btn btn-sm" data-ui-action="selectImportLocalPath" title="点击输入路径">📁</button>
                         </div>
                         <small class="form-hint">输入本地项目文件夹的完整路径（如 D:/MyProject），将自动检测 Git 信息</small>
                     </div>
@@ -2401,7 +2485,7 @@
                     <label>本地仓库路径</label>
                     <div class="input-with-button">
                         <input type="text" id="importRepoPath" placeholder="留空则自动克隆到 backend/projects/{project_id}/">
-                        <button type="button" class="btn btn-sm" id="selectRepoPathBtn" onclick="selectImportRepoPath()" title="点击输入路径">📁</button>
+                        <button type="button" class="btn btn-sm" id="selectRepoPathBtn" data-ui-action="selectImportRepoPath" title="点击输入路径">📁</button>
                     </div>
                     <small class="form-hint" id="repoPathHint">可选：指定本地 Git 仓库的绝对路径</small>
                 </div>
@@ -2414,8 +2498,8 @@
                 </div>
             </div>
             <div class="modal-footer">
-                <button class="btn" onclick="closeModal('importProjectModal')">取消</button>
-                <button class="btn btn-primary" onclick="importProject()">导入</button>
+                <button class="btn" data-ui-action="closeModal" data-ui-arg="importProjectModal">取消</button>
+                <button class="btn btn-primary" data-ui-action="importProject">导入</button>
             </div>
         </div>
     </div>
@@ -2425,7 +2509,7 @@
         <div class="modal modal-lg">
             <div class="modal-header">
                 <h3>提交需求</h3>
-                <button class="btn-icon" onclick="closeModal('createRequirementModal')">&times;</button>
+                <button class="btn-icon" data-ui-action="closeModal" data-ui-arg="createRequirementModal">&times;</button>
             </div>
             <div class="modal-body">
                 <div class="form-group">
@@ -2459,8 +2543,8 @@
                 </div>
             </div>
             <div class="modal-footer">
-                <button class="btn" onclick="closeModal('createRequirementModal')">取消</button>
-                <button class="btn btn-primary" onclick="submitRequirement()">提交并拆单</button>
+                <button class="btn" data-ui-action="closeModal" data-ui-arg="createRequirementModal">取消</button>
+                <button class="btn btn-primary" data-ui-action="submitRequirement">提交并拆单</button>
             </div>
         </div>
     </div>
@@ -2470,7 +2554,7 @@
         <div class="modal modal-lg">
             <div class="modal-header">
                 <h3>🐛 上报 BUG</h3>
-                <button class="btn-icon" onclick="closeModal('createBugModal')">&times;</button>
+                <button class="btn-icon" data-ui-action="closeModal" data-ui-arg="createBugModal">&times;</button>
             </div>
             <div class="modal-body">
                 <div class="form-group">
@@ -2500,8 +2584,8 @@
                 </div>
             </div>
             <div class="modal-footer">
-                <button class="btn" onclick="closeModal('createBugModal')">取消</button>
-                <button class="btn btn-primary" onclick="submitBug()">上报 BUG</button>
+                <button class="btn" data-ui-action="closeModal" data-ui-arg="createBugModal">取消</button>
+                <button class="btn btn-primary" data-ui-action="submitBug">上报 BUG</button>
             </div>
         </div>
     </div>
@@ -2511,21 +2595,21 @@
         <div class="modal" style="max-width:720px; width:95vw;">
             <div class="modal-header">
                 <h3>⚙️ AI 配置</h3>
-                <button class="btn-icon" onclick="closeModal('llmConfigModal')">&times;</button>
+                <button class="btn-icon" data-ui-action="closeModal" data-ui-arg="llmConfigModal">&times;</button>
             </div>
             <div style="display:flex; height:600px; overflow:hidden;">
                 <!-- 左侧 Tab 导航 -->
                 <div style="width:140px; flex-shrink:0; border-right:1px solid var(--border); padding:8px 0; display:flex; flex-direction:column; gap:2px;">
-                    <button class="ai-cfg-tab active" id="aiTab-llm" onclick="switchAICfgTab('llm')">
+                    <button class="ai-cfg-tab active" id="aiTab-llm" data-ui-action="switchAICfgTab" data-ui-arg="llm">
                         🤖 LLM
                     </button>
-                    <button class="ai-cfg-tab" id="aiTab-lightai" onclick="switchAICfgTab('lightai')">
+                    <button class="ai-cfg-tab" id="aiTab-lightai" data-ui-action="switchAICfgTab" data-ui-arg="lightai">
                         🖼️ 图片生成
                     </button>
-                    <button class="ai-cfg-tab" id="aiTab-video" onclick="switchAICfgTab('video')">
+                    <button class="ai-cfg-tab" id="aiTab-video" data-ui-action="switchAICfgTab" data-ui-arg="video">
                         🎬 生视频
                     </button>
-                    <button class="ai-cfg-tab" id="aiTab-assets" onclick="switchAICfgTab('assets')">
+                    <button class="ai-cfg-tab" id="aiTab-assets" data-ui-action="switchAICfgTab" data-ui-arg="assets">
                         🔍 资产搜索
                     </button>
                 </div>
@@ -2537,16 +2621,17 @@
                         <p style="font-size:12px; color:var(--text-muted); margin-bottom:14px;">
                             配置大模型接入方式，用于智能需求拆分、代码生成等 AI 功能。不配置则使用规则引擎降级。
                         </p>
-                        <button class="btn" onclick="openAgentLlmPicker()" style="margin-bottom:12px;width:100%;">
+                        <button class="btn" data-ui-action="openAgentLlmPicker" style="margin-bottom:12px;width:100%;">
                             🤖 各 Agent 独立模型配置 →
                         </button>
                         <div class="form-group">
                             <label>接入方式</label>
-                            <select id="llmApiFormat" onchange="onLLMFormatChange(this.value)"
+                            <select id="llmApiFormat" data-ui-change="onLLMFormatChange"
                                     style="width:100%; padding:8px; background:var(--bg); border:1px solid var(--border); border-radius:var(--radius-sm); color:var(--text);">
                                 <option value="anthropic">API 模式（Anthropic）</option>
                                 <option value="openai">API 模式（OpenAI 兼容）</option>
                                 <option value="hy">混元 HY（个人 API Key）</option>
+                                <option value="google">Google Gemini（官方 API Key）</option>
                                 <option value="cli">CLI 模式（本地命令行工具）</option>
                             </select>
                         </div>
@@ -2560,7 +2645,7 @@
                                 <label>API Key <span class="required">*</span></label>
                                 <div style="position:relative;">
                                     <input type="password" id="llmApiKey" placeholder="sk-..." style="padding-right:40px;">
-                                    <button class="btn-icon" onclick="togglePasswordVisibility('llmApiKey', this)" style="position:absolute;right:8px;top:50%;transform:translateY(-50%);font-size:14px;" title="显示/隐藏">👁</button>
+                                    <button class="btn-icon" data-ui-local="toggleFieldVisibility" data-ui-arg="llmApiKey" style="position:absolute;right:8px;top:50%;transform:translateY(-50%);font-size:14px;" title="显示/隐藏">👁</button>
                                 </div>
                             </div>
                         </div>
@@ -2568,7 +2653,7 @@
                         <div id="llmCliFields" style="display:none;">
                             <div class="form-group">
                                 <label>CLI 工具类型</label>
-                                <select id="llmCliType" onchange="onCLITypeChange(this.value)"
+                                <select id="llmCliType" data-ui-change="onCLITypeChange"
                                         style="width:100%; padding:8px; background:var(--bg); border:1px solid var(--border); border-radius:var(--radius-sm); color:var(--text);">
                                     <option value="claude">Claude Code（claude）</option>
                                     <option value="claude-internal">Claude 内网版（claude-internal）</option>
@@ -2576,6 +2661,7 @@
                                     <option value="gemini-internal">Gemini 内网版（gemini-internal）</option>
                                     <option value="codebuddy">CodeBuddy（codebuddy）</option>
                                     <option value="cursor">Cursor Agent（agent）</option>
+                                    <option value="agy">Antigravity CLI（agy）</option>
                                     <option value="custom">自定义（stdin 传入）</option>
                                 </select>
                             </div>
@@ -2588,7 +2674,7 @@
                                 <label style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
                                     <span>模型</span>
                                     <button type="button" id="llmCliModelRefreshBtn" class="btn btn-sm"
-                                            onclick="refreshCliModels()"
+                                            data-ui-action="refreshCliModels"
                                             title="从本地 CLI 重新查询可用模型"
                                             style="font-size:11px;padding:2px 8px;white-space:nowrap;">↻ 刷新</button>
                                 </label>
@@ -2598,11 +2684,12 @@
                                 <p id="llmCliModelRefreshHint" style="font-size:11px;color:var(--text-muted);margin-top:4px;display:none;"></p>
                             </div>
                             <div class="form-group">
-                                <label>CLI 超时（秒）</label>
-                                <input type="number" id="llmCliTimeout" placeholder="120" min="10" max="600" value="120">
+                                <label>CLI 无输出超时（秒）</label>
+                                <input type="number" id="llmCliTimeout" placeholder="120" min="10" max="600" value="120"
+                                       title="CLI 连续这么久没有任何输出才判卡死；模型慢但在正常输出时不受限">
                             </div>
                             <div style="padding:10px; background:rgba(251,191,36,0.08); border-radius:var(--radius-sm); border-left:3px solid #f59e0b; font-size:12px; color:var(--text-muted); margin-bottom:8px;">
-                                ⚠️ CLI 模式不支持 Tool Use，Agent 将自动降级为文本协议。Token 用量统计不可用。
+                                CLI 使用自身的工具能力。工具记录和 Token 用量取决于所选 CLI 的输出。
                             </div>
                         </div>
                         <!-- API 专属：模型/超时/重试 -->
@@ -2614,6 +2701,10 @@
                             <div id="llmHyHint" style="display:none; padding:10px; background:rgba(59,130,246,0.08); border-radius:var(--radius-sm); border-left:3px solid #3b82f6; font-size:12px; color:var(--text-muted); line-height:1.6; margin-bottom:8px;">
                                 混元个人 API Key 在 <strong>tokenlink.woa.com</strong> 申请，无需审批、自动接入个人 Token 额度。<br>
                                 可用模型：<strong>hy4</strong> / hy3。Key 仅限本人使用，禁止对外服务或共享。
+                            </div>
+                            <div id="llmGeminiHint" style="display:none; padding:10px; background:rgba(59,130,246,0.08); border-radius:var(--radius-sm); border-left:3px solid #3b82f6; font-size:12px; color:var(--text-muted); line-height:1.6; margin-bottom:8px;">
+                                走 Google 官方 OpenAI 兼容端点，Gemini API Key 在 <strong>aistudio.google.com</strong> 申请，需要本机能访问 Google 服务。<br>
+                                默认模型 <strong>gemini-4-hydrogen</strong>，模型名称以 Google 官方模型列表为准，可自行修改。
                             </div>
                             <div class="form-row">
                                 <div class="form-group">
@@ -2628,24 +2719,25 @@
                         </div>
                         <!-- 测试结果 + 测试按钮 -->
                         <div id="llmTestResult" style="display:none; padding:10px; border-radius:var(--radius-sm); font-size:13px; margin-top:4px; margin-bottom:8px;"></div>
-                        <button class="btn" onclick="testLLMConnection()" id="llmTestBtn" style="width:100%;">🔗 测试 LLM 连接</button>
+                        <button class="btn" data-ui-action="testLLMConnection" id="llmTestBtn" style="width:100%;">🔗 测试 LLM 连接</button>
                     </div>
 
                     <!-- ===== Tab: LightAI ===== -->
                     <div id="aiPanel-lightai" style="display:none;">
                         <p style="font-size:12px; color:var(--text-muted); margin-bottom:14px;">
-                            配置 LightAI API，用于 AI 自动生成图片资产（背景图/插画/游戏资源等）。未配置时自动降级为 ASCII 占位图。
+                            此配置供 Light AI 生图和生视频共用。输入新 Key 后可以先测试；点击「保存」后，工单才会使用它。
                         </p>
                         <div class="form-group">
                             <label>API Base URL</label>
                             <input type="text" id="lightaiBaseUrl" placeholder="https://api.lightai.woa.com">
                         </div>
                         <div class="form-group">
-                            <label>API Key</label>
+                            <label for="lightaiApiKey">API Key <small id="lightaiKeyStatus" role="status" style="margin-left:6px;color:var(--text-muted);">正在读取配置…</small></label>
                             <div style="position:relative;">
-                                <input type="password" id="lightaiApiKey" placeholder="sk-..." style="padding-right:40px;">
-                                <button class="btn-icon" onclick="togglePasswordVisibility('lightaiApiKey', this)" style="position:absolute;right:8px;top:50%;transform:translateY(-50%);font-size:14px;" title="显示/隐藏">👁</button>
+                                <input type="password" id="lightaiApiKey" aria-describedby="lightaiKeyHint" placeholder="输入新 Key" style="padding-right:40px;">
+                                <button class="btn-icon" data-ui-local="toggleFieldVisibility" data-ui-arg="lightaiApiKey" style="position:absolute;right:8px;top:50%;transform:translateY(-50%);font-size:14px;" title="显示/隐藏">👁</button>
                             </div>
+                            <small id="lightaiKeyHint" style="color:var(--text-muted);">已保存的 Key 不会回显。留空保留原值；要更换时，输入新 Key 后点击「保存配置」。</small>
                         </div>
                         <div class="form-row">
                             <div class="form-group">
@@ -2662,16 +2754,16 @@
                                 <input type="number" id="lightaiTimeout" placeholder="300" min="60" max="900" value="300">
                             </div>
                         </div>
-                        <div id="lightaiTestResult" style="display:none; padding:10px; border-radius:var(--radius-sm); font-size:13px; margin-top:4px; margin-bottom:8px;"></div>
+                        <div id="lightaiTestResult" role="status" aria-live="polite" style="display:none; padding:10px; border-radius:var(--radius-sm); font-size:13px; margin-top:4px; margin-bottom:8px;"></div>
                         <div id="lightaiRefreshCard" style="display:none; margin-bottom:8px; padding:10px; background:rgba(251,191,36,0.06); border:1px solid rgba(251,191,36,0.25); border-radius:var(--radius-sm);">
-                            <div style="font-size:12px; color:var(--text-muted); margin-bottom:8px;">Key 已过期，可自动刷新。首次使用需填入社区页面 URL（之后无需再填）：</div>
+                            <div style="font-size:12px; color:var(--text-muted); margin-bottom:8px;">当前 Key 被拒绝。如果需要刷新，首次使用请填写社区页面 URL：</div>
                             <input type="text" id="lightaiCommunityUrl" placeholder="https://lightai-skill-community-xxx.lightai.woa.com/?k=..." style="width:100%; margin-bottom:6px; font-size:12px;">
                             <div id="lightaiRefreshConsole" style="display:none; background:var(--bg-dark,#0d0d0d); border:1px solid var(--border); border-radius:var(--radius-sm); padding:10px; margin-bottom:6px; max-height:140px; overflow-y:auto;">
                                 <pre id="lightaiRefreshPre" style="margin:0; font-size:11px; color:#a0a0a0; white-space:pre-wrap; word-break:break-all;"></pre>
                             </div>
-                            <button class="btn btn-secondary" onclick="refreshLightAIKey()" id="lightaiRefreshBtn" style="width:100%; font-size:13px;">🔄 自动刷新 API Key</button>
+                            <button class="btn btn-secondary" data-ui-action="refreshLightAIKey" id="lightaiRefreshBtn" style="width:100%; font-size:13px;">🔄 自动刷新 API Key</button>
                         </div>
-                        <button class="btn" onclick="testLightAIConnection()" id="lightaiTestBtn" style="width:100%;">🖼️ 测试 LightAI 连接</button>
+                        <button class="btn" data-ui-action="testLightAIConnection" id="lightaiTestBtn" style="width:100%;">🖼️ 测试 LightAI 连接</button>
                     </div>
 
                     <!-- ===== Tab: 生视频（系统公共云端层 cloud_video/）===== -->
@@ -2679,7 +2771,7 @@
                         <div style="margin-bottom:12px; padding:10px 12px; background:rgba(251,191,36,0.06); border:1px solid rgba(251,191,36,0.25); border-radius:var(--radius-sm); font-size:11px; color:var(--text-muted); line-height:1.6;">
                             ⚠️ MiniMax H3 是第三方「鼠鼠工具」卡密中转（runlive.top，<code>X-Card-Key</code>），
                             <strong>不是 MiniMax 官方 API</strong>；官方 api_key + GroupID 不能填在这里。
-                            真实卡密钥只写 <code>backend/.env</code>，不入库、不回显。
+                            启用 H3 后，在作品简报中指定 <code>backend=minimax_h3</code> 才会选用它；也可在生成时显式指定后端。默认仍是 LightAI。
                         </div>
                         <div style="display:flex; align-items:center; gap:8px; margin-bottom:12px;">
                             <span id="videoConfigBadge" style="font-size:11px; padding:2px 8px; border-radius:10px;">状态检查中…</span>
@@ -2690,7 +2782,7 @@
                             <label>卡密钥（X-Card-Key）</label>
                             <div style="position:relative;">
                                 <input type="password" id="videoCardKey" placeholder="sk-...（留空保留已保存的值）" style="padding-right:40px;">
-                                <button class="btn-icon" onclick="togglePasswordVisibility('videoCardKey', this)" style="position:absolute;right:8px;top:50%;transform:translateY(-50%);font-size:14px;" title="显示/隐藏">👁</button>
+                                <button class="btn-icon" data-ui-local="toggleFieldVisibility" data-ui-arg="videoCardKey" style="position:absolute;right:8px;top:50%;transform:translateY(-50%);font-size:14px;" title="显示/隐藏">👁</button>
                             </div>
                         </div>
                         <div class="form-row">
@@ -2699,7 +2791,7 @@
                                 <input type="text" id="videoBaseUrl" placeholder="https://www.runlive.top/mnmx">
                             </div>
                             <div class="form-group">
-                                <label>启用云端生视频</label>
+                                <label for="videoEnabled">MiniMax H3 后端</label>
                                 <label style="display:flex;align-items:center;gap:6px;font-weight:400;padding-top:6px;">
                                     <input type="checkbox" id="videoEnabled"> 启用
                                 </label>
@@ -2797,7 +2889,7 @@
                         </div>
 
                         <div id="videoTestResult" style="display:none; padding:10px; border-radius:var(--radius-sm); font-size:13px; margin-top:4px; margin-bottom:8px;"></div>
-                        <button class="btn" onclick="testVideoConnection()" id="videoTestBtn" style="width:100%;">🎬 测试生视频连接（联网验卡）</button>
+                        <button class="btn" data-ui-action="testVideoConnection" id="videoTestBtn" style="width:100%;">🎬 测试生视频连接（联网验卡）</button>
                     </div>
 
                     <!-- ===== Tab: 资产搜索 ===== -->
@@ -2809,7 +2901,7 @@
                             <label>Pexels API Key <span style="font-size:11px; color:var(--text-muted);">图片/摄影</span></label>
                             <div style="position:relative;">
                                 <input type="password" id="pexelsApiKey" placeholder="pexels-..." style="padding-right:40px;">
-                                <button class="btn-icon" onclick="togglePasswordVisibility('pexelsApiKey', this)" style="position:absolute;right:8px;top:50%;transform:translateY(-50%);font-size:14px;" title="显示/隐藏">👁</button>
+                                <button class="btn-icon" data-ui-local="toggleFieldVisibility" data-ui-arg="pexelsApiKey" style="position:absolute;right:8px;top:50%;transform:translateY(-50%);font-size:14px;" title="显示/隐藏">👁</button>
                             </div>
                         </div>
                         <div style="margin-top:16px; padding:12px; background:var(--bg-elevated, rgba(255,255,255,0.03)); border-radius:var(--radius-sm); font-size:12px; color:var(--text-muted); line-height:1.7;">
@@ -2822,8 +2914,8 @@
                 </div><!-- /右侧面板 -->
             </div>
             <div class="modal-footer">
-                <button class="btn" onclick="closeModal('llmConfigModal')">取消</button>
-                <button class="btn btn-primary" onclick="saveLLMConfig()">保存配置</button>
+                <button class="btn" data-ui-action="closeModal" data-ui-arg="llmConfigModal">取消</button>
+                <button class="btn btn-primary" data-ui-action="saveLLMConfig">保存配置</button>
             </div>
         </div>
     </div>
@@ -2834,14 +2926,14 @@
             <div class="modal-header">
                 <h3 id="agentDetailTitle" style="margin:0;font-size:15px;">Agent 详情</h3>
                 <div style="display:flex;gap:4px;align-items:center;">
-                    <button class="btn-icon btn-maximize" title="最大化" onclick="toggleModalMaximize('agentDetailModal')" style="font-size:14px;">&#x2922;</button>
-                    <button class="btn-icon" onclick="closeModal('agentDetailModal')">&times;</button>
+                    <button class="btn-icon btn-maximize" title="最大化" data-ui-action="toggleModalMaximize" data-ui-arg="agentDetailModal" style="font-size:14px;">&#x2922;</button>
+                    <button class="btn-icon" data-ui-action="closeModal" data-ui-arg="agentDetailModal">&times;</button>
                 </div>
             </div>
             <div style="display:flex;flex:1;min-height:0;">
                 <div style="width:220px;flex-shrink:0;display:flex;flex-direction:column;border-right:1px solid var(--border-color);">
                     <div style="padding:5px 6px;flex-shrink:0;border-bottom:1px solid var(--border-color);">
-                        <input id="agentDetailFilter" type="text" placeholder="过滤..." oninput="_renderAgentDetailList()" style="width:100%;box-sizing:border-box;font-size:12px;padding:4px 7px;border:1px solid var(--border-color);border-radius:4px;background:var(--bg-elevated);color:var(--text-primary);outline:none;">
+                        <input id="agentDetailFilter" type="text" placeholder="过滤..." data-ui-input="_renderAgentDetailList" style="width:100%;box-sizing:border-box;font-size:12px;padding:4px 7px;border:1px solid var(--border-color);border-radius:4px;background:var(--bg-elevated);color:var(--text-primary);outline:none;">
                     </div>
                     <div id="agentDetailList" style="flex:1;overflow-y:auto;padding:6px;"></div>
                 </div>
@@ -2855,7 +2947,7 @@
         <div class="modal modal-lg" style="max-width:680px;width:92vw;max-height:82vh;display:flex;flex-direction:column;">
             <div class="modal-header">
                 <h3 id="artifactHistoryTitle" style="margin:0;font-size:15px;">🕘 历史版本</h3>
-                <button class="btn-icon" onclick="closeModal('artifactHistoryModal')">&times;</button>
+                <button class="btn-icon" data-ui-action="closeModal" data-ui-arg="artifactHistoryModal">&times;</button>
             </div>
             <div id="artifactHistoryBody" style="flex:1;overflow-y:auto;padding:14px 18px;"></div>
         </div>
@@ -2864,7 +2956,68 @@
     <!-- ==================== Toast 通知 ==================== -->
     <div class="toast-container" id="toastContainer"></div>
 
-    <script src="/static/app.js?v=20261120d"></script>
+    <script type="importmap">{
+        "imports": {
+            "/static/js/dom/list-controls.js":"/static/js/dom/list-controls.js",
+            "/static/app.js":"/static/app.js",
+            "/static/js/shell.js":"/static/js/shell.js",
+            "/static/js/api.js":"/static/js/api.js",
+            "/static/js/model-settings.js":"/static/js/model-settings.js",
+            "/static/js/navigation.js":"/static/js/navigation.js",
+            "/static/js/extensions.js":"/static/js/extensions.js",
+            "/static/js/extension-search.js":"/static/js/extension-search.js",
+            "/static/js/project-settings.js":"/static/js/project-settings.js",
+            "/static/js/projects.js":"/static/js/projects.js",
+            "/static/js/project-canvas.js":"/static/js/project-canvas.js",
+            "/static/js/canvas-artifacts.js":"/static/js/canvas-artifacts.js",
+            "/static/js/canvas-graph.js":"/static/js/canvas-graph.js",
+            "/static/js/canvas-previews.js":"/static/js/canvas-previews.js",
+            "/static/js/canvas-indicators.js":"/static/js/canvas-indicators.js",
+            "/static/js/canvas-stage.js":"/static/js/canvas-stage.js",
+            "/static/js/ticket-drawer.js":"/static/js/ticket-drawer.js",
+            "/static/js/ticket-spec.js":"/static/js/ticket-spec.js",
+            "/static/js/timeline.js":"/static/js/timeline.js",
+            "/static/js/ticket-artifacts.js":"/static/js/ticket-artifacts.js",
+            "/static/js/ticket-trash.js":"/static/js/ticket-trash.js",
+            "/static/js/requirements.js":"/static/js/requirements.js",
+            "/static/js/pipeline.js":"/static/js/pipeline.js",
+            "/static/js/activity-log.js":"/static/js/activity-log.js",
+            "/static/js/preview-url.js":"/static/js/preview-url.js",
+            "/static/js/sse.js":"/static/js/sse.js",
+            "/static/js/events/work-items.js":"/static/js/events/work-items.js",
+            "/static/js/events/chat-agents.js":"/static/js/events/chat-agents.js",
+            "/static/js/events/editor-assets.js":"/static/js/events/editor-assets.js",
+            "/static/js/events/delivery.js":"/static/js/events/delivery.js",
+            "/static/js/events/activity.js":"/static/js/events/activity.js",
+            "/static/js/agents.js":"/static/js/agents.js",
+            "/static/js/workspace-files.js":"/static/js/workspace-files.js",
+            "/static/js/chat-panel.js":"/static/js/chat-panel.js",
+            "/static/js/chat-session-info.js":"/static/js/chat-session-info.js",
+            "/static/js/chat-sessions.js":"/static/js/chat-sessions.js",
+            "/static/js/group-chat.js":"/static/js/group-chat.js",
+            "/static/js/ticket-assignments.js":"/static/js/ticket-assignments.js",
+            "/static/js/chat-thinking.js":"/static/js/chat-thinking.js",
+            "/static/js/chat-compose.js":"/static/js/chat-compose.js",
+            "/static/js/chat-tool-groups.js":"/static/js/chat-tool-groups.js",
+            "/static/js/chat-files.js":"/static/js/chat-files.js",
+            "/static/js/commands.js":"/static/js/commands.js",
+            "/static/js/roadmap.js":"/static/js/roadmap.js",
+            "/static/js/delivery.js":"/static/js/delivery.js",
+            "/static/js/settings.js":"/static/js/settings.js",
+            "/static/js/observability.js":"/static/js/observability.js",
+            "/static/js/automation.js":"/static/js/automation.js",
+            "/static/js/external-sessions.js":"/static/js/external-sessions.js",
+            "/static/js/dom/page-context.js":"/static/js/dom/page-context.js",
+            "/static/js/dom/actions.mjs":"/static/js/dom/actions.mjs",
+            "/static/js/dom/page-controls.mjs":"/static/js/dom/page-controls.mjs",
+            "/static/js/dom/text.js":"/static/js/dom/text.js",
+            "/static/js/dom/video-preview.js":"/static/js/dom/video-preview.js",
+            "/static/js/tool-labels.js":"/static/js/tool-labels.js",
+            "/static/js/state.js":"/static/js/state.js",
+            "/static/js/main.mjs":"/static/js/main.mjs"
+        }
+    }</script>
+    <script type="module" src="/static/js/main.mjs"></script>
 </body>
 </html>
 

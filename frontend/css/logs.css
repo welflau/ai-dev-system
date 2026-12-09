@@ -1,0 +1,508 @@
+/* ==================== 底部日志面板 ==================== */
+
+.log-panel {
+    flex-shrink: 0;
+    display: flex;
+    flex-direction: column;
+    background: var(--bg-card);
+    border-top: 2px solid var(--border);
+    position: relative;
+    height: var(--log-panel-height, 220px);
+    min-height: 36px;
+    max-height: 70vh;
+    transition: height 0s; /* 拖拽时不要动画 */
+    contain: layout style;  /* 隔离 layout 计算，防止 scrollHeight 触发全页重排 */
+}
+
+.log-panel.collapsed {
+    height: 36px !important;
+    min-height: 36px;
+    border-top: 1px solid var(--border);
+}
+
+.log-panel.collapsed .log-panel-body {
+    display: none;
+}
+
+.log-panel.collapsed .log-panel-resize {
+    display: none;
+}
+
+.log-panel.collapsed .log-panel-actions select {
+    display: none;
+}
+
+.log-panel-resize {
+    position: absolute;
+    top: -4px;
+    left: 0;
+    right: 0;
+    height: 8px;
+    cursor: ns-resize;
+    z-index: 10;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+.log-panel-resize::after {
+    content: '';
+    width: 36px;
+    height: 4px;
+    border-radius: 2px;
+    background: var(--border-light);
+    transition: all 0.2s;
+}
+.log-panel-resize:hover::after,
+.log-panel-resize.dragging::after {
+    background: var(--primary);
+    width: 48px;
+    box-shadow: 0 0 8px rgba(79, 70, 229, 0.4);
+}
+
+.log-panel-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 12px;
+    background: var(--bg-elevated);
+    cursor: pointer;
+    user-select: none;
+    flex-shrink: 0;
+    height: 36px;
+    border-bottom: 1px solid var(--border);
+}
+
+.log-panel-title {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--text-secondary);
+}
+
+.log-panel-icon {
+    font-size: 14px;
+}
+
+.log-panel-badge {
+    background: var(--error);
+    color: white;
+    font-size: 10px;
+    font-weight: 700;
+    padding: 0 6px;
+    border-radius: 10px;
+    min-width: 18px;
+    text-align: center;
+    line-height: 16px;
+}
+
+.log-panel-actions {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+}
+
+.log-panel-actions select {
+    background: var(--bg-elevated);
+    color: var(--text-secondary);
+    border: 1px solid var(--border);
+    padding: 2px 6px;
+    border-radius: 4px;
+    font-size: 11px;
+    cursor: pointer;
+}
+.log-search-input {
+    background: var(--bg-elevated);
+    color: var(--text-primary);
+    border: 1px solid var(--border);
+    padding: 2px 8px;
+    border-radius: 4px;
+    font-size: 11px;
+    width: 160px;
+    outline: none;
+    transition: border-color 0.15s, width 0.2s;
+}
+.log-search-input:focus {
+    border-color: var(--primary-light);
+    width: 220px;
+}
+.log-search-input::placeholder { color: var(--text-muted); }
+
+/* ── 扩展面板搜索框（Agent / MCP / Skills / Commands / Rules / Hooks /
+      ConfigPack / OpenSpec 各一个，复用 .log-search-input 的外观） ── */
+.ext-search-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 8px;
+}
+/* ConfigPack 的框在两张卡之上，需要自己撑开间距 */
+.ext-search-row-standalone { margin-bottom: 12px; }
+
+.ext-search-input {
+    flex: 1;
+    min-width: 0;
+    max-width: 380px;
+    width: auto;
+    font-size: 12px;
+    padding: 4px 10px;
+}
+/* 覆盖 .log-search-input:focus 里的固定宽度 —— 这里是弹性布局，
+   focus 时再改 width 会让整行跳动 */
+.ext-search-input:focus { width: auto; }
+
+.ext-search-hint {
+    font-size: 11px;
+    color: var(--text-muted);
+    white-space: nowrap;
+    flex-shrink: 0;
+}
+
+.log-panel-btn {
+    font-size: 14px !important;
+    padding: 2px 4px !important;
+    opacity: 0.7;
+}
+.log-panel-btn:hover {
+    opacity: 1;
+}
+
+.log-panel-body {
+    flex: 1;
+    overflow-y: auto;
+    overflow-x: hidden;
+    min-height: 0;
+}
+
+.log-panel-entries {
+    padding: 4px 0;
+    font-family: 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace;
+    font-size: 12px;
+    line-height: 1.5;
+}
+
+.log-panel-empty {
+    color: var(--text-muted);
+    text-align: center;
+    padding: 20px;
+    font-size: 12px;
+    font-family: inherit;
+}
+
+.log-entry {
+    display: flex;
+    align-items: flex-start;
+    padding: 2px 12px;
+    gap: 8px;
+    border-bottom: 1px solid rgba(46, 51, 69, 0.3);
+    transition: background 0.15s;
+}
+.log-entry:hover {
+    background: var(--bg-hover);
+}
+
+.log-entry-time {
+    color: var(--text-muted);
+    white-space: nowrap;
+    flex-shrink: 0;
+    width: 70px;
+}
+
+.log-entry-level {
+    flex-shrink: 0;
+    width: 38px;
+    font-weight: 700;
+    text-transform: uppercase;
+    font-size: 10px;
+    line-height: 18px;
+    text-align: center;
+    border-radius: 3px;
+    padding: 0 2px;
+}
+.log-entry-level.info {
+    color: var(--info);
+    background: rgba(59, 130, 246, 0.1);
+}
+.log-entry-level.warn {
+    color: var(--warning);
+    background: rgba(245, 158, 11, 0.1);
+}
+.log-entry-level.error {
+    color: var(--error);
+    background: rgba(239, 68, 68, 0.1);
+}
+
+.log-entry-agent {
+    color: var(--primary-light);
+    font-weight: 600;
+    flex-shrink: 0;
+    width: 120px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.log-entry-action {
+    color: var(--accent-light);
+    flex-shrink: 0;
+    width: 80px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.log-entry-status {
+    color: var(--text-muted);
+    flex-shrink: 0;
+    white-space: nowrap;
+}
+.log-entry-status .arrow {
+    color: var(--accent);
+    margin: 0 2px;
+}
+
+.log-entry-msg {
+    color: var(--text);
+    flex: 1;
+    min-width: 0;
+    word-break: break-word;
+}
+
+/* LLM 调用日志样式 */
+.log-entry.llm-call {
+    background: rgba(139, 92, 246, 0.08);
+    border-left: 2px solid rgba(139, 92, 246, 0.5);
+}
+.log-entry.llm-call:hover {
+    background: rgba(139, 92, 246, 0.14);
+}
+.log-entry-badge {
+    font-size: 10px;
+    padding: 1px 5px;
+    border-radius: 3px;
+    font-weight: 600;
+    flex-shrink: 0;
+}
+.log-entry-badge.llm-dur {
+    background: rgba(139, 92, 246, 0.2);
+    color: var(--ads-c-a78bfa);
+}
+.log-entry-badge.llm-tokens {
+    background: rgba(59, 130, 246, 0.2);
+    color: var(--ads-c-60a5fa);
+}
+
+/* 新日志高亮动画 */
+.log-entry.new {
+    animation: logFlash 1s ease;
+}
+
+@keyframes logFlash {
+    0% { background: rgba(79, 70, 229, 0.2); }
+    100% { background: transparent; }
+}
+
+/* ==================== 日志时间线 ==================== */
+
+.log-timeline {
+    position: relative;
+    padding-left: 30px;
+}
+.log-timeline::before {
+    content: '';
+    position: absolute;
+    left: 11px;
+    top: 0;
+    bottom: 0;
+    width: 2px;
+    background: var(--border);
+}
+
+.log-item {
+    position: relative;
+    padding: 10px 0 10px 16px;
+}
+.log-item::before {
+    content: '';
+    position: absolute;
+    left: -24px;
+    top: 16px;
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    background: var(--border-light);
+    border: 2px solid var(--bg);
+}
+.log-item.info::before { background: var(--info); }
+.log-item.warn::before { background: var(--warning); }
+.log-item.error::before { background: var(--error); }
+/* AI 聊天工具调用：浅色圆点 + 淡化样式，与 Agent 操作区分 */
+.log-item.log-chat-tool { opacity: 0.82; }
+.log-item.log-chat-tool::before { background: #805ad5; }
+.log-item.log-chat-tool .log-agent { color: #805ad5; }
+/* 可展开详情块 */
+.log-item-expand {
+    margin-top: 6px;
+    padding: 6px 8px;
+    background: var(--bg);
+    border-radius: 4px;
+    border: 1px solid var(--border);
+    font-size: 11px;
+}
+.log-expand-row {
+    display: flex;
+    gap: 6px;
+    margin-bottom: 3px;
+    align-items: flex-start;
+}
+.log-expand-label {
+    flex-shrink: 0;
+    font-weight: 600;
+    color: var(--text-muted);
+    min-width: 30px;
+}
+.log-expand-val {
+    color: var(--text-secondary);
+    word-break: break-all;
+    line-height: 1.5;
+}
+.log-expand-err { color: var(--error) !important; }
+
+/* 编译/流程详情折叠块（时间轴 reject 等日志） */
+.log-compile-toggle {
+    font-size: 11px;
+    color: var(--warning);
+    opacity: 0.85;
+    cursor: pointer;
+    user-select: none;
+}
+.log-compile-toggle:hover { opacity: 1; }
+
+/* 「📟 后台记录」：跳到后台任务面板里这次执行的完整控制台输出。
+   只在真有对应任务的条目上渲染（见 app.js _logTaskId → _TICKET_TASK_INDEX）——
+   挂一个点了找不到目标的死链，比不挂更糟。
+   **不要**给它 margin-left:auto：紧随其后的 .log-time 已经带了（styles.css 上方），
+   两个 auto 会把剩余空间对半分，链接就飘在 header 中间而不是贴着时间戳。
+   让 .log-time 独占那个 auto，本链接自然被顶到它左边。 */
+.log-task-link,
+.log-chat-link {
+    flex-shrink: 0;
+    font-size: 11px;
+    color: var(--text-muted);
+    opacity: .75;
+    cursor: pointer;
+    user-select: none;
+    padding: 0 4px;
+    border-radius: 3px;
+    transition: color .15s, background .15s, opacity .15s;
+}
+.log-task-link:hover,
+.log-chat-link:hover {
+    opacity: 1;
+    color: var(--primary);
+    background: rgba(124, 106, 247, 0.12);
+}
+.log-task-link.log-task-btn {
+    opacity: .92;
+    padding: 1px 7px;
+    border-radius: 4px;
+    border: 1px solid rgba(124, 106, 247, 0.35);
+    background: rgba(124, 106, 247, 0.10);
+    color: var(--primary);
+    font-weight: 500;
+}
+.log-task-link.log-task-btn:hover {
+    opacity: 1;
+    border-color: rgba(124, 106, 247, 0.65);
+    background: rgba(124, 106, 247, 0.22);
+}
+.compile-err-list {
+    flex: 1;
+    min-width: 0;
+    max-height: 200px;
+    overflow-y: auto;
+}
+.compile-err-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 6px;
+    padding: 2px 0;
+    font-size: 11px;
+    line-height: 1.5;
+}
+.compile-err-file {
+    color: var(--text-secondary);
+    font-family: monospace;
+    font-size: 10px;
+    word-break: break-all;
+}
+.compile-err-code {
+    color: var(--error);
+    font-weight: 600;
+    font-size: 10px;
+}
+.compile-err-cat {
+    color: var(--text-muted);
+    font-size: 10px;
+    padding: 0 4px;
+    border: 1px solid var(--border);
+    border-radius: 3px;
+}
+.compile-err-msg {
+    color: var(--text);
+    flex: 1;
+    min-width: 120px;
+}
+.compile-warn-row .compile-err-msg { color: var(--warning); }
+.compile-raw-log {
+    flex: 1;
+    min-width: 0;
+    margin: 0;
+    max-height: 220px;
+    overflow: auto;
+    font-family: monospace;
+    font-size: 10px;
+    line-height: 1.45;
+    white-space: pre-wrap;
+    word-break: break-all;
+    color: var(--text-secondary);
+    background: var(--bg);
+    padding: 6px 8px;
+    border-radius: 4px;
+}
+
+.log-header {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 4px;
+}
+.log-agent {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--primary-light);
+}
+.log-action {
+    font-size: 12px;
+    color: var(--text-muted);
+    padding: 1px 6px;
+    background: var(--bg-elevated);
+    border-radius: 4px;
+}
+.log-time {
+    font-size: 11px;
+    color: var(--text-muted);
+    margin-left: auto;
+}
+.log-message {
+    font-size: 13px;
+    color: var(--text-secondary);
+}
+.log-status-change {
+    font-size: 12px;
+    color: var(--text-muted);
+}
+.log-status-change .arrow { color: var(--accent); margin: 0 4px; }
+

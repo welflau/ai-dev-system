@@ -1,0 +1,606 @@
+/* ==================== LLM 对话记录样式 ==================== */
+
+.llm-conv-card {
+    background: var(--bg-elevated);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    margin-bottom: 8px;
+    cursor: pointer;
+    transition: border-color 0.2s;
+}
+.llm-conv-card:hover {
+    border-color: var(--primary-light);
+}
+.llm-conv-header {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 10px 12px;
+    font-size: 12px;
+    flex-wrap: wrap;
+}
+.llm-conv-num {
+    background: var(--primary);
+    color: white;
+    padding: 1px 6px;
+    border-radius: 3px;
+    font-size: 11px;
+    font-weight: 600;
+}
+.llm-conv-agent {
+    color: var(--accent);
+    font-weight: 600;
+}
+.llm-conv-action {
+    color: var(--text-secondary);
+}
+.llm-conv-meta {
+    color: var(--text-muted);
+    font-size: 11px;
+    margin-left: auto;
+}
+.llm-conv-time {
+    color: var(--text-muted);
+    font-size: 11px;
+}
+.llm-conv-detail {
+    border-top: 1px solid var(--border);
+    padding: 12px;
+}
+.llm-conv-section {
+    margin-bottom: 16px;
+}
+.llm-conv-section:last-child {
+    margin-bottom: 0;
+}
+.llm-conv-section h5 {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text-secondary);
+    margin-bottom: 8px;
+}
+.llm-msg {
+    margin-bottom: 8px;
+    border-radius: var(--radius-sm);
+    overflow: hidden;
+}
+.llm-msg-role {
+    font-size: 11px;
+    font-weight: 600;
+    padding: 4px 8px;
+    background: var(--bg);
+}
+.llm-msg.system .llm-msg-role { color: var(--warning); }
+.llm-msg.user .llm-msg-role { color: var(--info); }
+.llm-msg.assistant .llm-msg-role { color: var(--success); }
+.llm-msg-content {
+    padding: 8px;
+    font-size: 12px;
+    line-height: 1.6;
+    color: var(--text-secondary);
+    background: var(--bg);
+    white-space: pre-wrap;
+    word-break: break-all;
+    max-height: 400px;
+    overflow-y: auto;
+    margin: 0;
+    font-family: 'JetBrains Mono', 'Fira Code', Consolas, monospace;
+}
+.llm-response-content {
+    padding: 10px;
+    font-size: 12px;
+    line-height: 1.6;
+    color: var(--text);
+    background: var(--bg);
+    border-radius: var(--radius-sm);
+    white-space: pre-wrap;
+    word-break: break-all;
+    max-height: 500px;
+    overflow-y: auto;
+    margin: 0;
+    font-family: 'JetBrains Mono', 'Fira Code', Consolas, monospace;
+}
+
+/* ==================== 产出文件样式 ==================== */
+
+.artifact-card {
+    background: var(--bg-elevated);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    margin-bottom: 8px;
+    padding: 10px;
+    cursor: pointer;
+    transition: border-color 0.2s;
+}
+.artifact-card:hover {
+    border-color: var(--accent);
+}
+.artifact-header {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 10px 12px;
+    font-size: 13px;
+}
+.artifact-icon {
+    font-size: 16px;
+}
+
+/* 产出分类折叠组（默认全部折叠，点击分类头展开该分类最新版本） */
+.artifact-group {
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    margin-bottom: 8px;
+    overflow: hidden;
+    background: var(--bg-elevated);
+}
+.artifact-group-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 9px 12px;
+    cursor: pointer;
+    font-size: 13px;
+    transition: background 0.15s;
+}
+.artifact-group-head:hover {
+    background: var(--bg-hover);
+}
+.artifact-group-arrow {
+    color: var(--text-muted);
+    font-size: 12px;
+    width: 12px;
+    flex-shrink: 0;
+}
+.artifact-history-btn {
+    font-size: 11px !important;
+    padding: 2px 9px;
+    white-space: nowrap;
+}
+.artifact-group-body {
+    padding: 4px 10px 10px;
+    border-top: 1px solid var(--border);
+}
+.artifact-group-body .artifact-card {
+    margin-bottom: 0;
+    border: none;
+    background: transparent;
+    cursor: default;
+}
+.artifact-group-body .artifact-card:hover {
+    border-color: transparent;
+}
+.artifact-name {
+    font-weight: 500;
+    color: var(--text);
+}
+.artifact-type {
+    font-size: 11px;
+}
+.artifact-time {
+    font-size: 11px;
+    color: var(--text-muted);
+    margin-left: auto;
+}
+.artifact-files {
+    padding: 8px 12px;
+    border-top: 1px solid var(--border);
+}
+.artifact-files h6 {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text-secondary);
+    margin: 0 0 6px;
+}
+.artifact-file-item {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 3px 0;
+    font-size: 12px;
+    color: var(--text-secondary);
+}
+.artifact-file-item .file-icon {
+    font-size: 12px;
+}
+.artifact-file-item .file-name {
+    font-family: 'JetBrains Mono', 'Fira Code', Consolas, monospace;
+}
+.artifact-file-item .file-lang {
+    font-size: 10px;
+    color: var(--text-muted);
+    background: var(--bg);
+    padding: 1px 4px;
+    border-radius: 3px;
+}
+.artifact-content-expand {
+    border-top: 1px solid var(--border);
+    padding: 0;
+}
+.artifact-raw-content {
+    padding: 10px 12px;
+    font-size: 12px;
+    line-height: 1.5;
+    color: var(--text-secondary);
+    background: var(--bg);
+    white-space: pre-wrap;
+    word-break: break-all;
+    max-height: 500px;
+    overflow-y: auto;
+    margin: 0;
+    font-family: 'JetBrains Mono', 'Fira Code', Consolas, monospace;
+}
+
+
+/* SOP 流程配置 */
+.sop-flow-container {
+    overflow-x: auto;
+    padding: 16px 0;
+}
+.sop-flow-container svg {
+    display: block;
+    margin: 0 auto;
+}
+.sop-table {
+    width: 100%;
+    margin-top: 20px;
+    border-collapse: collapse;
+    font-size: 13px;
+}
+.sop-table th {
+    background: var(--bg-elevated);
+    padding: 8px 12px;
+    text-align: left;
+    font-weight: 600;
+    border-bottom: 2px solid var(--border);
+}
+.sop-table td {
+    padding: 8px 12px;
+    border-bottom: 1px solid var(--border);
+}
+.sop-table code {
+    font-size: 11px;
+    background: var(--bg);
+    padding: 2px 5px;
+    border-radius: 3px;
+}
+
+/* 环境管理卡片 */
+.env-cards {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 16px;
+}
+.env-card {
+    background: var(--bg-elevated);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 16px;
+    transition: border-color 0.2s;
+}
+.env-card.env-running {
+    border-color: var(--primary);
+}
+.env-card-header {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 12px;
+}
+.env-icon { font-size: 20px; }
+.env-label { font-weight: 600; font-size: 14px; flex: 1; }
+.env-status-dot {
+    width: 8px; height: 8px; border-radius: 50%;
+}
+.env-status-text {
+    font-size: 11px; color: var(--text-muted);
+}
+.env-card-body { margin-bottom: 12px; }
+.env-info-row {
+    display: flex;
+    justify-content: space-between;
+    padding: 3px 0;
+    font-size: 12px;
+}
+.env-info-label {
+    color: var(--text-muted);
+    min-width: 60px;
+}
+.env-info-value {
+    color: var(--text);
+    text-align: right;
+}
+/* 部署路径通常是长绝对路径，省略中间（从尾部优先保留） */
+.env-path-value {
+    font-family: monospace;
+    font-size: 11px;
+    max-width: 180px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    direction: rtl;           /* 从右往左显示，优先保留路径末尾 */
+    text-align: left;         /* 内容还是正向 */
+    unicode-bidi: plaintext;
+}
+.env-preview-link {
+    color: var(--primary);
+    text-decoration: none;
+    font-size: 12px;
+}
+.env-preview-link:hover { text-decoration: underline; }
+.env-card-actions {
+    display: flex;
+    gap: 8px;
+    margin-bottom: 8px;
+}
+.env-desc {
+    font-size: 11px;
+    color: var(--text-muted);
+    border-top: 1px solid var(--border);
+    padding-top: 8px;
+    margin-top: 4px;
+}
+@media (max-width: 900px) {
+    .env-cards { grid-template-columns: 1fr; }
+}
+
+/* 产出文件链接 */
+.artifact-file-list {
+    margin-top: 6px;
+    padding: 4px 0;
+}
+.artifact-file-link {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding: 3px 8px;
+    font-size: 12px;
+    cursor: pointer;
+    border-radius: 4px;
+    transition: background 0.15s;
+    text-decoration: none;
+    font-family: 'JetBrains Mono', 'Fira Code', Consolas, monospace;
+}
+.artifact-file-link:hover {
+    background: var(--bg-hover);
+}
+.artifact-file-link .file-icon {
+    font-size: 12px;
+    flex-shrink: 0;
+}
+.artifact-file-link .file-dir {
+    color: var(--text-muted);
+    font-size: 11px;
+}
+.artifact-file-link .file-name {
+    color: var(--primary);
+    font-weight: 500;
+}
+.artifact-file-link:hover .file-name {
+    text-decoration: underline;
+}
+
+/* ==================== 配置 Tab: 执行命令 ==================== */
+
+.cmd-list {
+    padding: 12px;
+}
+
+.cmd-group {
+    margin-bottom: 16px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    overflow: hidden;
+}
+
+.cmd-group-header {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 10px 14px;
+    background: var(--bg);
+    border-bottom: 1px solid var(--border);
+    font-weight: 600;
+    font-size: 13px;
+}
+
+.cmd-group-icon { font-size: 16px; }
+.cmd-group-title { color: var(--text-primary); }
+
+.cmd-item {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 14px;
+    border-bottom: 1px solid var(--border-light);
+    font-size: 12px;
+    font-family: 'JetBrains Mono', 'Fira Code', Consolas, monospace;
+    transition: background 0.15s;
+}
+
+.cmd-item:last-child { border-bottom: none; }
+.cmd-item:hover { background: var(--bg); }
+
+.cmd-step {
+    color: var(--text-muted);
+    min-width: 28px;
+    font-weight: 600;
+}
+
+.cmd-icon { font-size: 14px; min-width: 18px; text-align: center; }
+
+.cmd-type {
+    color: var(--primary);
+    font-weight: 600;
+    min-width: 80px;
+    font-family: inherit;
+}
+
+.cmd-text {
+    flex: 1;
+    color: var(--text-secondary);
+    word-break: break-all;
+}
+
+.cmd-duration {
+    color: var(--text-muted);
+    font-size: 11px;
+    min-width: 60px;
+    text-align: right;
+}
+
+.cmd-status-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    flex-shrink: 0;
+}
+
+.cmd-status-dot.cmd-success { background: var(--success); }
+.cmd-status-dot.cmd-fail { background: var(--error); }
+.cmd-item.cmd-fail { background: rgba(255, 77, 79, 0.05); }
+
+
+/* ==================== 仓库文件浏览 ==================== */
+
+
+/* ==================== 输入框组合 ==================== */
+
+.input-with-button {
+    display: flex;
+    gap: 8px;
+    align-items: stretch;
+}
+
+.input-with-button input {
+    flex: 1;
+}
+
+.input-with-button .btn-sm {
+    padding: 8px 12px;
+    min-width: 40px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+/* ==================== 单选按钮组 ==================== */
+
+.radio-group {
+    display: flex;
+    gap: 20px;
+    margin-top: 8px;
+}
+
+.radio-label {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    cursor: pointer;
+    font-size: 14px;
+    color: var(--text);
+}
+
+.radio-label input[type="radio"] {
+    width: 18px;
+    height: 18px;
+    cursor: pointer;
+    accent-color: var(--primary);
+}
+
+/* ==================== 分割线 ==================== */
+
+.divider {
+    border: none;
+    border-top: 1px solid var(--border);
+    margin: 20px 0;
+}
+
+/* ==================== 提示信息 ==================== */
+
+.alert {
+    padding: 12px 14px;
+    border-radius: var(--radius-sm);
+    font-size: 13px;
+    line-height: 1.5;
+}
+
+.alert-info {
+    background: rgba(59, 130, 246, 0.1);
+    border: 1px solid rgba(59, 130, 246, 0.2);
+    color: var(--text-primary);
+}
+
+.alert-info strong {
+    display: block;
+    margin-bottom: 6px;
+    color: var(--primary);
+}
+
+.alert-info #detectInfoContent {
+    margin-top: 6px;
+    font-family: 'JetBrains Mono', 'Fira Code', Consolas, monospace;
+    font-size: 12px;
+    white-space: pre-wrap;
+}
+
+
+/* ==================== 路径选择器 ==================== */
+
+.path-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    max-height: 350px;
+    overflow-y: auto;
+    padding: 8px 0;
+}
+
+.path-option {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 12px 16px;
+    background: var(--bg-elevated);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    cursor: pointer;
+    transition: var(--transition);
+    position: relative;
+}
+
+.path-option:hover {
+    background: var(--bg-hover);
+    border-color: var(--primary);
+    transform: translateX(2px);
+}
+
+.path-icon {
+    font-size: 20px;
+    flex-shrink: 0;
+}
+
+.path-text {
+    font-family: 'Consolas', 'Monaco', monospace;
+    color: var(--text);
+    flex: 1;
+    word-break: break-all;
+}
+
+.path-hint {
+    color: var(--warning);
+    font-size: 12px;
+    flex-shrink: 0;
+}
+
+.path-tip {
+    margin-top: 12px;
+    padding: 10px 12px;
+    background: rgba(6, 182, 212, 0.1);
+    border-left: 3px solid var(--accent);
+    border-radius: 4px;
+    font-size: 13px;
+    color: var(--text-secondary);
+    line-height: 1.5;
+}
+

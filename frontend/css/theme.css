@@ -1,0 +1,527 @@
+/* ==========================================
+   AI 自动开发系统 — 工单管理看板样式
+   ========================================== */
+
+:root {
+    /* 主色调 */
+    --primary: #4f46e5;
+    --primary-light: #818cf8;
+    --primary-dark: #3730a3;
+    --accent: #06b6d4;
+    --accent-light: #22d3ee;
+
+    /* 状态色 */
+    --success: #22c55e;
+    --warning: #f59e0b;
+    --error: #ef4444;
+    --info: #3b82f6;
+
+    /* 灰阶 */
+    --bg: #0f1117;
+    --bg-card: #1a1d27;
+    --bg-elevated: #232733;
+    --bg-hover: #2a2e3a;
+    --border: #2e3345;
+    --border-light: #3a3f52;
+    --text: #e4e7f0;
+    --text-secondary: #9ca3af;
+    --text-muted: #6b7280;
+
+    /* 尺寸 */
+    --sidebar-width: 168px;
+    --topbar-height: 52px;
+    --metrics-bar-height: 26px;
+    /* 顶栏 + 指标条总占位（全屏时仅指标条，见 body.chat-fullscreen） */
+    --chrome-top: calc(var(--topbar-height) + var(--metrics-bar-height));
+    --app-stage-height: calc(100vh - var(--chrome-top));
+    /* 壳层三栏顶行统一高度：侧栏标题 | 工作区 Tabs | 右栏 Tabs */
+    --shell-titlebar-height: 40px;
+    --radius: 8px;
+    --radius-sm: 6px;
+
+    /* 动画 */
+    --transition: all 0.2s ease;
+}
+
+/* ============================================================
+   UI 主题（仅配色）：Normal / Light / Dark
+   ------------------------------------------------------------
+   · 上方 :root 保留 Normal 经典配色；首次打开使用 Dark 主题
+   · 以下规则仅用 [data-theme] 覆盖「颜色变量」，不含任何布局属性
+   · 历史「影子变量」（--danger / --text-primary / --bg-secondary 等）
+     只在此处定义：Normal 下仍未定义，继续走原有 fallback，
+     从而保证 Normal 视觉 100% 不变
+   · highlight.js 为深色 CDN 主题，故仅 Light 需覆盖 token 色
+   ============================================================ */
+
+/* ---------- Light：偏白背景（参考 docs/assets/20261116_主题Light参考配色.png） ---------- */
+:root[data-theme="light"] {
+    /* 中性色阶：面板 #fcfcfc / 工作区 #f8f9fb / 浮起 #ffffff */
+    --bg: #f8f9fb;
+    --bg-card: #fcfcfc;
+    --bg-elevated: #ffffff;
+    --bg-hover: #f0f2f6;
+    --border: #e2e5eb;
+    --border-light: #eceef3;
+    --text: #202634;
+    /* 实测：原 --text-secondary #6b7280 / --text-muted #9ca3af 在白底分别约 4.6:1 / 2.5:1，
+       后者大面积文字过淡。整体加深一档，三级层次保持且均达 WCAG AA */
+    --text-secondary: #4b5563;
+    --text-muted: #6b7280;
+
+    /* 品牌色：取参考图主按钮 #306ce8；-light 取深蓝以保证白底文字可读 */
+    --primary: #306ce8;
+    --primary-light: #2b5fd0;
+    --primary-dark: #2454c4;
+    --accent: #0e7490;
+    --accent-light: #155e75;
+
+    /* 状态色：白底下加深一档，保证小字对比度 */
+    --success: #15803d;
+    --warning: #b45309;
+    --error: #b91c1c;
+    --info: #1d4ed8;
+
+    /* 影子变量补齐（仅 Light/Dark 生效，Normal 继续走原 fallback） */
+    --text-primary: var(--text);
+    --danger: var(--error);
+    --bg-secondary: #f1f3f7;
+    --bg-tertiary: #e9ecf2;
+    --bg-base: var(--bg);
+    --bg-main: var(--bg);
+    --card-bg: var(--bg-card);
+    --surface: var(--bg-card);
+    --surface-hover: var(--bg-hover);
+    --surface-code: #f4f6fa;
+    --border-subtle: var(--border);
+    --border-color: var(--border);
+    --hover: rgba(0, 0, 0, 0.05);
+    --hover-bg: rgba(0, 0, 0, 0.03);
+    --accent-bg: rgba(48, 108, 232, 0.12);
+    --primary-op: rgba(48, 108, 232, 0.12);
+    --primary-bg: rgba(48, 108, 232, 0.12);
+    --primary-muted: rgba(48, 108, 232, 0.12);
+
+    /* 参考图语义色（P0 预留，P1 接入引用点） */
+    --bg-user-bubble: #e0e8f8;
+    --bg-diff-add: #e6f4ea;
+    --bg-diff-del: #fde8ec;
+    --bg-danger-soft: #fcd8d8;
+
+    /* highlight.js token 色（白底可读） */
+    --hljs-fg: #383a42;
+    --hljs-comment: #8b8f98;
+    --hljs-keyword: #a626a4;
+    --hljs-string: #50a14f;
+    --hljs-number: #986801;
+    --hljs-title: #4078f2;
+    --hljs-builtin: #0184bc;
+    --hljs-deletion: #e45649;
+}
+
+/* ---------- Dark：偏黑背景（参考 docs/assets/20261116_主题Dark参考配色.png / Cursor 风格） ---------- */
+:root[data-theme="dark"] {
+    /* 中性灰阶：#141414 主背景 / #181818 侧栏 / #202020 浮起 / #252525 hover */
+    --bg: #141414;
+    --bg-card: #181818;
+    --bg-elevated: #202020;
+    --bg-hover: #252525;
+    --border: #2e2e2e;
+    --border-light: #383838;
+    --text: #f0f0f0;
+    --text-secondary: #b4b4b4;
+    --text-muted: #808080;
+
+    /* 品牌色沿用靛蓝系，在纯黑底上适度提亮 */
+    --primary: #6366f1;
+    --primary-light: #818cf8;
+    --primary-dark: #4f46e5;
+    --accent: #22d3ee;
+    --accent-light: #67e8f9;
+    --success: #4ade80;
+    --warning: #fbbf24;
+    --error: #f87171;
+    --info: #60a5fa;
+
+    --text-primary: var(--text);
+    --danger: var(--error);
+    --bg-secondary: #1c1c1c;
+    --bg-tertiary: #242424;
+    --bg-base: var(--bg);
+    --bg-main: var(--bg);
+    --card-bg: var(--bg-card);
+    --surface: var(--bg-card);
+    --surface-hover: var(--bg-hover);
+    --surface-code: #1a1a1a;
+    --border-subtle: var(--border);
+    --border-color: var(--border);
+    --hover: rgba(255, 255, 255, 0.06);
+    --hover-bg: rgba(255, 255, 255, 0.04);
+    --accent-bg: rgba(99, 102, 241, 0.18);
+    --primary-op: rgba(99, 102, 241, 0.18);
+    --primary-bg: rgba(99, 102, 241, 0.18);
+    --primary-muted: rgba(99, 102, 241, 0.18);
+
+    --bg-user-bubble: #202020;
+    --bg-diff-add: #203327;
+    --bg-diff-del: #381322;
+    --bg-danger-soft: #3a1a20;
+}
+
+/* ---------- 核心壳层：少量硬编码装饰色随主题适配 ----------
+   选择器带 :root[data-theme]，Normal 下完全不匹配，视觉零变化 */
+:root[data-theme="light"] .nav-item.active { background: rgba(48, 108, 232, 0.10); }
+:root[data-theme="dark"]  .nav-item.active { background: rgba(99, 102, 241, 0.18); }
+
+:root[data-theme="light"] .board-column-blocked .column-header,
+:root[data-theme="light"] .board-column-blocked .column-count { color: #dc2626; }
+
+/* Light：核心壳层历史硬编码的「亮色文字 / 深色块」在白底不可读，统一改深 */
+:root[data-theme="light"] .tag-priority-1,
+:root[data-theme="light"] .tag-priority-critical,
+:root[data-theme="light"] .chat-file-error,
+:root[data-theme="light"] .icebreak-env-link.is-stop { color: #dc2626; }
+:root[data-theme="light"] .icebreak-env-link.is-stop:hover:not(:disabled) { border-color: #dc2626; }
+:root[data-theme="light"] .tag-priority-2,
+:root[data-theme="light"] .tag-priority-high { color: #b45309; }
+:root[data-theme="light"] .tag-priority-3,
+:root[data-theme="light"] .tag-priority-medium { color: #1d4ed8; }
+:root[data-theme="light"] .icebreak-env-port,
+:root[data-theme="light"] .icebreak-env-link.is-web { color: #4338ca; }
+:root[data-theme="light"] .icebreak-env-badge.is-running,
+:root[data-theme="light"] .icebreak-env-link.is-start { color: #15803d; }
+:root[data-theme="light"] .icebreak-env-link.is-start:hover:not(:disabled) { border-color: #15803d; }
+:root[data-theme="light"] .icebreak-env-badge.is-stopped { color: #64748b; }
+:root[data-theme="light"] .icebreak-env-link.is-web-primary { color: #0369a1; }
+:root[data-theme="light"] .icebreak-env-link.is-web-primary:hover:not(:disabled) { border-color: #0369a1; }
+:root[data-theme="light"] .icebreak-env-section { background: rgba(15, 23, 42, 0.03); }
+
+/* ---------- highlight.js：仅 Light 需覆盖 ----------
+   CDN(atom-one-dark) 在 styles.css 之后加载，故用 :root[data-theme] 提高选择器优先级 */
+:root[data-theme="light"] .hljs { color: var(--hljs-fg); }
+:root[data-theme="light"] .hljs-comment,
+:root[data-theme="light"] .hljs-quote { color: var(--hljs-comment); }
+:root[data-theme="light"] .hljs-keyword,
+:root[data-theme="light"] .hljs-selector-tag,
+:root[data-theme="light"] .hljs-literal,
+:root[data-theme="light"] .hljs-formula { color: var(--hljs-keyword); }
+:root[data-theme="light"] .hljs-string,
+:root[data-theme="light"] .hljs-regexp,
+:root[data-theme="light"] .hljs-addition,
+:root[data-theme="light"] .hljs-attribute,
+:root[data-theme="light"] .hljs-meta .hljs-string { color: var(--hljs-string); }
+:root[data-theme="light"] .hljs-number,
+:root[data-theme="light"] .hljs-attr,
+:root[data-theme="light"] .hljs-variable,
+:root[data-theme="light"] .hljs-template-variable,
+:root[data-theme="light"] .hljs-type,
+:root[data-theme="light"] .hljs-selector-attr,
+:root[data-theme="light"] .hljs-selector-class,
+:root[data-theme="light"] .hljs-selector-pseudo { color: var(--hljs-number); }
+:root[data-theme="light"] .hljs-title,
+:root[data-theme="light"] .hljs-title.class_,
+:root[data-theme="light"] .hljs-title.function_,
+:root[data-theme="light"] .hljs-section,
+:root[data-theme="light"] .hljs-name { color: var(--hljs-title); }
+:root[data-theme="light"] .hljs-built_in,
+:root[data-theme="light"] .hljs-symbol,
+:root[data-theme="light"] .hljs-bullet,
+:root[data-theme="light"] .hljs-link,
+:root[data-theme="light"] .hljs-code,
+:root[data-theme="light"] .hljs-operator { color: var(--hljs-builtin); }
+:root[data-theme="light"] .hljs-deletion { color: var(--hljs-deletion); }
+
+/* ============================================================
+   P1 硬编码色别名：Normal 值 = 原硬编码色（保证 Normal 视觉零变化）
+   --ads-c-*  按原色值一对一命名，三套主题各给一组色值
+   ============================================================ */
+
+/* Normal：原色，零变化 */
+:root {
+    --ads-c-ef4444: #ef4444;
+    --ads-c-22c55e: #22c55e;
+    --ads-c-34d058: #34d058;
+    --ads-c-f59e0b: #f59e0b;
+    --ads-c-f97316: #f97316;
+    --ads-c-f0a020: #f0a020;
+    --ads-c-eab308: #eab308;
+    --ads-c-e6a817: #e6a817;
+    --ads-c-ea4a5a: #ea4a5a;
+    --ads-c-e53e3e: #e53e3e;
+    --ads-c-dc2626: #dc2626;
+    --ads-c-f87171: #f87171;
+    --ads-c-ff7b7b: #ff7b7b;
+    --ads-c-ca8a04: #ca8a04;
+    --ads-c-e67e22: #e67e22;
+    --ads-c-3b82f6: #3b82f6;
+    --ads-c-60a5fa: #60a5fa;
+    --ads-c-63b3ed: #63b3ed;
+    --ads-c-58a6ff: #58a6ff;
+    --ads-c-79c0ff: #79c0ff;
+    --ads-c-38bdf8: #38bdf8;
+    --ads-c-10b981: #10b981;
+    --ads-c-3fb950: #3fb950;
+    --ads-c-4ade80: #4ade80;
+    --ads-c-68d391: #68d391;
+    --ads-c-a8ff78: #a8ff78;
+    --ads-c-34d399: #34d399;
+    --ads-c-a855f7: #a855f7;
+    --ads-c-a371f7: #a371f7;
+    --ads-c-d2a8ff: #d2a8ff;
+    --ads-c-a78bfa: #a78bfa;
+    --ads-c-818cf8: #818cf8;
+    --ads-c-a5b4fc: #a5b4fc;
+    --ads-c-fbbf24: #fbbf24;
+    --ads-c-fff: #fff;
+    --ads-c-8b949e: #8b949e;
+    --ads-c-a0aec0: #a0aec0;
+    --ads-c-718096: #718096;
+    --ads-c-94a3b8: #94a3b8;
+    --ads-c-6b7280: #6b7280;
+    --ads-c-e2e8f0: #e2e8f0;
+    --ads-c-fffff0: #fffff0;
+    --ads-c-bee3f8: #bee3f8;
+    --ads-c-2b6cb0: #2b6cb0;
+    --ads-c-d69e2e: #d69e2e;
+    --ads-c-4299e1: #4299e1;
+}
+/* Light：白底下加深亮色 / 提亮深块 */
+:root[data-theme="light"] {
+    --ads-c-ef4444: #dc2626;
+    --ads-c-22c55e: #16a34a;
+    --ads-c-34d058: #16a34a;
+    --ads-c-f59e0b: #d97706;
+    --ads-c-f97316: #c2410c;
+    --ads-c-f0a020: #b45309;
+    --ads-c-eab308: #a16207;
+    --ads-c-e6a817: #a16207;
+    --ads-c-ea4a5a: #dc2626;
+    --ads-c-e53e3e: #dc2626;
+    --ads-c-dc2626: #b91c1c;
+    --ads-c-f87171: #dc2626;
+    --ads-c-ff7b7b: #dc2626;
+    --ads-c-ca8a04: #a16207;
+    --ads-c-e67e22: #c2410c;
+    --ads-c-3b82f6: #2563eb;
+    --ads-c-60a5fa: #1d4ed8;
+    --ads-c-63b3ed: #1d4ed8;
+    --ads-c-58a6ff: #1d4ed8;
+    --ads-c-79c0ff: #1d4ed8;
+    --ads-c-38bdf8: #0369a1;
+    --ads-c-10b981: #047857;
+    --ads-c-3fb950: #15803d;
+    --ads-c-4ade80: #15803d;
+    --ads-c-68d391: #15803d;
+    --ads-c-a8ff78: #15803d;
+    --ads-c-34d399: #047857;
+    --ads-c-a855f7: #7c3aed;
+    --ads-c-a371f7: #7c3aed;
+    --ads-c-d2a8ff: #7c3aed;
+    --ads-c-a78bfa: #7c3aed;
+    --ads-c-818cf8: #4338ca;
+    --ads-c-a5b4fc: #4338ca;
+    --ads-c-fbbf24: #b45309;
+    --ads-c-fff: #ffffff;
+    --ads-c-8b949e: #64748b;
+    --ads-c-a0aec0: #64748b;
+    --ads-c-718096: #64748b;
+    --ads-c-94a3b8: #64748b;
+    --ads-c-6b7280: #64748b;
+    --ads-c-e2e8f0: #475569;   /* 原 #e2e8f0 在白底仅 1.2:1，改深保证 code 文字可读 */
+    --ads-c-fffff0: #fffbe6;
+    --ads-c-bee3f8: #dbeafe;
+    --ads-c-2b6cb0: #1d4ed8;
+    --ads-c-d69e2e: #a16207;
+    --ads-c-4299e1: #1d4ed8;
+}
+/* Dark：黑底下提亮深色 / 保持亮色 */
+:root[data-theme="dark"] {
+    --ads-c-ef4444: #f87171;
+    --ads-c-22c55e: #4ade80;
+    --ads-c-34d058: #4ade80;
+    --ads-c-f59e0b: #fbbf24;
+    --ads-c-f97316: #fb923c;
+    --ads-c-f0a020: #fbbf24;
+    --ads-c-eab308: #facc15;
+    --ads-c-e6a817: #facc15;
+    --ads-c-ea4a5a: #f87171;
+    --ads-c-e53e3e: #f87171;
+    --ads-c-dc2626: #f87171;
+    --ads-c-f87171: #f87171;
+    --ads-c-ff7b7b: #f87171;
+    --ads-c-ca8a04: #facc15;
+    --ads-c-e67e22: #fb923c;
+    --ads-c-3b82f6: #60a5fa;
+    --ads-c-60a5fa: #60a5fa;
+    --ads-c-63b3ed: #63b3ed;
+    --ads-c-58a6ff: #58a6ff;
+    --ads-c-79c0ff: #79c0ff;
+    --ads-c-38bdf8: #38bdf8;
+    --ads-c-10b981: #34d399;
+    --ads-c-3fb950: #3fb950;
+    --ads-c-4ade80: #4ade80;
+    --ads-c-68d391: #68d391;
+    --ads-c-a8ff78: #a8ff78;
+    --ads-c-34d399: #34d399;
+    --ads-c-a855f7: #c084fc;
+    --ads-c-a371f7: #a371f7;
+    --ads-c-d2a8ff: #d2a8ff;
+    --ads-c-a78bfa: #a78bfa;
+    --ads-c-818cf8: #818cf8;
+    --ads-c-a5b4fc: #a5b4fc;
+    --ads-c-fbbf24: #fbbf24;
+    --ads-c-fff: #ffffff;
+    --ads-c-8b949e: #8b949e;
+    --ads-c-a0aec0: #a0aec0;
+    --ads-c-718096: #94a3b8;
+    --ads-c-94a3b8: #94a3b8;
+    --ads-c-6b7280: #9ca3af;
+    --ads-c-e2e8f0: #cbd5e1;
+    --ads-c-fffff0: #2a2416;
+    --ads-c-bee3f8: #1c3a4a;
+    --ads-c-2b6cb0: #93c5fd;
+    --ads-c-d69e2e: #fbbf24;
+    --ads-c-4299e1: #93c5fd;
+}
+/* ============================================================
+   P2 fallback 收敛：Normal 下生效的 fallback 色，收敛为变量引用
+   仅 :root 定义；Light/Dark 下对应变量已定义，fallback 不参与计算
+   ============================================================ */
+:root {
+    --ads-c-151b2d: #151b2d;   /* 原 fallback 值 */
+    --ads-c-16181f: #16181f;   /* 原 fallback 值 */
+    --ads-c-1a1a2e: #1a1a2e;   /* 原 fallback 值 */
+    --ads-c-1a1f2e: #1a1f2e;   /* 原 fallback 值 */
+    --ads-c-1e1e2e: #1e1e2e;   /* 原 fallback 值 */
+    --ads-c-1e2030: #1e2030;   /* 原 fallback 值 */
+    --ads-c-e0e0e0: #e0e0e0;   /* 原 fallback 值 */
+    --ads-c-e5534b: #e5534b;   /* 原 fallback 值 */
+    --ads-c-fc8181: #fc8181;   /* 原 fallback 值 */
+    --ads-fb-0-0-0-0002: rgba(0,0,0,0.02);   /* 原 fallback 值 */
+    --ads-fb-255-255-255-0003: rgba(255,255,255,0.03);   /* 原 fallback 值 */
+    --ads-fb-255-255-255-0005: rgba(255,255,255,0.05);   /* 原 fallback 值 */
+    --ads-fb-255-255-255-0006: rgba(255,255,255,0.06);   /* 原 fallback 值 */
+    --ads-fb-59-130-246-0015: rgba(59, 130, 246, 0.15);   /* 原 fallback 值 */
+    --ads-fb-99-102-241-0012: rgba(99, 102, 241, 0.12);   /* 原 fallback 值 */
+    --ads-fb-99-102-241-0015: rgba(99,102,241,0.15);   /* 原 fallback 值 */
+}
+
+/* ---------- P2 收尾：剩余亮色文字在 Light 白底不可读，按语义改深 ----------
+   沿用 P0 手法：仅 :root[data-theme] 覆盖，Normal 下不匹配、零变化 */
+/* #f3f4f8 -> #202634 */
+:root[data-theme="light"] .md-preview h6,
+:root[data-theme="light"] .main-ws-md h6,
+:root[data-theme="light"] .md-preview strong,
+:root[data-theme="light"] .main-ws-md strong,
+:root[data-theme="light"] .md-preview th,
+:root[data-theme="light"] .main-ws-md th { color: #202634; }
+:root[data-theme="light"] .tl-media-badge { color: #475569; }
+/* #93c5fd -> #1d4ed8 */
+:root[data-theme="light"] .tl-preview-ext { color: #1d4ed8; }
+/* #8eb4ff -> #1d4ed8 */
+:root[data-theme="light"] .md-preview a,
+:root[data-theme="light"] .main-ws-md a { color: #1d4ed8; }
+/* #e8c4a0 -> #92400e */
+:root[data-theme="light"] .main-ws-md code:not(pre code) { color: #92400e; }
+/* #d7dbe6 -> #202634 */
+:root[data-theme="light"] .md-preview pre code,
+:root[data-theme="light"] .main-ws-md pre code { color: #202634; }
+/* #e2c08d -> #92400e */
+:root[data-theme="light"] .crp-round-thinking code:not(pre code) { color: #92400e; }
+/* #f0b429 -> #a16207 */
+:root[data-theme="light"] .cto-line-warn { color: #a16207; }
+/* #7dd3fc -> #0369a1 */
+:root[data-theme="light"] .thought-file-chip.thought-image-chip { color: #0369a1; }
+/* #a7f3d0 -> #15803d */
+:root[data-theme="light"] .tl-preview-url { color: #15803d; }
+/* #86efac -> #15803d */
+:root[data-theme="light"] .tl-check-pill.ok { color: #15803d; }
+/* #fca5a5 -> #dc2626 */
+:root[data-theme="light"] .tl-check-pill.fail { color: #dc2626; }
+/* #c4b5fd -> #7c3aed */
+:root[data-theme="light"] .thought-file-chip.thought-report-chip { color: #7c3aed; }
+
+/* ---------- Light：深色主题遗留的内联代码 / 装饰色，白底下改深 ----------
+   实测 .chat-inline-code #e879a0 仅 2.74:1、.crp-rounds-icon rgba(163,113,247,.8) 仅 3.27:1 */
+:root[data-theme="light"] .chat-inline-code {
+    color: #be185d;
+    background: rgba(15, 23, 42, 0.05);
+    border-color: rgba(15, 23, 42, 0.12);
+}
+:root[data-theme="light"] .crp-rounds-icon { color: #7c3aed; }
+:root[data-theme="light"] .doc-import-hint { color: #4b5563; }
+
+/* ---------- 主题选择器选中态 ----------
+   .btn-sm 定义在 .btn-primary 之后，会覆盖其配色；用 ID 限定提高优先级 */
+#themeSelectWrap [data-theme-value].btn-primary,
+#themeSelectWrap [data-theme-value].btn-primary:hover {
+    background: var(--primary);
+    border-color: var(--primary);
+    color: var(--ads-c-fff);
+}
+
+/* ---------- Light：仓库文件 MD 预览区整体改浅 ----------
+   .repo-file-preview 原为硬编码深色 #1e2130，且 md 标题 / 链接 / 代码块 / 表格
+   沿用深色主题配色，Light 下与白色壳层明显不协调。整组覆盖；
+   全部带 :root[data-theme="light"] 限定，Normal / Dark 不变 */
+:root[data-theme="light"] .repo-file-preview { background: var(--bg-elevated); }
+:root[data-theme="light"] .md-preview,
+:root[data-theme="light"] .main-ws-md { color: var(--text); }
+
+:root[data-theme="light"] .md-preview h1, :root[data-theme="light"] .main-ws-md h1,
+:root[data-theme="light"] .md-preview h2, :root[data-theme="light"] .main-ws-md h2,
+:root[data-theme="light"] .md-preview h3, :root[data-theme="light"] .main-ws-md h3,
+:root[data-theme="light"] .md-preview h4, :root[data-theme="light"] .main-ws-md h4,
+:root[data-theme="light"] .md-preview h5, :root[data-theme="light"] .main-ws-md h5,
+:root[data-theme="light"] .md-preview h6, :root[data-theme="light"] .main-ws-md h6 { color: var(--text); }
+:root[data-theme="light"] .md-preview h2, :root[data-theme="light"] .main-ws-md h2 {
+    border-bottom-color: var(--border);
+}
+
+:root[data-theme="light"] .md-preview a, :root[data-theme="light"] .main-ws-md a { color: var(--primary-light); }
+:root[data-theme="light"] .md-preview a:hover, :root[data-theme="light"] .main-ws-md a:hover {
+    border-bottom-color: var(--primary-light);
+}
+:root[data-theme="light"] .md-preview strong, :root[data-theme="light"] .main-ws-md strong { color: var(--text); }
+
+:root[data-theme="light"] .md-preview code:not(pre code),
+:root[data-theme="light"] .main-ws-md code:not(pre code) {
+    background: rgba(15, 23, 42, 0.05);
+    color: #92400e;
+}
+:root[data-theme="light"] .md-preview pre, :root[data-theme="light"] .main-ws-md pre {
+    background: var(--surface-code);
+    border-color: var(--border);
+}
+:root[data-theme="light"] .md-preview pre code, :root[data-theme="light"] .main-ws-md pre code { color: var(--text); }
+:root[data-theme="light"] .md-preview blockquote, :root[data-theme="light"] .main-ws-md blockquote {
+    border-left-color: #cbd5e1;
+    color: var(--text-secondary);
+}
+:root[data-theme="light"] .md-preview thead tr, :root[data-theme="light"] .main-ws-md thead tr {
+    background: var(--bg-hover);
+}
+:root[data-theme="light"] .md-preview th, :root[data-theme="light"] .main-ws-md th,
+:root[data-theme="light"] .md-preview td, :root[data-theme="light"] .main-ws-md td {
+    border-bottom-color: var(--border);
+}
+:root[data-theme="light"] .md-preview th, :root[data-theme="light"] .main-ws-md th { color: var(--text); }
+:root[data-theme="light"] .md-preview .mermaid, :root[data-theme="light"] .main-ws-md .mermaid {
+    background: var(--bg);
+    border-color: var(--border);
+}
+
+* {
+    margin: 0;
+    padding: 0;
+    box-sizing: border-box;
+}
+
+body {
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    line-height: 1.6;
+    overflow-x: hidden;
+}
+

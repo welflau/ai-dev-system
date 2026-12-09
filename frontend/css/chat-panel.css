@@ -1,0 +1,933 @@
+/* ==================== 聊天面板 ==================== */
+
+:root {
+    --chat-panel-default-width: 600px;
+    --chat-panel-width: clamp(min(300px, 50vw), var(--chat-panel-preferred-width, var(--chat-panel-default-width)), var(--side-panel-max-width));
+    --sidebar-collapsed-width: 44px;
+}
+
+.chat-panel {
+    position: fixed;
+    right: 0;
+    top: var(--chrome-top);
+    width: var(--chat-panel-width, 600px);
+    height: var(--app-stage-height);
+    display: none;
+    flex-direction: column;
+    background: var(--bg-card);
+    border-left: 1px solid var(--border);
+    z-index: 120;
+    box-shadow: -2px 0 12px rgba(0, 0, 0, 0.15);
+}
+
+/* 聊天面板左侧拖拽条 */
+.chat-panel-resize {
+    z-index: 20;
+}
+
+body.chat-open .chat-panel {
+    display: flex;
+}
+
+/* ── 全屏模式 ────────────────────────────────────── */
+/* 全屏时顶栏隐藏，指标条顶置；chrome 占位只留指标条高度，避免退出后「顶端留空」 */
+body.chat-fullscreen,
+body.ticket-fullscreen {
+    --chrome-top: var(--metrics-bar-height);
+    --app-stage-height: calc(100vh - var(--metrics-bar-height));
+}
+/* 隐藏其他区域，只留全屏面板 */
+body.chat-fullscreen .top-bar,
+body.chat-fullscreen #projectPage > .project-layout,
+body.chat-fullscreen #projectListPage,
+body.ticket-fullscreen .top-bar,
+body.ticket-fullscreen #projectPage > .project-layout,
+body.ticket-fullscreen #projectListPage {
+    display: none !important;
+}
+/* 聊天全屏模式下强制隐藏工单抽屉和遮罩 */
+body.chat-fullscreen .drawer,
+body.chat-fullscreen .drawer-overlay,
+body.ticket-fullscreen .drawer-overlay {
+    display: none !important;
+}
+
+body.chat-fullscreen .chat-panel,
+body.ticket-fullscreen #ticketDrawer {
+    /* 必须 fixed：壳层里曾设 relative，全屏时面板已挪到 body */
+    position: fixed !important;
+    left: 0 !important;
+    right: 0 !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    min-width: 0 !important;
+    top: var(--chrome-top) !important;
+    height: var(--app-stage-height) !important;
+    max-height: none !important;
+    display: flex !important;
+    transform: none !important;
+    box-shadow: none !important;
+    border-left: none !important;
+    z-index: 150 !important;
+}
+/* 全屏时显示关闭钮（壳层工作台内默认隐藏） */
+body.chat-fullscreen #chatPanelCloseBtn,
+body.ticket-fullscreen #drawerCloseBtn {
+    display: inline-flex !important;
+}
+body.ticket-fullscreen #drawerDockBtn,
+body.ticket-fullscreen .drawer-resize-handle {
+    display: none !important;
+}
+body.ticket-fullscreen #ticketDrawer > .drawer-body {
+    max-width: 1120px;
+    width: 100%;
+    margin: 0 auto;
+    box-sizing: border-box;
+}
+
+/* 全屏时 metrics-bar 顶置，z-index 高于全屏面板 */
+body.chat-fullscreen .metrics-bar,
+body.ticket-fullscreen .metrics-bar {
+    top: 0 !important;
+    z-index: 200;
+}
+
+/* 非全屏：强制顶栏可见、指标条回到顶栏下方（防止全屏残留导致顶端留空） */
+body:not(.chat-fullscreen):not(.ticket-fullscreen) .top-bar {
+    display: flex !important;
+    top: 0 !important;
+    height: var(--topbar-height) !important;
+    z-index: 100 !important;
+    visibility: visible !important;
+}
+body:not(.chat-fullscreen):not(.ticket-fullscreen) .metrics-bar {
+    top: var(--topbar-height) !important;
+    z-index: 99 !important;
+}
+
+body.chat-fullscreen .chat-panel-resize {
+    display: none;
+}
+
+/* 全屏时标题区可点击 */
+body.chat-fullscreen #chatPanelTitleArea {
+    cursor: pointer !important;
+    border-radius: 6px;
+    padding: 2px 6px;
+    margin: -2px -6px;
+    transition: background 0.15s;
+}
+body.chat-fullscreen #chatPanelTitleArea:hover {
+    background: var(--bg-elevated);
+}
+body.chat-fullscreen #chatPanelSwitchArrow {
+    display: inline !important;
+}
+
+/* 项目切换下拉 */
+#projectSwitcherDropdown {
+    position: fixed;
+    z-index: 10001;
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    box-shadow: 0 6px 24px rgba(0,0,0,.35);
+    width: 280px;
+    max-height: 360px;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+}
+#projectSwitcherDropdown .ps-header {
+    padding: 10px 14px 8px;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text-muted);
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-shrink: 0;
+}
+#projectSwitcherDropdown .ps-list {
+    overflow-y: auto;
+    flex: 1;
+}
+#projectSwitcherDropdown .ps-item {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 9px 14px;
+    cursor: pointer;
+    font-size: 13px;
+    border-bottom: 1px solid var(--border-light, var(--border));
+    transition: background 0.12s;
+}
+#projectSwitcherDropdown .ps-item:hover { background: var(--bg-elevated); }
+#projectSwitcherDropdown .ps-item.active { background: rgba(99,102,241,.1); color: var(--primary); }
+#projectSwitcherDropdown .ps-item-icon {
+    width: 28px; height: 28px; border-radius: 6px;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 14px; flex-shrink: 0;
+    background: var(--bg-elevated);
+}
+#projectSwitcherDropdown .ps-global {
+    padding: 9px 14px;
+    cursor: pointer;
+    font-size: 12px;
+    color: var(--text-muted);
+    border-top: 1px solid var(--border);
+    text-align: center;
+    flex-shrink: 0;
+    transition: background 0.12s;
+}
+#projectSwitcherDropdown .ps-global:hover { background: var(--bg-elevated); }
+#projectSwitcherDropdown .ps-global.active {
+    background: rgba(99,102,241,.1);
+    color: var(--primary);
+}
+
+/* 全屏：在扣除会话信息侧栏后的主区域内居中，正文最多 860px。 */
+body.chat-fullscreen .chat-panel {
+    --chat-fullscreen-main-width: calc(100% - var(--chat-info-reserved-width, 0px));
+}
+body.chat-fullscreen .chat-panel > .chat-panel-body,
+body.chat-fullscreen .chat-panel > .chat-panel-input {
+    padding-inline: max(16px, calc((var(--chat-fullscreen-main-width) - 860px) / 2));
+    box-sizing: border-box;
+}
+
+/* 分屏激活时取消 padding（body/input 被隐藏，但加上保险） */
+body.chat-fullscreen.chat-split .chat-panel > .chat-panel-body,
+body.chat-fullscreen.chat-split .chat-panel > .chat-panel-input {
+    padding-left: 0;
+    padding-right: 0;
+}
+
+/* 非全屏（右侧工作台 / 独立面板）：正文同样居中、最宽 860px，观感与全屏一致。
+   基准取原来的内边距（消息区 0、输入区 12px）而不是全屏的 16px：
+   面板窄于 860px 时结果和改动前完全一样，不多留白。
+   输入区比消息区多 12px，抵掉 .chat-messages 自带的 12px 内边距，两者左右对齐。 */
+body:not(.chat-fullscreen) .chat-panel > .chat-panel-body {
+    padding-inline: max(0px, calc((100% - var(--chat-info-reserved-width, 0px) - 860px) / 2));
+}
+body:not(.chat-fullscreen) .chat-panel > .chat-panel-input {
+    padding-inline: max(12px, calc((100% - var(--chat-info-reserved-width, 0px) - 860px) / 2 + 12px));
+    box-sizing: border-box;
+}
+
+/* ── 全屏 + 后台任务侧栏打开（且聊天未分屏）：
+      默认 chat-panel-body 居中到 860px，再往里塞一个 400px 的 tasksSidePanel
+      就会出现「聊天还卡在中间 460px 里、任务面板悬在右半、两侧一大片空白」
+      —— 看起来像浮窗盖上来，而不是分成两块区域。
+      目标：chat 和 tasks 对半分（各占 50%），一左一右两块对称区域。
+      chat-split 态下 chat-panel-body 本身 display:none，:not(.chat-split)
+      一方面是意图表达，一方面防止将来改了可见规则后错位。*/
+
+/* 居中 padding 完全清零，整条 chat-panel-body 让给 flex 平分 */
+body.chat-fullscreen:not(.chat-split) .chat-panel > #chatPanelBody.has-tasks-panel {
+    padding-left:  0;
+    padding-right: 0;
+}
+/* chat-messages 走 flex:1 1 0（跟 tasks 系数相同），平分空间；不设 max-width 否则无法到 50% */
+body.chat-fullscreen:not(.chat-split) .chat-panel > #chatPanelBody.has-tasks-panel > .chat-messages {
+    flex: 1 1 0;
+    max-width: none;
+}
+/* 容器平分了，但 chat-messages 的直接子节点（.chat-msg 消息行、.chat-thinking-panel 思考面板、
+   .chat-reasoning-panel / .crp-rounds-panel 推理轮次面板等）默认 stretch 到 50% 全宽，
+   气泡/推理面板跟着一起放大 —— 原本居中到 860 时气泡 ~730，现在 50% ≈ 960 被拉到 ~816。
+   统一用 `> *` 把 chat-messages 的所有直接子节点锁回 860 并 align-self:center，
+   横向居中到 chat-messages 半区中心，模拟原本 "chat 居中到 860" 的视觉。
+   注意：user 行 flex-direction:row-reverse，内部内容 pin 在行的右端；
+   行本身居中后 user 气泡右边界 ≈ (chat-messages 中心 + 430)，assistant 气泡 ≈ (中心 - 430 + 头像)，正好对称。
+   枚举具体 class 太脆弱（新加一种面板就漏掉），统一兜底更稳。*/
+body.chat-fullscreen:not(.chat-split) .chat-panel > #chatPanelBody.has-tasks-panel > .chat-messages > * {
+    max-width: 860px;
+    width: 100%;
+    align-self: center;
+}
+/* tasksSidePanel 的 inline style 死写了 width:400px + flex-shrink:0 ——
+   侧栏里是对的，全屏时就把它锁死在右边一条窄面板。
+   覆盖掉：清 width，flex 跟 chat-messages 完全相同（1 1 0），两边自然对半。
+   min-width 保证极小视口下 list+output 两列还看得清。
+   !important 是针对 inline 的，没别的办法。 */
+body.chat-fullscreen:not(.chat-split) .chat-panel > #chatPanelBody.has-tasks-panel > #tasksSidePanel {
+    width: auto !important;
+    flex: 1 1 0 !important;
+    min-width: 320px;
+}
+/* 输入框不是 flex 子项，没法用 align-self。用 padding 把 860 的 content 居中到左半区 ——
+   和 chat-messages 里居中的消息行横向对齐。
+   padding-left  = 左半中心(25%) - 430  → content 左边界
+   padding-right = 右半中心(75%) - 430  → content 右边界距离视口右边 (= tasks 半 + 空隙)
+   视口小时 max() 兜底 16，防止 padding 变负挤爆布局。 */
+body.chat-fullscreen:not(.chat-split) .chat-panel > #chatPanelBody.has-tasks-panel ~ .chat-panel-input {
+    padding-left:  max(16px, calc(var(--chat-fullscreen-main-width) * 0.25 - 430px));
+    padding-right: max(16px, calc(var(--chat-fullscreen-main-width) * 0.75 - 430px));
+}
+
+/* 全局助手全屏：气泡里的文件在右侧标签页打开，聊天留在左半 */
+#chatFilePane { display: none; }
+body.chat-fullscreen:not(.chat-split) .chat-panel > #chatPanelBody.has-chat-files {
+    padding-left: 0;
+    padding-right: 0;
+}
+body.chat-fullscreen:not(.chat-split) .chat-panel > #chatPanelBody.has-chat-files > .chat-messages {
+    flex: 1 1 0;
+    max-width: none;
+}
+body.chat-fullscreen:not(.chat-split) .chat-panel > #chatPanelBody.has-chat-files > .chat-messages > * {
+    max-width: 860px;
+    width: 100%;
+    align-self: center;
+}
+body.chat-fullscreen:not(.chat-split) .chat-panel > #chatPanelBody.has-chat-files ~ .chat-panel-input {
+    padding-left:  max(16px, calc(var(--chat-fullscreen-main-width) * 0.25 - 430px));
+    padding-right: max(16px, calc(var(--chat-fullscreen-main-width) * 0.75 - 430px));
+}
+body.chat-fullscreen:not(.chat-split) #chatPanelBody.has-chat-files > #chatFilePane {
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 0;
+    min-width: 320px;
+    min-height: 0;
+    border-left: 1px solid var(--border);
+    background: var(--bg);
+}
+.chat-file-tabs {
+    display: flex;
+    flex-shrink: 0;
+    overflow-x: auto;
+    border-bottom: 1px solid var(--border);
+    background: var(--bg-secondary, var(--ads-c-16181f));
+}
+.chat-file-tab {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 12px;
+    border: 0;
+    border-right: 1px solid var(--border);
+    background: transparent;
+    color: var(--text-muted);
+    font-size: 12px;
+    cursor: pointer;
+    white-space: nowrap;
+}
+.chat-file-tab.active {
+    color: var(--text);
+    background: var(--bg);
+}
+.chat-file-tab-x {
+    opacity: .55;
+    font-size: 14px;
+    line-height: 1;
+}
+.chat-file-tab-x:hover { opacity: 1; }
+.chat-file-view {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+}
+.chat-file-error {
+    padding: 16px;
+    color: var(--ads-c-f87171);
+    font-size: 13px;
+}
+.chat-file-codeview {
+    font-family: Consolas, "Courier New", monospace;
+    font-size: 13px;
+    line-height: 1.55;
+    padding: 8px 0 24px;
+}
+.chat-file-line {
+    display: flex;
+    gap: 12px;
+    padding: 0 16px;
+    white-space: pre;
+}
+.chat-file-line-mark { background: rgba(250, 204, 21, .16); }
+.chat-file-ln {
+    width: 42px;
+    flex-shrink: 0;
+    text-align: right;
+    color: var(--text-muted);
+    user-select: none;
+}
+.chat-file-code { min-width: 0; }
+
+/* ── 全屏分屏（chat-split 类激活后才生效） ── */
+body.chat-fullscreen.chat-split .chat-panel > .chat-panel-body,
+body.chat-fullscreen.chat-split .chat-panel > .chat-panel-input,
+body.chat-fullscreen.chat-split .chat-panel > .chat-panel-mode-bar,
+body.chat-fullscreen.chat-split .chat-panel > #chatHistoryPanel {
+    display: none !important;
+}
+
+body.chat-fullscreen.chat-split #chatSplitContainer {
+    display: flex !important;
+    flex: 1 1 0;
+    min-height: 0;
+    overflow: hidden;
+    /* 高度由 JS _setSplitContainerHeight() 精确设置 */
+}
+
+/* 分屏容器布局 */
+#chatSplitContainer {
+    display: none;
+    overflow: hidden;
+}
+
+#chatSplitContainer .chat-split-pane {
+    flex: 1 1 0;
+    min-width: 0;
+    min-height: 0;      /* 关键：允许子元素缩小 */
+    display: flex;
+    flex-direction: column;
+    border-right: 1px solid var(--border);
+    overflow: hidden;
+}
+
+/* 分屏格内的消息区撑满高度 */
+#chatSplitContainer .chat-split-pane .chat-messages {
+    flex: 1 1 0;
+    min-height: 0;
+    overflow-y: auto;
+}
+
+/* 分屏格内输入区固定在底部 */
+#chatSplitContainer .chat-split-pane .chat-panel-input {
+    flex-shrink: 0;
+    border-top: 1px solid var(--border);
+}
+
+#chatSplitContainer .chat-split-pane:last-child {
+    border-right: none;
+}
+
+.chat-split-pane-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 6px 12px;
+    background: var(--bg-elevated);
+    border-bottom: 1px solid var(--border);
+    flex-shrink: 0;
+    font-size: 12px;
+    color: var(--text-muted);
+}
+
+.chat-split-pane-close {
+    cursor: pointer;
+    padding: 2px 6px;
+    border-radius: 4px;
+    font-size: 14px;
+    opacity: 0.6;
+    transition: opacity 0.15s;
+}
+
+.chat-split-pane-close:hover { opacity: 1; color: var(--danger); }
+
+/* 分屏格聚焦指示（由 JS 设置 border-top） */
+.chat-split-pane {
+    transition: border-top-color 0.15s;
+}
+
+.chat-split-pane-header {
+    cursor: pointer;
+    user-select: none;
+}
+
+.chat-panel-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    height: var(--shell-titlebar-height);
+    min-height: var(--shell-titlebar-height);
+    max-height: var(--shell-titlebar-height);
+    padding: 0 14px;
+    border-bottom: 1px solid var(--border);
+    flex-shrink: 0;
+    background: var(--bg-card);
+    position: relative;
+    box-sizing: border-box;
+}
+
+/* 壳层内：对话标题行与中间路径栏齐平（都在 Tabs 下一行） */
+.shell-project .right-workbench .chat-panel-header {
+    background: var(--bg-elevated);
+}
+
+.chat-panel-title {
+    display: flex;
+    align-items: center;
+    min-width: 0;
+    gap: 8px;
+    font-size: 14px;
+    font-weight: 600;
+}
+
+/* 当前会话标题小字（历史记录同款显示文字），弱化展示不抢主标题 */
+#chatPanelSessionTitle {
+    font-size: 11px;
+    font-weight: 400;
+    color: var(--text-muted);
+    max-width: 280px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    min-width: 0;
+}
+
+.chat-panel-icon {
+    font-size: 16px;
+}
+
+.chat-panel-actions {
+    display: flex;
+    flex-shrink: 0;
+    gap: 2px;
+}
+
+#chatPanelTitle {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.chat-panel-btn {
+    font-size: 14px !important;
+    padding: 2px 4px !important;
+    opacity: 0.6;
+}
+.chat-panel-btn:hover {
+    opacity: 1;
+}
+
+/* 会话信息：宽屏给聊天保留独立区域，窄栏不压缩消息与输入框。 */
+#chatSessionInfoBtn { flex: none; }
+#chatSessionInfoBtn[hidden], #chatSessionInfo[hidden] { display: none; }
+#chatSessionInfoBtn[aria-expanded="true"] {
+    opacity: 1;
+    color: var(--text);
+    background: var(--bg-hover);
+}
+#chatPanel { --chat-info-width: 328px; }
+#chatSessionInfo {
+    position: absolute;
+    inset: var(--shell-titlebar-height) 0 0 auto;
+    z-index: 12;
+    width: min(100%, var(--chat-info-width));
+    display: flex;
+    flex-direction: column;
+    background: var(--bg-card);
+    border-inline-start: 1px solid var(--border);
+    box-shadow: -8px 0 20px rgb(0 0 0 / .18);
+    color: var(--text);
+    font-size: 13px;
+}
+body:not(.chat-split) #chatPanel.chat-info-project {
+    --chat-info-mode-height: 42px;
+}
+body:not(.chat-split) .chat-info-project > #chatModeBar {
+    box-sizing: border-box;
+    height: var(--chat-info-mode-height);
+}
+body:not(.chat-split) .chat-info-project > #chatSessionInfo {
+    inset-block-start: calc(var(--shell-titlebar-height) + var(--chat-info-mode-height));
+}
+@media (min-width: 1040px) {
+    body.chat-fullscreen #chatPanel.chat-info-open {
+        --chat-info-reserved-width: var(--chat-info-width);
+    }
+    body.chat-fullscreen #chatPanel.chat-info-open > :is(.chat-panel-body, .chat-panel-input, #chatSplitContainer) {
+        margin-inline-end: var(--chat-info-reserved-width);
+    }
+    body.chat-fullscreen #chatSessionInfo { box-shadow: none; }
+}
+.chat-info-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 10px 14px;
+    border-bottom: 1px solid var(--border);
+}
+.chat-info-header h2 { font-size: 14px; margin: 0; }
+.chat-info-actions { display: flex; gap: 4px; }
+.chat-info-actions button { min-width: 27px; min-height: 27px; font-size: 16px; }
+.chat-info-scroll { flex: 1; overflow: auto; min-height: 0; overscroll-behavior: contain; }
+#chatSessionInfo details { padding: 11px 14px; border-bottom: 1px solid var(--border); }
+#chatSessionInfo summary { font-weight: 650; cursor: pointer; }
+.chat-info-caption { float: right; font-weight: 400; color: var(--text-secondary); }
+.chat-info-note { margin: 8px 0 0; color: var(--text-secondary); line-height: 1.55; }
+#chatSessionInfoStatus { margin: 0; }
+#chatSessionInfoStatus:not(:empty) { padding: 13px 14px; }
+.chat-info-rows { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 12px; margin: 8px 0 0; }
+.chat-info-rows dt { color: var(--text-secondary); }
+.chat-info-rows dd { margin: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.chat-info-usage { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 9px; }
+.chat-info-card { min-width: 0; padding: 8px 9px; border: 1px solid var(--border); border-radius: var(--radius); }
+.chat-info-card span, .chat-info-card small { display: block; color: var(--text-secondary); }
+.chat-info-card strong { display: block; font-size: 17px; margin-block: 3px; font-variant-numeric: tabular-nums; }
+.chat-info-chart { display: flex; align-items: end; gap: 3px; height: 27px; margin: 10px 0 3px; border-bottom: 1px dashed var(--border-light); }
+.chat-info-chart i { flex: 1; max-width: 15px; height: var(--bar-size); border-radius: 2px 2px 0 0; background: var(--success); opacity: .75; }
+.chat-info-media { list-style: none; padding: 0; margin: 8px 0 0; display: grid; gap: 6px; }
+.chat-info-media li { display: flex; gap: 8px; align-items: baseline; justify-content: space-between; overflow-wrap: anywhere; }
+.chat-info-media li span + span { flex: none; color: var(--text-secondary); }
+.chat-info-media [data-status="failed"] span + span { color: var(--error); }
+.chat-info-media [data-status="running"] span + span { color: var(--info); }
+
+/* 模式切换栏 */
+.chat-panel-mode-bar {
+    display: flex;
+    padding: 6px 8px;
+    gap: 4px;
+    border-bottom: 1px solid var(--border);
+    flex-shrink: 0;
+    background: var(--bg-elevated);
+}
+
+.chat-mode-tab {
+    flex: 1;
+    padding: 5px 10px;
+    font-size: 12px;
+    font-weight: 500;
+    background: transparent;
+    color: var(--text-muted);
+    border: 1px solid transparent;
+    border-radius: var(--radius-sm);
+    cursor: pointer;
+    transition: all 0.2s;
+    text-align: center;
+}
+.chat-mode-tab:hover {
+    color: var(--text);
+    background: var(--bg-hover);
+}
+.chat-mode-tab.active {
+    color: var(--primary-light);
+    background: rgba(79, 70, 229, 0.12);
+    border-color: rgba(79, 70, 229, 0.3);
+}
+
+/* 聊天消息区 */
+.chat-panel-body {
+    flex: 1;
+    min-height: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: row;
+    overflow: hidden;
+}
+
+/* 聊天消息区：默认占满全部宽度，有任务侧面板时收缩 */
+.chat-panel-body > .chat-messages {
+    flex: 1;
+    overflow-y: auto;
+    min-width: 0;
+    min-height: 0;
+}
+
+
+.chat-messages {
+    padding: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    min-height: 100%;
+}
+
+/* 欢迎消息 */
+.chat-welcome {
+    text-align: center;
+    padding: 40px 20px;
+    margin: auto;
+}
+.chat-welcome-icon {
+    font-size: 48px;
+    margin-bottom: 12px;
+}
+.chat-welcome-title {
+    font-size: 18px;
+    font-weight: 700;
+    color: var(--text);
+    margin-bottom: 8px;
+}
+.chat-welcome-desc {
+    font-size: 13px;
+    color: var(--text-muted);
+    line-height: 1.6;
+}
+.chat-welcome-desc small {
+    display: block;
+    margin-top: 8px;
+    color: var(--primary-light);
+    font-style: italic;
+}
+
+.icebreak-options {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+.icebreak-option {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    text-align: left;
+    padding: 8px 10px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--bg-elevated);
+    color: var(--text);
+    cursor: pointer;
+    font-size: 13px;
+}
+.icebreak-option:hover {
+    border-color: var(--primary);
+    background: rgba(99,102,241,.08);
+}
+.icebreak-idx {
+    flex-shrink: 0;
+    width: 20px;
+    height: 20px;
+    border-radius: 50%;
+    background: rgba(99,102,241,.18);
+    color: var(--primary);
+    font-size: 11px;
+    font-weight: 700;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+}
+.icebreak-label { flex: 1; min-width: 0; }
+.icebreak-hint {
+    flex-shrink: 0;
+    font-size: 11px;
+    color: var(--text-muted);
+}
+.icebreak-foot {
+    margin-top: 8px;
+    font-size: 11px;
+    color: var(--text-muted);
+}
+
+/* 存量工程破冰卡：环境启动入口与前台访问区 */
+.icebreak-env-section {
+    margin: 10px 0 12px;
+    padding: 10px 12px;
+    border: 1px solid rgba(56, 189, 248, 0.28);
+    border-radius: 8px;
+    background: rgba(15, 23, 42, 0.45);
+}
+.icebreak-env-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+    margin-bottom: 8px;
+}
+.icebreak-env-title {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text);
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+}
+.icebreak-env-files {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    flex-wrap: wrap;
+    margin-bottom: 8px;
+    font-size: 11px;
+    color: var(--text-muted);
+}
+.icebreak-env-file-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    padding: 1px 6px;
+    border-radius: 4px;
+    border: 1px solid var(--border);
+    background: rgba(255, 255, 255, 0.04);
+    color: var(--primary);
+    font-family: var(--font-mono, monospace);
+    font-size: 11px;
+    cursor: pointer;
+    transition: border-color 0.15s, background 0.15s;
+}
+.icebreak-env-file-chip:hover {
+    border-color: var(--primary);
+    background: rgba(96, 165, 250, 0.12);
+}
+.icebreak-env-list {
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+}
+.icebreak-env-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+    padding: 8px 10px;
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    background: rgba(255, 255, 255, 0.025);
+    transition: border-color 0.15s;
+}
+.icebreak-env-item.is-running {
+    border-color: rgba(34, 197, 94, 0.35);
+    background: rgba(34, 197, 94, 0.04);
+}
+.icebreak-env-info {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    min-width: 180px;
+    flex: 1;
+}
+.icebreak-env-name-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--text);
+}
+.icebreak-env-port {
+    font-family: var(--font-mono, monospace);
+    font-size: 11px;
+    font-weight: 500;
+    padding: 0 5px;
+    border-radius: 4px;
+    background: rgba(99, 102, 241, 0.15);
+    color: var(--ads-c-a5b4fc);
+}
+.icebreak-env-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 1px 7px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 500;
+}
+.icebreak-env-badge.is-checking {
+    background: rgba(148, 163, 184, 0.15);
+    color: var(--text-muted);
+}
+.icebreak-env-badge.is-running {
+    background: rgba(34, 197, 94, 0.16);
+    color: var(--ads-c-4ade80);
+    border: 1px solid rgba(34, 197, 94, 0.35);
+}
+.icebreak-env-badge.is-stopped {
+    background: rgba(148, 163, 184, 0.12);
+    color: var(--ads-c-94a3b8);
+    border: 1px solid rgba(148, 163, 184, 0.25);
+}
+.icebreak-env-cmd {
+    font-family: var(--font-mono, monospace);
+    font-size: 11px;
+    color: var(--text-muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 360px;
+}
+.icebreak-env-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+}
+.icebreak-env-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 4px 9px;
+    border-radius: 6px;
+    border: 1px solid var(--border);
+    background: rgba(255, 255, 255, 0.04);
+    color: var(--text);
+    font-size: 11.5px;
+    font-weight: 500;
+    text-decoration: none;
+    cursor: pointer;
+    transition: all 0.15s;
+}
+.icebreak-env-link:hover:not(:disabled) {
+    border-color: var(--primary);
+    background: rgba(99, 102, 241, 0.12);
+}
+.icebreak-env-link:disabled {
+    opacity: 0.55;
+    cursor: wait;
+}
+.icebreak-env-link.is-start {
+    border-color: rgba(34, 197, 94, 0.45);
+    background: rgba(34, 197, 94, 0.12);
+    color: var(--ads-c-4ade80);
+}
+.icebreak-env-link.is-start:hover:not(:disabled) {
+    background: rgba(34, 197, 94, 0.22);
+    border-color: var(--ads-c-4ade80);
+}
+.icebreak-env-link.is-web-primary {
+    border-color: rgba(56, 189, 248, 0.5);
+    background: rgba(56, 189, 248, 0.14);
+    color: var(--ads-c-38bdf8);
+}
+.icebreak-env-link.is-web-primary:hover:not(:disabled) {
+    background: rgba(56, 189, 248, 0.24);
+    border-color: var(--ads-c-38bdf8);
+}
+.icebreak-env-link.is-web {
+    border-color: rgba(99, 102, 241, 0.4);
+    background: rgba(99, 102, 241, 0.1);
+    color: var(--ads-c-a5b4fc);
+}
+.icebreak-env-link.is-stop {
+    border-color: rgba(239, 68, 68, 0.35);
+    color: var(--ads-c-f87171);
+}
+.icebreak-env-link.is-stop:hover:not(:disabled) {
+    background: rgba(239, 68, 68, 0.15);
+    border-color: var(--ads-c-f87171);
+}
+
+/* 群聊 Agent 快捷标签 */
+.group-agent-tag {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 4px 10px;
+    border-radius: 20px;
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: opacity 0.15s;
+    user-select: none;
+}
+.group-agent-tag:hover {
+    opacity: 0.75;
+}
+/* 群聊 Agent 回复气泡名称 */
+.group-agent-name {
+    font-size: 11px;
+    font-weight: 600;
+    margin-bottom: 3px;
+    margin-left: 2px;
+    letter-spacing: 0.02em;
+}
+
