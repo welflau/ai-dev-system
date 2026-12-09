@@ -1,0 +1,12 @@
+<!doctype html>
+<!-- 由 scripts/docs-html/export.mjs 生成，请编辑 Markdown 原稿。 -->
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agent 探针使用注册的动作 · ADS 文档</title><link rel="stylesheet" href="../docs/assets/refactor-docs/reader.css"></head>
+<body><nav class="bar" aria-label="主导航"><b>ADS · 开发文档</b><a href="../docs/%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E6%96%87%E6%A1%A3%E7%B4%A2%E5%BC%95.html">系列索引</a></nav>
+<main><header><p class="meta">开发笔记 · DevNote · <a href="2026-11-27_71_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_Agent%E5%81%A5%E5%BA%B7%E6%8E%A2%E9%92%88.md">Markdown 原稿</a></p>
+<h1>Agent 探针使用注册的动作</h1></header>
+<article><p>2026-11-27 · <a href="../docs/20261124_01_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84%E6%96%B9%E6%A1%88.html">重构方案</a></p>
+<p>五个 Agent 探针从注册表取得实例。产品探针进入需求拆解，测试探针用一份固定样本审查代码；返回数据不再用空值覆盖探针的布尔结果。工具的显示标签可独立读取；界面和命令向已注册助手查询其动作。</p>
+<p>隔离副本后端全量 2,224 项通过，8 条警告，313.32 秒；自有后端覆盖率 39.36%。测试替换模型动作，不代表实际模型连接可用。方向违规 72 → 64。</p>
+</article><nav class="adjacent" aria-label="相邻文档"><a href="2026-11-27_70_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E5%85%AC%E5%85%B1%E5%B7%A5%E5%85%B7%E5%B7%A5%E5%8E%82.html">上一篇：公共工具由宿主装配</a>
+<a href="2026-11-27_72_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E5%A5%97%E4%BB%B6%E5%AE%89%E8%A3%85%E8%AE%B0%E5%BD%95.html">下一篇：用户和项目套件安装记录</a></nav></main></body></html>

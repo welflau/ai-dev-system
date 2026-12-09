@@ -16,6 +16,7 @@ sys.path.insert(0, str(ROOT / "backend"))
 with patch("dotenv.load_dotenv"), patch("dotenv.dotenv_values", return_value={}):
     from api import chat, frontend_pages
     from api.projects import get_project, list_projects
+    from api.tickets import get_board
     from database import Database, db
     from utils import now_iso
 
@@ -41,7 +42,7 @@ async def serve():
     app.mount("/static", StaticFiles(directory=ROOT / "frontend"))
     for path, handler in [
         ("/api/projects", list_projects), ("/api/projects/{project_id}", get_project),
-        ("/api/chat/sessions", chat.list_global_sessions),
+        ("/api/projects/{project_id}/board", get_board), ("/api/chat/sessions", chat.list_global_sessions),
         (BASE + "/sessions", chat.list_sessions), (BASE + "/sessions/{session_id}/messages", chat.get_session_messages),
         (BASE + "/history", chat.get_chat_history), (BASE + "/group/board", chat.get_group_board),
     ]:

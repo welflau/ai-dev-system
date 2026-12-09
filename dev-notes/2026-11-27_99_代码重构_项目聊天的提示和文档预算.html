@@ -1,0 +1,13 @@
+<!doctype html>
+<!-- 由 scripts/docs-html/export.mjs 生成，请编辑 Markdown 原稿。 -->
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>项目聊天的提示和文档预算 · ADS 文档</title><link rel="stylesheet" href="../docs/assets/refactor-docs/reader.css"></head>
+<body><nav class="bar" aria-label="主导航"><b>ADS · 开发文档</b><a href="../docs/%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E6%96%87%E6%A1%A3%E7%B4%A2%E5%BC%95.html">系列索引</a></nav>
+<main><header><p class="meta">开发笔记 · DevNote · <a href="2026-11-27_99_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E9%A1%B9%E7%9B%AE%E8%81%8A%E5%A4%A9%E7%9A%84%E6%8F%90%E7%A4%BA%E5%92%8C%E6%96%87%E6%A1%A3%E9%A2%84%E7%AE%97.md">Markdown 原稿</a></p>
+<h1>项目聊天的提示和文档预算</h1></header>
+<article><p>2026-11-27 · <a href="../docs/20261124_01_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84%E6%96%B9%E6%A1%88.html">重构方案</a></p>
+<p>聊天上下文独立装配；重叠文档只读一次，文件树跳过 .git 并保留 .github。</p>
+<p>分离固定提示文本和带数据的开头，用软件、视频两个输入逐字节验证搬移前后结果相同。上下文在工作线程读取磁盘，文件树至多列 100 项，文档按字符限量读取；试片文档被重复插入的旧例已复现。</p>
+<p>专项 468 项通过；隔离全量 2,324 项通过、8 条警告，316.06 秒，自有覆盖率 44.01%。</p>
+</article><nav class="adjacent" aria-label="相邻文档"><a href="2026-11-27_98_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E8%81%8A%E5%A4%A9%E6%B6%88%E6%81%AF%E5%92%8C%E4%BC%9A%E8%AF%9D%E8%AE%A1%E6%95%B0.html">上一篇：聊天消息和会话计数</a>
+<a href="2026-11-28_01_WebRacing3D%E5%B7%A5%E5%8D%95%E4%BA%A4%E4%BB%98%E4%B8%8E%E7%9C%8B%E6%9D%BF%E8%BE%B9%E7%BA%BF.html">下一篇：WebRacing3D 工单交付与看板边线</a></nav></main></body></html>

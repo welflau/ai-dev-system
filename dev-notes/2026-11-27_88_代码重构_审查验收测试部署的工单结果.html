@@ -1,0 +1,13 @@
+<!doctype html>
+<!-- 由 scripts/docs-html/export.mjs 生成，请编辑 Markdown 原稿。 -->
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>审查验收测试部署的工单结果 · ADS 文档</title><link rel="stylesheet" href="../docs/assets/refactor-docs/reader.css"></head>
+<body><nav class="bar" aria-label="主导航"><b>ADS · 开发文档</b><a href="../docs/%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E6%96%87%E6%A1%A3%E7%B4%A2%E5%BC%95.html">系列索引</a></nav>
+<main><header><p class="meta">开发笔记 · DevNote · <a href="2026-11-27_88_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E5%AE%A1%E6%9F%A5%E9%AA%8C%E6%94%B6%E6%B5%8B%E8%AF%95%E9%83%A8%E7%BD%B2%E7%9A%84%E5%B7%A5%E5%8D%95%E7%BB%93%E6%9E%9C.md">Markdown 原稿</a></p>
+<h1>审查验收测试部署的工单结果</h1></header>
+<article><p>2026-11-27 · <a href="../docs/20261124_01_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84%E6%96%B9%E6%A1%88.html">重构方案</a></p>
+<p>审查、验收、测试和部署结果都核对派单批次。</p>
+<p>只有当前批次可以在同一事务保存状态、审计、测试报告、截图和部署完成时间，然后触发通知或后续工单。六个旧回执和一个截图写入失败的反例原先都未通过。可识别的工单状态写入点 30 → 22，动态候选仍为 5。</p>
+<p>专项 1,044 项通过。隔离后端全量 2,293 项通过、8 条警告，320.13 秒，自有代码覆盖率 42.47%。</p>
+</article><nav class="adjacent" aria-label="相邻文档"><a href="2026-11-27_87_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E7%9F%A5%E8%AF%86%E5%BA%93%E6%89%AB%E6%8F%8F%E9%A2%84%E8%A7%88%E5%92%8C%E5%90%8C%E6%AD%A5.html">上一篇：知识库扫描预览和同步</a>
+<a href="2026-11-27_89_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E6%B0%B8%E4%B9%85%E5%88%A0%E9%99%A4%E9%9C%80%E6%B1%82%E7%9A%84%E5%85%B3%E8%81%94%E8%8C%83%E5%9B%B4.html">下一篇：永久删除需求的关联范围</a></nav></main></body></html>

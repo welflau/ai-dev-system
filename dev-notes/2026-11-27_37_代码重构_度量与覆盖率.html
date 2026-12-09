@@ -1,0 +1,111 @@
+<!doctype html>
+<!-- 由 scripts/docs-html/export.mjs 生成，请编辑 Markdown 原稿。 -->
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>代码重构：让每次变更都能对照同一份基线 · ADS 文档</title><link rel="stylesheet" href="../docs/assets/refactor-docs/reader.css"></head>
+<body><nav class="bar" aria-label="主导航"><b>ADS · 开发文档</b><a href="../docs/%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E6%96%87%E6%A1%A3%E7%B4%A2%E5%BC%95.html">系列索引</a></nav>
+<main><header><p class="meta">开发笔记 · DevNote · <a href="2026-11-27_37_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E5%BA%A6%E9%87%8F%E4%B8%8E%E8%A6%86%E7%9B%96%E7%8E%87.md">Markdown 原稿</a></p>
+<h1>代码重构：让每次变更都能对照同一份基线</h1></header><details><summary>本页目录（3 节）</summary><ol><li><a href="#section-1">结构基线</a></li><li><a href="#section-2">覆盖率怎么算</a></li><li><a href="#section-3">复跑</a></li></ol></details>
+<article><p>2026-11-27 · <a href="2026-11-27_36_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_PM%E7%BE%A4%E8%81%8A%E6%94%B6%E5%B0%BE.html">上期：PM 群聊收尾</a> · <a href="../docs/20261124_01_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84%E6%96%B9%E6%A1%88.html">重构方案</a></p>
+<p>前一批的 2,020 项测试都通过了，但这不能回答两个问题：CLI 流式入口有多少代码真的被执行过？API 层比上次少了多少数据库调用？此前统计依赖临时脚本，换一个工作副本还可能得到不同数字。</p>
+<h2 id="section-1">结构基线</h2>
+<p><a href="../scripts/code_metrics.py">度量脚本</a>只读源码，不导入应用。<a href="../backend/metrics_baseline.json">当前上限</a>逐项对比：减少一个长函数不能抵消增加一处数据库调用。若所有指标都没有退步，<code>--write-baseline</code> 才会写入新值；CI 会要求把改善后的上限一并提交，并在已有基线的分支上禁止通过修改 JSON 调宽上限。</p>
+<div class="table-scroll"><table>
+<thead>
+<tr>
+<th>指标</th>
+<th style="text-align:right">本次实测</th>
+<th>指标</th>
+<th style="text-align:right">本次实测</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>最大 Python 文件</td>
+<td style="text-align:right">4,266 行</td>
+<td>最长函数（含嵌套函数）</td>
+<td style="text-align:right">559 行</td>
+</tr>
+<tr>
+<td>超过 200 行的函数</td>
+<td style="text-align:right">24</td>
+<td>只含 pass / continue 的宽泛异常处理</td>
+<td style="text-align:right">381</td>
+</tr>
+<tr>
+<td>API 层直接调用六种数据库方法</td>
+<td style="text-align:right">503</td>
+<td>分层方向违规</td>
+<td style="text-align:right">86</td>
+</tr>
+<tr>
+<td>可静态确认的工单状态更新点</td>
+<td style="text-align:right">39</td>
+<td>目标表确定、更新字段动态的候选点</td>
+<td style="text-align:right">6</td>
+</tr>
+<tr>
+<td>未归层模块</td>
+<td style="text-align:right">228</td>
+<td>延迟导入比例</td>
+<td style="text-align:right">39.72%</td>
+</tr>
+<tr>
+<td>最大自有 JS 文件</td>
+<td style="text-align:right">35,925 行</td>
+<td>静态 HTML 属性与 JS 模板中的 onclick</td>
+<td style="text-align:right">766</td>
+</tr>
+</tbody>
+</table></div>
+<p>工单项只统计代码里能识别出 <code>tickets</code> 表的物理更新点。赋值中的 <code>status</code> 算一次，只有 <code>WHERE status=?</code> 不算；动态字典与动态赋值部分单列。间接传入的 SQL 无法据此证明没有状态写入，R1 验收时仍要审查。静态 HTML 按标签属性计数；JS 按源码中带引号的属性或模板插值近似计数，不统计 <code>btn.onclick</code> 赋值和查找属性的字符串。动态拼接属性名不在这一口径内。</p>
+<p>Git 清单包含未忽略的新源码，排除未纳入主仓库的文件。首次对照时，本机额外检出的 UE 子模块让分层统计多出两个未归层模块。现在重构指标给分层守卫传入主仓库文件清单，本机与独立检出一致。原有 DAG 命令仍可检查完整目录。</p>
+<h2 id="section-2">覆盖率怎么算</h2>
+<p><a href="../scripts/coverage_report.py">覆盖率报告</a>使用真实 pytest 执行数据，并显式将自有代码清单交给 coverage.py。这样一份从未被导入的业务文件也进入分母。测试、第三方包、生成项目和根目录一次性脚本不进入分母；聊天包的 <code>__init__.py</code> 是业务代码，仍然计入。全仓按已覆盖语句数除以可执行语句总数，不平均各文件的百分比。三个指定入口则按函数定义到末行的范围计数，包含内嵌的读取协程。</p>
+<p>覆盖率目前用于看清缺口，不设硬门槛。CI 将总数和三个函数的覆盖率写在运行摘要中，原始 JSON 作为 <code>backend-coverage</code> 构件保存，供逐文件和逐行复核。</p>
+<p>独立副本包含此前三批未提交的业务改动。Windows / Python 3.14 上带覆盖率全量 <strong>2,020 项通过（371.91 秒）</strong>；尚未推送触发远程 CI。</p>
+<div class="table-scroll"><table>
+<thead>
+<tr>
+<th>范围</th>
+<th style="text-align:right">已覆盖 / 可执行语句</th>
+<th style="text-align:right">覆盖率</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>自有后端（402 个文件）</td>
+<td style="text-align:right">15,973 / 48,236</td>
+<td style="text-align:right">33.11%</td>
+</tr>
+<tr>
+<td><code>TicketOrchestrator._handle_agent_result</code></td>
+<td style="text-align:right">21 / 24</td>
+<td style="text-align:right">87.50%</td>
+</tr>
+<tr>
+<td><code>TicketOrchestrator.process_ticket</code></td>
+<td style="text-align:right">32 / 38</td>
+<td style="text-align:right">84.21%</td>
+</tr>
+<tr>
+<td><code>LLMClient._call_cli_stream</code></td>
+<td style="text-align:right">1 / 344</td>
+<td style="text-align:right">0.29%</td>
+</tr>
+</tbody>
+</table></div>
+<p>CLI 入口唯一被覆盖的是函数定义行。原有超时测试验证了上层收到超时事件后的行为，但以假方法替换了流式入口本身；下一项是让假进程真正经过这个入口。</p>
+<h2 id="section-3">复跑</h2>
+<p>在 Git 工作副本根目录：</p>
+<pre><code class="language-sh">python -m unittest discover -s scripts/tests
+python scripts/code_metrics.py --check
+</code></pre>
+<p>在已安装测试依赖、没有真实配置或业务数据库的独立 Git 副本中：</p>
+<pre><code class="language-sh">cd backend
+python -m pytest --cov --cov-config=.coveragerc --cov-report=
+cd ..
+python scripts/coverage_report.py --output artifacts/backend-coverage.json
+</code></pre>
+<p>门禁的五项用例覆盖源码范围、工单状态赋值识别、内联属性与 DOM 赋值的区别、不同指标不能抵消，以及在临时 Git 仓库里实际提交、放宽和收紧上限。以上是工程检查，本批未改变产品页面或运行时逻辑。</p>
+</article><nav class="adjacent" aria-label="相邻文档"><a href="2026-11-27_36_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_PM%E7%BE%A4%E8%81%8A%E6%94%B6%E5%B0%BE.html">上一篇：代码重构：群聊到达上限后，主持人仍能看到成员的建议</a>
+<a href="2026-11-27_38_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_CLI%E6%B5%81%E5%9B%9E%E6%94%BE.html">下一篇：代码重构：回放 CLI 输出，核对正文、工具事件和用量</a></nav></main></body></html>

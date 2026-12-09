@@ -1,0 +1,12 @@
+<!doctype html>
+<!-- 由 scripts/docs-html/export.mjs 生成，请编辑 Markdown 原稿。 -->
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>缺陷修复派单与项目通知 · ADS 文档</title><link rel="stylesheet" href="../docs/assets/refactor-docs/reader.css"></head>
+<body><nav class="bar" aria-label="主导航"><b>ADS · 开发文档</b><a href="../docs/%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E6%96%87%E6%A1%A3%E7%B4%A2%E5%BC%95.html">系列索引</a></nav>
+<main><header><p class="meta">开发笔记 · DevNote · <a href="2026-11-27_81_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E7%BC%BA%E9%99%B7%E4%BF%AE%E5%A4%8D%E6%B4%BE%E5%8D%95%E4%B8%8E%E9%A1%B9%E7%9B%AE%E9%80%9A%E7%9F%A5.md">Markdown 原稿</a></p>
+<h1>缺陷修复派单与项目通知</h1></header>
+<article><p>2026-11-27 · <a href="../docs/20261124_01_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84%E6%96%B9%E6%A1%88.html">重构方案</a></p>
+<p>修复创建缺陷落库后仍报错，以及手动启动与轮询重复派工。</p>
+<p>旧版分别复现不存在的 EventManager.emit 和两次派工。缺陷读写现在经过同一项目仓储；轮询和手动操作争用同一次 open 状态。项目事件在数据可读后发布，过期的手动启动返回 409。相关专项 605 项通过。API 数据库调用 257 → 247。</p>
+</article><nav class="adjacent" aria-label="相邻文档"><a href="2026-11-27_80_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E8%87%AA%E5%8A%A8%E5%8C%96%E9%9D%A2%E6%9D%BF%E6%8E%A7%E4%BB%B6%E5%92%8C%E7%A9%BA%E5%88%97%E8%A1%A8.html">上一篇：自动化面板控件和空列表</a>
+<a href="2026-11-27_82_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E9%87%8C%E7%A8%8B%E7%A2%91%E8%A7%84%E5%88%92%E5%92%8C%E8%BF%9B%E5%BA%A6.html">下一篇：里程碑规划和进度</a></nav></main></body></html>

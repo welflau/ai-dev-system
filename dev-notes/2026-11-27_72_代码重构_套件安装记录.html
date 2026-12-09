@@ -1,0 +1,12 @@
+<!doctype html>
+<!-- 由 scripts/docs-html/export.mjs 生成，请编辑 Markdown 原稿。 -->
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>用户和项目套件安装记录 · ADS 文档</title><link rel="stylesheet" href="../docs/assets/refactor-docs/reader.css"></head>
+<body><nav class="bar" aria-label="主导航"><b>ADS · 开发文档</b><a href="../docs/%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E6%96%87%E6%A1%A3%E7%B4%A2%E5%BC%95.html">系列索引</a></nav>
+<main><header><p class="meta">开发笔记 · DevNote · <a href="2026-11-27_72_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E5%A5%97%E4%BB%B6%E5%AE%89%E8%A3%85%E8%AE%B0%E5%BD%95.md">Markdown 原稿</a></p>
+<h1>用户和项目套件安装记录</h1></header>
+<article><p>2026-11-27 · <a href="../docs/20261124_01_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84%E6%96%B9%E6%A1%88.html">重构方案</a></p>
+<p><code>repositories/pack_records.py</code> 管理用户和项目各自的记录、重装查重和项目清单更新。重装保留原 ID；移除项目记录不会删除复制到磁盘的文件。</p>
+<p>临时 SQLite 和临时文件覆盖重装、跨项目隔离、移除后文件保留及审计。专项 587 项通过；API 直接数据库调用 320 → 293。沿用已有提交顺序，整套安装流程目前不是单个事务。</p>
+</article><nav class="adjacent" aria-label="相邻文档"><a href="2026-11-27_71_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_Agent%E5%81%A5%E5%BA%B7%E6%8E%A2%E9%92%88.html">上一篇：Agent 探针使用注册的动作</a>
+<a href="2026-11-27_73_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E9%A1%B9%E7%9B%AE%E7%9B%AE%E5%BD%95%E6%89%AB%E6%8F%8F.html">下一篇：目录导入根据用户源码推荐模式</a></nav></main></body></html>

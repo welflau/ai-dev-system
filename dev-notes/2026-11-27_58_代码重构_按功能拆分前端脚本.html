@@ -1,0 +1,12 @@
+<!doctype html>
+<!-- 由 scripts/docs-html/export.mjs 生成，请编辑 Markdown 原稿。 -->
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>按功能分文件，静态资源按内容更新 · ADS 文档</title><link rel="stylesheet" href="../docs/assets/refactor-docs/reader.css"></head>
+<body><nav class="bar" aria-label="主导航"><b>ADS · 开发文档</b><a href="../docs/%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E6%96%87%E6%A1%A3%E7%B4%A2%E5%BC%95.html">系列索引</a></nav>
+<main><header><p class="meta">开发笔记 · DevNote · <a href="2026-11-27_58_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E6%8C%89%E5%8A%9F%E8%83%BD%E6%8B%86%E5%88%86%E5%89%8D%E7%AB%AF%E8%84%9A%E6%9C%AC.md">Markdown 原稿</a></p>
+<h1>按功能分文件，静态资源按内容更新</h1></header>
+<article><p>2026-11-27 · <a href="../docs/20261124_01_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84%E6%96%B9%E6%A1%88.html">重构方案</a></p>
+<p>项目、工单、模型设置、时间轴、仓库、聊天、交付等按既有代码边界拆成 30 个普通脚本。index.html 依序 defer 加载。22 个手动 Node 回归从实际首页读取加载顺序；不生成运行时合并包。后端在临时目录缓存带本地 CSS / JS 哈希的首页，保留深链接、Range 响应及只读安装目录。</p>
+<p>拆分后最大自有 JS <strong>2,188 行</strong>；30 个脚本语法通过，ESLint <strong>0 错误、351 个未使用警告</strong>。三条浏览器冒烟 <strong>3/3 通过</strong>；首页接口 <strong>11/11 通过</strong>。22 个历史手动检查有 16 个通过，6 个失败在拆分前的副本也得到同样的断言或沙箱错误（扩展搜索、日志到任务、PRD 分析、仓库标签、任务输出、时间轴阶段树）。CI 配置已在本地复跑，未触发远程工作流。</p>
+</article><nav class="adjacent" aria-label="相邻文档"><a href="2026-11-27_57_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E5%89%8D%E7%AB%AF%E5%86%92%E7%83%9F%E4%B8%8E%E9%9D%99%E6%80%81%E6%A3%80%E6%9F%A5.html">上一篇：三条核心页面路径有了离线回归</a>
+<a href="2026-11-27_59_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E8%AF%B7%E6%B1%82%E4%B8%8E%E5%AE%9E%E6%97%B6%E8%AE%A2%E9%98%85.html">下一篇：浏览器共用请求入口与项目事件表</a></nav></main></body></html>

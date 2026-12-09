@@ -1,0 +1,12 @@
+<!doctype html>
+<!-- 由 scripts/docs-html/export.mjs 生成，请编辑 Markdown 原稿。 -->
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>两种 HTTP 模型协议分别维护 · ADS 文档</title><link rel="stylesheet" href="../docs/assets/refactor-docs/reader.css"></head>
+<body><nav class="bar" aria-label="主导航"><b>ADS · 开发文档</b><a href="../docs/%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E6%96%87%E6%A1%A3%E7%B4%A2%E5%BC%95.html">系列索引</a></nav>
+<main><header><p class="meta">开发笔记 · DevNote · <a href="2026-11-27_45_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_HTTP%E6%A8%A1%E5%9E%8B%E5%8D%8F%E8%AE%AE.md">Markdown 原稿</a></p>
+<h1>两种 HTTP 模型协议分别维护</h1></header>
+<article><p>2026-11-27 · <a href="2026-11-27_44_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_CLI%E4%BA%8B%E4%BB%B6%E8%A7%A3%E6%9E%90.html">上期：CLI 事件解析</a> · <a href="../docs/20261124_01_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84%E6%96%B9%E6%A1%88.html">重构方案</a></p>
+<p><a href="../backend/llm/providers/anthropic.py">Anthropic</a> 和 <a href="../backend/llm/providers/openai.py">OpenAI 兼容协议</a>分别实现普通答复和工具调用，客户端继续暴露原方法名并调用实例上的方法；测试可以照常替换实例方法。历史模型价格单列在<a href="../backend/llm/pricing.py">估价模块</a>。工具格式转换和思考能力判断成为<a href="../backend/llm/protocol.py">共享协议规则</a>，供应商无需导入 Agent，原函数名仍可用。方向违规 <strong>84 → 83</strong>。</p>
+<p>五项<a href="../backend/tests/test_llm_http_providers.py">离线 HTTP 测试</a>在拆分前后均通过。测试使用真实 HTTP 请求编解码和内存传输，核对两种协议重试、用量、工具历史、碎片化工具输入和系统提示缓存分界。36 个原有客户端方法均可对应到原语法树，仅工具格式转换的导入移到模块顶部。与工具注入、聊天、配置和插件一起运行 <strong>86 项通过</strong>；未连接真实模型。</p>
+</article><nav class="adjacent" aria-label="相邻文档"><a href="2026-11-27_44_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_CLI%E4%BA%8B%E4%BB%B6%E8%A7%A3%E6%9E%90.html">上一篇：CLI 的协议行可以脱离进程回放</a>
+<a href="2026-11-27_46_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_CLI%E8%B6%85%E9%95%BF%E8%A1%8C.html">下一篇：超长工具输出后仍能收到正文和用量</a></nav></main></body></html>

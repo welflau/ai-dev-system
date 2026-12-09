@@ -1,0 +1,12 @@
+<!doctype html>
+<!-- 由 scripts/docs-html/export.mjs 生成，请编辑 Markdown 原稿。 -->
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>按来源取图，按阶段规则合并到时间轴 · ADS 文档</title><link rel="stylesheet" href="../docs/assets/refactor-docs/reader.css"></head>
+<body><nav class="bar" aria-label="主导航"><b>ADS · 开发文档</b><a href="../docs/%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E6%96%87%E6%A1%A3%E7%B4%A2%E5%BC%95.html">系列索引</a></nav>
+<main><header><p class="meta">开发笔记 · DevNote · <a href="2026-11-27_61_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E6%97%B6%E9%97%B4%E8%BD%B4%E5%AA%92%E4%BD%93%E9%A2%84%E8%A7%88.md">Markdown 原稿</a></p>
+<h1>按来源取图，按阶段规则合并到时间轴</h1></header>
+<article><p>2026-11-27 · <a href="../docs/20261124_01_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84%E6%96%B9%E6%A1%88.html">重构方案</a></p>
+<p>旧的 279 行函数保留兼容入口，查询落在仓储，预览服务用规则表处理评论、Agent 阶段、截图、报告和网页预览链接。视频项目的旧逗号格式仍可识别，显式文件仍优先，单条日志最多 12 张图。</p>
+<p>先在旧入口验证临时 SQLite 和磁盘历史样本，再验证搬移后的响应。API、仓储和子工单相关 379 项通过。API 直接数据库调用 383 → 379；方向违规 80 → 79，超 200 行函数 22 → 21。</p>
+</article><nav class="adjacent" aria-label="相邻文档"><a href="2026-11-27_60_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E5%AD%90%E5%B7%A5%E5%8D%95%E4%BA%8B%E5%8A%A1.html">上一篇：子单、父单等待状态和派发日志一起提交</a>
+<a href="2026-11-27_62_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E6%96%9C%E6%9D%A0%E5%91%BD%E4%BB%A4%E6%9C%8D%E5%8A%A1.html">下一篇：斜杠命令路由不再维护 19 个业务处理器的实现</a></nav></main></body></html>

@@ -1,0 +1,12 @@
+<!doctype html>
+<!-- 由 scripts/docs-html/export.mjs 生成，请编辑 Markdown 原稿。 -->
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>工作流声明、发现和看板计算 · ADS 文档</title><link rel="stylesheet" href="../docs/assets/refactor-docs/reader.css"></head>
+<body><nav class="bar" aria-label="主导航"><b>ADS · 开发文档</b><a href="../docs/%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E6%96%87%E6%A1%A3%E7%B4%A2%E5%BC%95.html">系列索引</a></nav>
+<main><header><p class="meta">开发笔记 · DevNote · <a href="2026-11-27_69_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E5%B7%A5%E4%BD%9C%E6%B5%81%E5%A3%B0%E6%98%8E%E4%B8%8E%E8%A7%86%E5%9B%BE.md">Markdown 原稿</a></p>
+<h1>工作流声明、发现和看板计算</h1></header>
+<article><p>2026-11-27 · <a href="../docs/20261124_01_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84%E6%96%B9%E6%A1%88.html">重构方案</a></p>
+<p>工作流声明在 <code>workflow_contracts.py</code>，扫描落在 <code>repositories/workflow_catalog.py</code>，看板计算由 <code>pipeline_view.py</code> 提供。SOP 与进度动作可单独查询声明，不再为一次只读查询加载技能执行器或 SOP 加载器。旧入口继续导出原名称。</p>
+<p>专项 468 项通过；分层方向违规 79 → 76。目录扫描测试使用临时文件，并在仓储的读取边界隔离。</p>
+</article><nav class="adjacent" aria-label="相邻文档"><a href="2026-11-27_68_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E5%B7%A5%E5%8D%95%E5%AF%B9%E8%AF%9D%E6%91%98%E8%A6%81%E4%B8%8E%E8%AF%A6%E6%83%85.html">上一篇：工单对话汇总与详情共用消息解析</a>
+<a href="2026-11-27_70_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E5%85%AC%E5%85%B1%E5%B7%A5%E5%85%B7%E5%B7%A5%E5%8E%82.html">下一篇：公共工具由宿主装配</a></nav></main></body></html>

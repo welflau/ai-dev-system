@@ -1,0 +1,76 @@
+<!doctype html>
+<!-- 由 scripts/docs-html/export.mjs 生成，请编辑 Markdown 原稿。 -->
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>代码重构：回放 CLI 输出，核对正文、工具事件和用量 · ADS 文档</title><link rel="stylesheet" href="../docs/assets/refactor-docs/reader.css"></head>
+<body><nav class="bar" aria-label="主导航"><b>ADS · 开发文档</b><a href="../docs/%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E6%96%87%E6%A1%A3%E7%B4%A2%E5%BC%95.html">系列索引</a></nav>
+<main><header><p class="meta">开发笔记 · DevNote · <a href="2026-11-27_38_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_CLI%E6%B5%81%E5%9B%9E%E6%94%BE.md">Markdown 原稿</a></p>
+<h1>代码重构：回放 CLI 输出，核对正文、工具事件和用量</h1></header><details><summary>本页目录（3 节）</summary><ol><li><a href="#section-1">离线回放</a></li><li><a href="#section-2">验证了什么</a></li><li><a href="#section-3">复跑</a></li></ol></details>
+<article><p>2026-11-27 · <a href="2026-11-27_37_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E5%BA%A6%E9%87%8F%E4%B8%8E%E8%A6%86%E7%9B%96%E7%8E%87.html">上期：度量与覆盖率</a> · <a href="../docs/20261124_01_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84%E6%96%B9%E6%A1%88.html">重构方案</a></p>
+<p>上一批的覆盖率报告指出：2,020 项后端测试只执行了 <code>_call_cli_stream</code> 的函数定义，没有进到函数体。本批增加七项测试，从实际流式入口送入逐行输出，覆盖异步读取、事件队列和最终会话记录参数。未修改产品逻辑。</p>
+<h2 id="section-1">离线回放</h2>
+<p><a href="assets/2026-11-27_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_CLI%E6%B5%81%E5%9B%9E%E6%94%BE_%E5%BD%95%E5%88%B6.gif"><img src="assets/2026-11-27_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_CLI%E6%B5%81%E5%9B%9E%E6%94%BE_%E5%BD%95%E5%88%B6.gif" alt="离线 GIF：会话、思考、正文、工具调用与结果依次到达，结束时填入输入 8、输出 4 的用量"></a></p>
+<p>动图由<a href="assets/2026-11-27_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_CLI%E6%B5%81%E5%9B%9E%E6%94%BE_%E5%BD%95%E5%88%B6.py">录制脚本</a>运行成功用例时捕获生成器实际发出的六个事件而生成。工具输入的 JSON 增量不属于公开正文；随后完整答复又包含相同文本时，正文也不会重复。末帧的输入 8 来自样本输入 3 加缓存命中 5，输出为 4。停止前没有收到用量，图上显示「—」。</p>
+<p><strong>样本来源。</strong> <a href="../backend/tests/fixtures/cli_stream/recorded_deltas.jsonl">三个增量帧</a>取自本机产品日志中确实出现过的思考、工具参数和正文帧，依首次出现顺序抽样。仅保留解析需要的字段，载荷已替换；它们不是一次会话的完整录屏。初始化、工具配对、汇总用量及错误帧都是独立构造的测试数据。没有调用外部模型，没有执行样本中的工具。</p>
+<h2 id="section-2">验证了什么</h2>
+<div class="table-scroll"><table>
+<thead>
+<tr>
+<th>场景</th>
+<th>可观察的结果</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>思考、正文、工具、用量混合</td>
+<td>返回的事件顺序正确；工具结果匹配同一调用 ID；保存的正文不含思考，用量与结束事件一致</td>
+</tr>
+<tr>
+<td>Cursor 累计答复</td>
+<td>整段文本逐渐变长或重复出现时，只输出新增部分；独立后缀仍保留</td>
+</tr>
+<tr>
+<td>两种旧会话失效通知</td>
+<td>错误帧和失败结果帧均返回原会话 ID 供上层恢复</td>
+</tr>
+<tr>
+<td>有正文后超时</td>
+<td>返回已生成的片段、独立超时事件，并停止假进程</td>
+</tr>
+<tr>
+<td>无正文，只有 stderr</td>
+<td>流式和非流式 CLI 都把错误反馈给调用方</td>
+</tr>
+</tbody>
+</table></div>
+<p>测试打桩的是进程创建、终止和外部记录接口，不替换 <code>_call_cli_stream</code>。真实读取协程、UTF-8 字节流、超时、聚合和迭代顺序均参与验证。它不能证明本机供应商程序的安装、认证或定价正确。</p>
+<p>在上一批覆盖率数据的副本上追加七项 CLI 用例与七项已有 DAG 回归，<strong>14 项通过（18.82 秒）</strong>。自有业务源码未变，语句分母仍为 48,236：</p>
+<div class="table-scroll"><table>
+<thead>
+<tr>
+<th>指标</th>
+<th style="text-align:right">加入回放前</th>
+<th style="text-align:right">加入回放后</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>CLI 流入口（含嵌套协程）</td>
+<td style="text-align:right">1 / 344 · 0.29%</td>
+<td style="text-align:right"><strong>262 / 344 · 76.16%</strong></td>
+</tr>
+<tr>
+<td>自有后端</td>
+<td style="text-align:right">15,973 / 48,236 · 33.11%</td>
+<td style="text-align:right">16,287 / 48,236 · 33.77%</td>
+</tr>
+</tbody>
+</table></div>
+<p>结果处理、工单调度、CLI 流三个入口分别达到 87.50%、84.21%、76.16%，均已超过 R0 对这三个函数设定的 70%。未归层模块和开发脚本归档仍待处理。</p>
+<h2 id="section-3">复跑</h2>
+<p>在独立 Git 副本中，专项和动图分别运行：</p>
+<pre><code class="language-sh">python -m pytest backend/tests/test_cli_stream_replay.py
+python &quot;dev-notes/assets/2026-11-27_代码重构_CLI流回放_录制.py&quot;
+</code></pre>
+<p><a href="../backend/tests/test_cli_stream_replay.py">测试文件</a>可在没有供应商 CLI 的环境运行。重录 GIF 另需 Pillow 与中文字体，可用 <code>--font</code> 指定字体路径；重新运行全量覆盖率见<a href="2026-11-27_37_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E5%BA%A6%E9%87%8F%E4%B8%8E%E8%A6%86%E7%9B%96%E7%8E%87.html">上期</a>。</p>
+</article><nav class="adjacent" aria-label="相邻文档"><a href="2026-11-27_37_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E5%BA%A6%E9%87%8F%E4%B8%8E%E8%A6%86%E7%9B%96%E7%8E%87.html">上一篇：代码重构：让每次变更都能对照同一份基线</a>
+<a href="2026-11-27_39_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E8%84%9A%E6%9C%AC%E5%BD%92%E6%A1%A3%E4%B8%8E%E5%BD%92%E5%B1%82.html">下一篇：79 个后端根目录脚本已有归处</a></nav></main></body></html>

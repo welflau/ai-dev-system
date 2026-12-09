@@ -1,0 +1,12 @@
+<!doctype html>
+<!-- 由 scripts/docs-html/export.mjs 生成，请编辑 Markdown 原稿。 -->
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>美术资产与导入清单 · ADS 文档</title><link rel="stylesheet" href="../docs/assets/refactor-docs/reader.css"></head>
+<body><nav class="bar" aria-label="主导航"><b>ADS · 开发文档</b><a href="../docs/%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E6%96%87%E6%A1%A3%E7%B4%A2%E5%BC%95.html">系列索引</a></nav>
+<main><header><p class="meta">开发笔记 · DevNote · <a href="2026-11-27_79_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E7%BE%8E%E6%9C%AF%E8%B5%84%E4%BA%A7%E4%B8%8E%E5%AF%BC%E5%85%A5%E6%B8%85%E5%8D%95.md">Markdown 原稿</a></p>
+<h1>美术资产与导入清单</h1></header>
+<article><p>2026-11-27 · <a href="../docs/20261124_01_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84%E6%96%B9%E6%A1%88.html">重构方案</a></p>
+<p>修复资产详情的通配路径截获 UE 导入清单的问题。</p>
+<p>旧版 HTTP 回放确认 /ue-imported 被视为资产 ID，返回 404。静态集合路由优先后可正常查询。资产搜索、详情和 UE 清单共用标签解码，API 数据库调用 268 → 257。4 项专项通过。隔离后端全量 2,261 项通过，8 条警告，313.61 秒；覆盖率 41.27%。</p>
+</article><nav class="adjacent" aria-label="相邻文档"><a href="2026-11-27_78_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E9%A1%B9%E7%9B%AE%E8%A7%84%E5%88%99%E4%B8%8E%E9%92%A9%E5%AD%90%E6%B8%85%E5%8D%95.html">上一篇：项目规则与钩子清单</a>
+<a href="2026-11-27_80_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E8%87%AA%E5%8A%A8%E5%8C%96%E9%9D%A2%E6%9D%BF%E6%8E%A7%E4%BB%B6%E5%92%8C%E7%A9%BA%E5%88%97%E8%A1%A8.html">下一篇：自动化面板控件和空列表</a></nav></main></body></html>

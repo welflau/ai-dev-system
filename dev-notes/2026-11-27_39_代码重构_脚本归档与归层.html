@@ -1,0 +1,44 @@
+<!doctype html>
+<!-- 由 scripts/docs-html/export.mjs 生成，请编辑 Markdown 原稿。 -->
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>79 个后端根目录脚本已有归处 · ADS 文档</title><link rel="stylesheet" href="../docs/assets/refactor-docs/reader.css"></head>
+<body><nav class="bar" aria-label="主导航"><b>ADS · 开发文档</b><a href="../docs/%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E6%96%87%E6%A1%A3%E7%B4%A2%E5%BC%95.html">系列索引</a></nav>
+<main><header><p class="meta">开发笔记 · DevNote · <a href="2026-11-27_39_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E8%84%9A%E6%9C%AC%E5%BD%92%E6%A1%A3%E4%B8%8E%E5%BD%92%E5%B1%82.md">Markdown 原稿</a></p>
+<h1>79 个后端根目录脚本已有归处</h1></header>
+<article><p>2026-11-27 · <a href="2026-11-27_38_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_CLI%E6%B5%81%E5%9B%9E%E6%94%BE.html">上期：CLI 流回放</a> · <a href="../docs/20261124_01_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84%E6%96%B9%E6%A1%88.html">重构方案</a></p>
+<p>原先的 77 个下划线脚本加上导入、端口两项诊断，均已移出后端根目录。其中 12 组改写为 pytest，另外 67 个保留在<a href="../backend/scripts/dev/README.md">手动开发工具目录</a>。旧日志中的命令是历史记录；现在从 <code>backend</code> 运行 <code>python -m scripts.dev.模块名</code>。三个 JS 样本仍从原来的目录读 JSON。</p>
+<div class="table-scroll"><table>
+<thead>
+<tr>
+<th>迁入自动化的行为</th>
+<th>测试方式</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>工具循环、预算、限流、审批、错误知识检索、子任务</td>
+<td>假模型、独立计数器、带外键的内存 SQLite；验证超时后再次批准无效</td>
+</tr>
+<tr>
+<td>候选投票、图片消息、反思、盲审、文件落盘</td>
+<td>保留模型实际收到的消息断言，磁盘检查仅在临时目录写文件</td>
+</tr>
+<tr>
+<td>会话日志、交付文件净化</td>
+<td>检查 100 条并发日志完整性；保留两起回复散文污染源码的历史样本，同时检查合法注释和 Markdown 不变</td>
+</tr>
+</tbody>
+</table></div>
+<p>转换后的 <strong>114 项</strong>全部通过。第一次启用真实外键时，错误日志用例因引用不存在的工单而失败；现先建项目、需求和工单再检查错误日志，没有关闭约束。手动抽查了会自己清理临时库的 <code>scripts.dev._test_v019_action_state</code>，<strong>15/15</strong> 通过；其他手动脚本有的会改本地数据、依赖真实引擎或模型，没有批量执行。</p>
+<p>独立检出运行全量覆盖率：<strong>2,141 项通过，8 条警告，330.54 秒</strong>。自有后端 400 个文件，17,228 / 48,203 条语句被执行（<strong>35.74%</strong>）。三个重点入口分别为 87.50%、84.21%、76.16%。与上期相比，覆盖率分母少了两项手动诊断。</p>
+<p>分层扫描只新增排除 <code>scripts/dev</code>。归档使未归层数 <strong>228 → 149</strong>；再按职责声明模型与事件、存储与适配器、SOP 策略、MCP 工具和 CLI 边界，<strong>149 → 23</strong>。记忆服务仍参与查环；<code>aidcs</code> 加入分发边界，不能导入后端运行时。方向违规仍为 <strong>86</strong>，没有扩大旧基线。剩余模块包括 Agent 注册、CI 策略、QueryEngine 和图像处理等，需处理真正的跨层导入。</p>
+<p>复跑（独立检出，从仓库根开始）：</p>
+<pre><code class="language-sh">python scripts/code_metrics.py --check
+python scripts/check_layers.py
+cd backend
+python -m pytest --cov --cov-config=.coveragerc --cov-report=
+python ../scripts/coverage_report.py --output ../coverage-report.json
+python -m scripts.dev._test_v019_action_state
+</code></pre>
+</article><nav class="adjacent" aria-label="相邻文档"><a href="2026-11-27_38_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_CLI%E6%B5%81%E5%9B%9E%E6%94%BE.html">上一篇：代码重构：回放 CLI 输出，核对正文、工具事件和用量</a>
+<a href="2026-11-27_40_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E9%A1%B9%E7%9B%AE%E8%AF%BB%E6%8E%A5%E5%8F%A3.html">下一篇：109 处项目查询共用一份 SQL</a></nav></main></body></html>

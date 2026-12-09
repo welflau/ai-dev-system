@@ -1,0 +1,15 @@
+<!doctype html>
+<!-- 由 scripts/docs-html/export.mjs 生成，请编辑 Markdown 原稿。 -->
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CLI 的协议行可以脱离进程回放 · ADS 文档</title><link rel="stylesheet" href="../docs/assets/refactor-docs/reader.css"></head>
+<body><nav class="bar" aria-label="主导航"><b>ADS · 开发文档</b><a href="../docs/%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E6%96%87%E6%A1%A3%E7%B4%A2%E5%BC%95.html">系列索引</a></nav>
+<main><header><p class="meta">开发笔记 · DevNote · <a href="2026-11-27_44_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_CLI%E4%BA%8B%E4%BB%B6%E8%A7%A3%E6%9E%90.md">Markdown 原稿</a></p>
+<h1>CLI 的协议行可以脱离进程回放</h1></header>
+<article><p>2026-11-27 · <a href="2026-11-27_43_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E5%B7%A5%E5%8D%95%E4%B8%8E%E9%9C%80%E6%B1%82%E8%AF%BB%E6%8E%A5%E5%8F%A3.html">上期：工单与需求读接口</a> · <a href="../docs/20261124_01_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84%E6%96%B9%E6%A1%88.html">重构方案</a></p>
+<p><a href="../backend/llm/cli/stream_parser.py">解析器</a>接收一行文本、已有正文和可选的会话 ID，返回一组有顺序的事件和可选的 token 用量。Cursor 的累计正文只发增量，工具输入不进入正文；会话失效、工具结果截断、缓存输入计费沿用旧规则。同一帧里的非法块不再遮住后面的有效块。</p>
+<p><a href="../backend/tests/test_cli_stream_parser.py">纯函数测试</a>直接读取录制样本；<a href="../backend/tests/test_cli_stream_replay.py">入口回放</a>从字节流一直核对到保存的正文和用量。隔离副本全量 <strong>2,161 项通过，8 条资源警告，308.88 秒</strong>。自有代码覆盖率 36.13%，三个重点入口分别为 87.50%、84.21% 和 74.16%；移出的解析器自身覆盖 <strong>89/96（92.71%）</strong>。包含前两批的仓储、插件夹具修正。</p>
+<pre><code class="language-sh">cd backend
+python -m pytest tests/test_cli_stream_parser.py tests/test_cli_stream_replay.py tests/test_cli_abort.py
+</code></pre>
+</article><nav class="adjacent" aria-label="相邻文档"><a href="2026-11-27_43_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E5%B7%A5%E5%8D%95%E4%B8%8E%E9%9C%80%E6%B1%82%E8%AF%BB%E6%8E%A5%E5%8F%A3.html">上一篇：工单和需求按项目读取，作用域不再散在调用方</a>
+<a href="2026-11-27_45_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_HTTP%E6%A8%A1%E5%9E%8B%E5%8D%8F%E8%AE%AE.html">下一篇：两种 HTTP 模型协议分别维护</a></nav></main></body></html>

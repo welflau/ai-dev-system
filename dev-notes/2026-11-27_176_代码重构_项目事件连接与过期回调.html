@@ -1,0 +1,12 @@
+<!doctype html>
+<!-- 由 scripts/docs-html/export.mjs 生成，请编辑 Markdown 原稿。 -->
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>项目事件连接与过期回调 · ADS 文档</title><link rel="stylesheet" href="../docs/assets/refactor-docs/reader.css"></head>
+<body><nav class="bar" aria-label="主导航"><b>ADS · 开发文档</b><a href="../docs/%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E6%96%87%E6%A1%A3%E7%B4%A2%E5%BC%95.html">系列索引</a></nav>
+<main><header><p class="meta">开发笔记 · DevNote · <a href="2026-11-27_176_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E9%A1%B9%E7%9B%AE%E4%BA%8B%E4%BB%B6%E8%BF%9E%E6%8E%A5%E4%B8%8E%E8%BF%87%E6%9C%9F%E5%9B%9E%E8%B0%83.md">Markdown 原稿</a></p>
+<h1>项目事件连接与过期回调</h1></header>
+<article><p>2026-11-27 · <a href="../docs/20261124_01_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84%E6%96%B9%E6%A1%88.html">重构方案</a></p>
+<p>项目连接拥有刷新、重试与轮询计时器。切换后旧连接的消息和错误不能刷新或关闭新页面，同一项目再次进入也不会触发旧重试。</p>
+<p>协议测试覆盖连接切换、陈旧事件、陈旧计时器、同项目重入、复数监听、请求失败状态及原始流信号。</p>
+</article><nav class="adjacent" aria-label="相邻文档"><a href="2026-11-27_175_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E5%AE%8C%E6%88%90%E9%95%BF%E5%87%BD%E6%95%B0%E6%8B%86%E5%88%86.html">上一篇：完成长函数拆分</a>
+<a href="2026-11-27_177_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E5%8E%9F%E7%94%9F%E6%A8%A1%E5%9D%97%E4%B8%8E%E5%85%B1%E4%BA%AB%E9%A1%B5%E9%9D%A2%E7%8A%B6%E6%80%81.html">下一篇：原生模块与共享页面状态</a></nav></main></body></html>

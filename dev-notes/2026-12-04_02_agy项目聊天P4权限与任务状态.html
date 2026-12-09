@@ -1,0 +1,39 @@
+<!doctype html>
+<!-- 由 scripts/docs-html/export.mjs 生成，请编辑 Markdown 原稿。 -->
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ADS 切换到 agy 后：P4 查询被拒绝，后台任务卡在运行中 · ADS 文档</title><link rel="stylesheet" href="../docs/assets/refactor-docs/reader.css"></head>
+<body><nav class="bar" aria-label="主导航"><b>ADS · 开发文档</b><a href="../docs/%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E6%96%87%E6%A1%A3%E7%B4%A2%E5%BC%95.html">系列索引</a></nav>
+<main><header><p class="meta">开发笔记 · DevNote · <a href="2026-12-04_02_agy%E9%A1%B9%E7%9B%AE%E8%81%8A%E5%A4%A9P4%E6%9D%83%E9%99%90%E4%B8%8E%E4%BB%BB%E5%8A%A1%E7%8A%B6%E6%80%81.md">Markdown 原稿</a></p>
+<h1>ADS 切换到 agy 后：P4 查询被拒绝，后台任务卡在运行中</h1></header><details><summary>本页目录（5 节）</summary><ol><li><a href="#section-1">现场表现</a></li><li><a href="#section-2">问题原因</a></li><li><a href="#section-3">解决方案</a></li><li><a href="#section-4">操作和复查步骤</a></li><li><a href="#section-5">本次验证</a></li></ol></details>
+<article><p>日期：2026-12-04 · 范围：LLM 基座、项目聊天、后台任务</p>
+<h2 id="section-1">现场表现</h2>
+<p>切换到 Antigravity CLI（<code>agy</code>）时，配置页一度显示 <code>CLI 就绪 (type=agy)</code>，但可执行路径仍为 <code>codebuddy</code>，聊天随后提示「LLM 未配置，无法回复」。修正配置后，普通对话已能通过 <code>agy</code> 回复。</p>
+<p><img src="assets/2026-12-04-agy-01-stale-cli-path.png" alt="图 1：工具类型已选 Antigravity，CLI 可执行路径仍为 codebuddy"></p>
+<p><img src="assets/2026-12-04-agy-02-llm-not-configured.png" alt="图 2：修正配置前，聊天提示 LLM 未配置"></p>
+<p>项目 <code>OG_D</code> 右上角显示「LLM: agy 默认模型」后，用户在项目聊天发送「找一下本地修改的内容，P4 里面的 CL」。右侧助手提示 <code>headless mode cannot prompt for, so it was auto-denied</code>，左侧对应的 <code>run_command</code> 仍显示「运行中」。</p>
+<p><img src="assets/2026-12-04-agy-03-p4-denied-task-running.png" alt="图 3：项目聊天里的 P4 命令已被 agy 拒绝，后台任务仍显示运行中"></p>
+<h2 id="section-2">问题原因</h2>
+<ol>
+<li><strong>CLI 类型与配置不一致。</strong> 切换时遗留了 CodeBuddy 的可执行路径和此前的 DeepSeek 模型配置。「CLI 就绪」只说明能探测到 <code>agy</code>，不能证明聊天已使用正确的命令和模型。</li>
+<li><strong>非交互模式无法请求命令授权。</strong> ADS 以无界面模式启动 <code>agy</code>。模型把多条 P4 查询和用于排版的命令拼在一次调用中；这条调用没有授权，而后台无法弹出确认，<code>agy</code> 直接拒绝执行。</li>
+<li><strong>工具失败没有传到任务面板。</strong> 旧的流解析只处理 <code>ACTIVE</code> 和 <code>DONE</code>，忽略 <code>ERROR</code>，导致聊天已经报错，后台任务却没收到结束事件。工具步号也可能在不同 CLI 调用中重复，单用步号会让任务 ID 冲突。</li>
+</ol>
+<h2 id="section-3">解决方案</h2>
+<ul>
+<li><strong>切换配置。</strong> 切到 <code>agy</code> 时带入 <code>agy</code> 可执行路径；可以选 <code>agy</code> 提供的模型，也可以留空使用其默认模型。前后端校验已知的其他 CLI 命令，避免再次保存成「类型是 <code>agy</code>、路径是 <code>codebuddy</code>」。见 <a href="../frontend/js/model-settings.js">配置界面</a>和<a href="../backend/services/global_llm_config.py">全局配置保存</a>。</li>
+<li><strong>按命令授权。</strong> 只有项目聊天且项目配置了可用的工作目录时，ADS 才给当次 <code>agy</code> 调用添加三条精确的只读规则：<code>p4 opened ...</code> 查看已打开的文件和所属 CL，<code>p4 diff -du ...</code> 查看本地差异，<code>p4 info</code> 核对工作区。每条各用一次工具调用；不要拼接命令、加额外参数、使用管道或重定向。提交等写操作仍遵循原有权限。见 <a href="../backend/llm/cli/agy.py">agy 适配器</a>和 <a href="../backend/llm/cli/launch.py">CLI 启动</a>。</li>
+<li><strong>补齐任务终态。</strong> 将 <code>ERROR</code> 和取消事件传给任务面板并标为失败，按 CLI 调用区分工具 ID。对话结束后，仍未返回结果的任务也收尾为失败。见 <a href="../backend/query_engine/cli_round.py">CLI 事件转换</a>、<a href="../backend/agents/chat_stream_events.py">聊天事件映射</a>和<a href="../backend/services/chat/streaming.py">任务收尾</a>。</li>
+</ul>
+<h2 id="section-4">操作和复查步骤</h2>
+<ol>
+<li>在 ADS 的「LLM 基座」选择「CLI 模式」→「Antigravity CLI（agy）」。可执行路径填 <code>agy</code> 或其完整路径，模型选择「使用 agy 默认模型」或列表中的可用模型，点击「测试 LLM 连接」并保存。若页面提示后端尚未加载 <code>agy</code> 支持，先重启当前 ADS 实例再刷新。</li>
+<li>确认项目配置的仓库目录是对应的 P4 工作区。回到该项目的聊天，确认页眉显示 <code>agy</code>，重发「找一下本地修改的内容，P4 里面的 CL」。只查 CL 时先用 <code>p4 opened ...</code>；需要定位工作区或查看差异时，再单独执行相应命令。</li>
+<li>在回复里核对 CL 和已打开的文件，在「思考与执行」和「后台任务」里核对 <code>run_command</code> 的结果。成功应显示完成；拒绝或取消应显示失败。若授权仍被拒绝，先核对执行目录和实际命令是否与上面的规则完全一致。</li>
+</ol>
+<h2 id="section-5">本次验证</h2>
+<ul>
+<li>相关回归测试通过：<code>67 passed</code>。使用真实 <code>agy</code> 在隔离项目中调用模拟 P4，返回测试 CL <code>87654321</code>，任务正常结束；单条获准命令可执行，拼接的命令仍被拒绝。</li>
+<li>重启了 ADS（<code>127.0.0.1:8008</code>），健康检查返回 <code>ok</code>。截图中遗留的旧任务 <code>agy-7</code> 已单独修正为失败（<code>error</code>）。</li>
+<li>在真实 <code>OG_D</code> 工作区单独执行 <code>p4 opened ...</code>，查到 <strong>31 个已打开的文件</strong>，分布在 CL <code>268592</code>、<code>270874</code> 和默认 CL。这项查询在工作区直接执行；用户原会话可按上面的步骤复查。</li>
+</ul>
+</article><nav class="adjacent" aria-label="相邻文档"><a href="2026-11-28_05_%E9%A1%B9%E7%9B%AE%E7%94%BB%E5%B8%83%E9%A6%96%E7%89%88.html">上一篇：项目画布首版：工单、工作流与产物双向定位</a></nav></main></body></html>

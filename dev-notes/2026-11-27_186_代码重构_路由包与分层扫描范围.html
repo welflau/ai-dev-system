@@ -1,0 +1,13 @@
+<!doctype html>
+<!-- 由 scripts/docs-html/export.mjs 生成，请编辑 Markdown 原稿。 -->
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>路由包与分层扫描范围 · ADS 文档</title><link rel="stylesheet" href="../docs/assets/refactor-docs/reader.css"></head>
+<body><nav class="bar" aria-label="主导航"><b>ADS · 开发文档</b><a href="../docs/%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E6%96%87%E6%A1%A3%E7%B4%A2%E5%BC%95.html">系列索引</a></nav>
+<main><header><p class="meta">开发笔记 · DevNote · <a href="2026-11-27_186_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E8%B7%AF%E7%94%B1%E5%8C%85%E4%B8%8E%E5%88%86%E5%B1%82%E6%89%AB%E6%8F%8F%E8%8C%83%E5%9B%B4.md">Markdown 原稿</a></p>
+<h1>路由包与分层扫描范围</h1></header>
+<article><p>2026-11-27 · <a href="../docs/20261124_01_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84%E6%96%B9%E6%A1%88.html">重构方案</a></p>
+<p>项目、工单和斜杠命令改为同名包，保留旧入口。扫描器只排除后端根目录的运行时 projects，同时将自有 artifacts 包纳入 L2；桌面包显式收录产物词表。</p>
+<p>在独立临时副本比较搬移前后 FastAPI 生成的完整 OpenAPI JSON，314 条路径、操作和 schemas 全部相同；595 项 API 和用户级包访问专项通过。原路由文件的相对资源路径随迁移更新。</p>
+<p>Python 3.14.3 隔离全量 2540 项通过，337.52 秒，覆盖 26107/49152（53.11%）。PyInstaller 可执行文件在独立用户目录离线自检退出 0，包含产物词表与版本化样式。</p>
+</article><nav class="adjacent" aria-label="相邻文档"><a href="2026-11-27_185_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E6%8C%89%E5%8A%9F%E8%83%BD%E6%8B%86%E5%88%86%E6%A0%B7%E5%BC%8F%E5%B9%B6%E4%BF%9D%E7%95%99%E5%B1%82%E5%8F%A0.html">上一篇：按功能拆分样式并保留层叠</a>
+<a href="2026-11-27_187_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E7%BC%96%E6%8E%92%E4%B8%8E%E6%9C%8D%E5%8A%A1%E7%9A%84%E6%9F%A5%E8%AF%A2%E5%BD%92%E5%B1%9E.html">下一篇：编排与服务的查询归属</a></nav></main></body></html>

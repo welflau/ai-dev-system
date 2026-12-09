@@ -1,0 +1,13 @@
+<!doctype html>
+<!-- 由 scripts/docs-html/export.mjs 生成，请编辑 Markdown 原稿。 -->
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>工单对话汇总与详情共用消息解析 · ADS 文档</title><link rel="stylesheet" href="../docs/assets/refactor-docs/reader.css"></head>
+<body><nav class="bar" aria-label="主导航"><b>ADS · 开发文档</b><a href="../docs/%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E6%96%87%E6%A1%A3%E7%B4%A2%E5%BC%95.html">系列索引</a></nav>
+<main><header><p class="meta">开发笔记 · DevNote · <a href="2026-11-27_68_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E5%B7%A5%E5%8D%95%E5%AF%B9%E8%AF%9D%E6%91%98%E8%A6%81%E4%B8%8E%E8%AF%A6%E6%83%85.md">Markdown 原稿</a></p>
+<h1>工单对话汇总与详情共用消息解析</h1></header>
+<article><p>2026-11-27 · <a href="../docs/20261124_01_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84%E6%96%B9%E6%A1%88.html">重构方案</a></p>
+<p>项目汇总保留每张工单最近 50 条，工具步骤可从消息体恢复，评论按父回复嵌套；单工单详情保留完整回答，缺少已存步骤时按分钟配对工具日志，评论独立显示。查询由仓储集中处理；对话页和时间轴共用同一份可跳转事件清单。</p>
+<p>旧接口先通过两条 SQLite 特征用例，覆盖项目隔离、完整与截断正文、回复形态、工具优先级和 50 条边界。API 数据库调用 329 → 321；超 200 行函数 21 → 20，最大后端文件从 4,235 行降到 3,813 行。</p>
+<p>隔离副本后端全量：2,221 项通过，8 条警告，310.18 秒；自有后端语句覆盖率 39.23%。</p>
+</article><nav class="adjacent" aria-label="相邻文档"><a href="2026-11-27_67_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E6%89%8B%E5%8A%A8%E5%8F%98%E6%9B%B4%E4%B8%8E%E8%A7%A3%E9%99%A4%E9%98%BB%E5%A1%9E.html">上一篇：人工变更状态和解除阻塞与日志一起提交</a>
+<a href="2026-11-27_69_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E5%B7%A5%E4%BD%9C%E6%B5%81%E5%A3%B0%E6%98%8E%E4%B8%8E%E8%A7%86%E5%9B%BE.html">下一篇：工作流声明、发现和看板计算</a></nav></main></body></html>

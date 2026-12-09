@@ -1,0 +1,13 @@
+<!doctype html>
+<!-- 由 scripts/docs-html/export.mjs 生成，请编辑 Markdown 原稿。 -->
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>聊天建项目的导入与初始化 · ADS 文档</title><link rel="stylesheet" href="../docs/assets/refactor-docs/reader.css"></head>
+<body><nav class="bar" aria-label="主导航"><b>ADS · 开发文档</b><a href="../docs/%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E6%96%87%E6%A1%A3%E7%B4%A2%E5%BC%95.html">系列索引</a></nav>
+<main><header><p class="meta">开发笔记 · DevNote · <a href="2026-11-27_155_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E8%81%8A%E5%A4%A9%E5%BB%BA%E9%A1%B9%E7%9B%AE%E7%9A%84%E5%AF%BC%E5%85%A5%E4%B8%8E%E5%88%9D%E5%A7%8B%E5%8C%96.md">Markdown 原稿</a></p>
+<h1>聊天建项目的导入与初始化</h1></header>
+<article><p>2026-11-27 · <a href="../docs/20261124_01_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84%E6%96%B9%E6%A1%88.html">重构方案</a></p>
+<p>已存在的非空目录按导入处理；普通源码目录不执行 Git 初始化、重置或检出，已有仓库与 worktree 仅在指定远端时更新配置。空目录才走克隆或初始化；失败的克隆留下文件时保留现场并报告失败。页面区分导入、克隆和首次推送结果。</p>
+<p>临时目录、SQLite、Git 替身专项含其他 Git 历史和 API 用例 17 项通过。最大 Python 文件 1,474 行、最长函数 254 行、超过 200 行的函数 9 个；第 154 批后剩余 101 处内联 onclick。</p>
+<p>隔离副本后端全量：2,510 项通过、8 个警告，323.77 秒；覆盖 24,926 / 49,168 条自有语句，50.70%。</p>
+</article><nav class="adjacent" aria-label="相邻文档"><a href="2026-11-27_154_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E6%97%B6%E9%97%B4%E8%BD%B4%E6%8A%98%E5%8F%A0%E4%B8%8E%E6%97%A5%E5%BF%97%E5%9B%9E%E5%A4%8D.html">上一篇：时间轴折叠与日志回复</a>
+<a href="2026-11-27_156_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E5%B7%A5%E5%8D%95%E8%AF%8A%E6%96%AD%E4%B8%8E%E7%8E%AF%E5%A2%83%E5%8D%A1%E6%93%8D%E4%BD%9C.html">下一篇：工单诊断与环境卡操作</a></nav></main></body></html>

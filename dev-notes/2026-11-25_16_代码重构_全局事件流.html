@@ -35,7 +35,7 @@
 </tr>
 </tbody>
 </table></div>
-<p>全局流在 <a href="../backend/main.py">main.py</a> 挂载。项目和工单流仍挂在 <a href="../backend/api/tickets.py">tickets.router</a> 下，因此单独挂载工单路由时仍可用，两条接口也保留了原来的 <code>tickets</code> 标签。每个 GET 在应用里仅注册一次，三个旧 Python 名称均指向新模块中的同一处理函数。响应类显式设置了 FastAPI 生成文档时读取的媒体类型；实际传输继续使用 sse-starlette。</p>
+<p>全局流在 <a href="../backend/main.py">main.py</a> 挂载。项目和工单流仍挂在 <a href="../backend/api/tickets/__init__.py">tickets.router</a> 下，因此单独挂载工单路由时仍可用，两条接口也保留了原来的 <code>tickets</code> 标签。每个 GET 在应用里仅注册一次，三个旧 Python 名称均指向新模块中的同一处理函数。响应类显式设置了 FastAPI 生成文档时读取的媒体类型；实际传输继续使用 sse-starlette。</p>
 <p><code>main.py</code> 从 <strong>681 行降至 675 行</strong>；<code>api/tickets.py</code> 从 <strong>3,443 行降至 3,421 行</strong>。比较语法树，两份文件其余顶层函数均未变。R3 累计从主文件迁出 <strong>19 个接口</strong>；本次另两个接口原本在工单文件，不重复计入。新模块已加入<a href="../desktop.spec">桌面打包清单</a>，本轮未构建桌面包。</p>
 <h2 id="section-2">一条消息怎样到达浏览器</h2>
 <figure><a href="../docs/assets/refactor-docs/2026-11-25_16_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E5%85%A8%E5%B1%80%E4%BA%8B%E4%BB%B6%E6%B5%81_%E5%9B%BE1.svg"><img src="../docs/assets/refactor-docs/2026-11-25_16_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E5%85%A8%E5%B1%80%E4%BA%8B%E4%BB%B6%E6%B5%81_%E5%9B%BE1.svg" alt="时序图：一条消息怎样到达浏览器"></a><figcaption>时序图：一条消息怎样到达浏览器 · <a href="../docs/assets/refactor-docs/2026-11-25_16_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E5%85%A8%E5%B1%80%E4%BA%8B%E4%BB%B6%E6%B5%81_%E5%9B%BE1.svg">查看原图</a></figcaption></figure>

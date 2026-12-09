@@ -1,0 +1,12 @@
+<!doctype html>
+<!-- 由 scripts/docs-html/export.mjs 生成，请编辑 Markdown 原稿。 -->
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>内容产物与工单事务 · ADS 文档</title><link rel="stylesheet" href="../docs/assets/refactor-docs/reader.css"></head>
+<body><nav class="bar" aria-label="主导航"><b>ADS · 开发文档</b><a href="../docs/%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E6%96%87%E6%A1%A3%E7%B4%A2%E5%BC%95.html">系列索引</a></nav>
+<main><header><p class="meta">开发笔记 · DevNote · <a href="2026-11-27_75_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E5%86%85%E5%AE%B9%E4%BA%A7%E7%89%A9%E4%B8%8E%E5%B7%A5%E5%8D%95%E4%BA%8B%E5%8A%A1.md">Markdown 原稿</a></p>
+<h1>内容产物与工单事务</h1></header>
+<article><p>2026-11-27 · <a href="../docs/20261124_01_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84%E6%96%B9%E6%A1%88.html">重构方案</a></p>
+<p>策划、视觉、交互、美术资产和 UE 内容的阶段收尾现在核对派单批次。</p>
+<p>旧实现 6 个故障样本均失败：5 个处理器会覆盖新批次，审计失败会留下已完成的工单。现在项目、状态和批次需同时匹配，状态、结果、产物和审计同事务提交；日志事件、会话镜像和阶段评论在提交后发生。验证包含同一批次只消耗一次，原有阶段事件和评论断言保留。编排与 API 专项 1,352 项通过，显式状态写入点 36 → 30。</p>
+</article><nav class="adjacent" aria-label="相邻文档"><a href="2026-11-27_74_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E6%97%A7%E8%81%8A%E5%A4%A9%E5%8A%A8%E4%BD%9C%E5%8D%8F%E8%AE%AE.html">上一篇：旧聊天动作协议</a>
+<a href="2026-11-27_76_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E8%87%AA%E5%8A%A8%E5%8C%96%E4%BB%BB%E5%8A%A1%E4%B8%8E%E8%B0%83%E5%BA%A6%E8%AE%B0%E5%BD%95.html">下一篇：自动化任务与调度记录</a></nav></main></body></html>

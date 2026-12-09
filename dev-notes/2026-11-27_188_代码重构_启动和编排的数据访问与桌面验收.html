@@ -1,0 +1,16 @@
+<!doctype html>
+<!-- 由 scripts/docs-html/export.mjs 生成，请编辑 Markdown 原稿。 -->
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>启动和编排的数据访问与桌面验收 · ADS 文档</title><link rel="stylesheet" href="../docs/assets/refactor-docs/reader.css"></head>
+<body><nav class="bar" aria-label="主导航"><b>ADS · 开发文档</b><a href="../docs/%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E6%96%87%E6%A1%A3%E7%B4%A2%E5%BC%95.html">系列索引</a></nav>
+<main><header><p class="meta">开发笔记 · DevNote · <a href="2026-11-27_188_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E5%90%AF%E5%8A%A8%E5%92%8C%E7%BC%96%E6%8E%92%E7%9A%84%E6%95%B0%E6%8D%AE%E8%AE%BF%E9%97%AE%E4%B8%8E%E6%A1%8C%E9%9D%A2%E9%AA%8C%E6%94%B6.md">Markdown 原稿</a></p>
+<h1>启动和编排的数据访问与桌面验收</h1></header>
+<article><p>2026-11-27 · <a href="../docs/20261124_01_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84%E6%96%B9%E6%A1%88.html">重构方案</a></p>
+<p>启动数据、编排和服务经具名仓储读写，原有需求失败回退行为保留。轮询测试改用真实 SQLite 样本；生命周期探针兼容两个 Uvicorn 启动失败路径。</p>
+<p>逐项展开第 188 批的仓储调用，与第 187 批快照对比：45 个原数据库调用的方法、字段、条件和绑定参数一致（SQL 仅合并空白）。独立门禁覆盖 API、服务、编排、启动及两个入口；350 个处理函数，最长 38 行，未检出直接数据库操作或 SQL 字面量。未将数据库迁移与外部编辑器存储纳入这道门禁。</p>
+<p>旧的轮询回归在全量测试中为唯一失败项（2539 通过、1 失败），原因是断言查看函数源码而非轮询结果。新用例验证动态阶段执行超时会触发回退查询、没有回退目标时保持原状态，且未注册的就绪态不会派单。Python 3.12.13 首轮另有两个生命周期测试探针在 Uvicorn 启动失败时提前退出（2538 通过、2 失败）；修复只在预期启动失败的任务内接收退出码 3。父进程仍然验证退出、端口关闭、worker 清理和数据库关闭顺序。两组专项在 3.12 下共 16/16 通过。</p>
+<p>Windows 构建增加 FastAPI 和 Starlette 的构建前检查，约束直接取自后端 requirements.txt；不满足时拒绝打包。成品自检记录实际导入的版本。原构建把 skills/ 和 sop/ 下的 14 个本地字节码缓存当作数据收录；打包清单现从这两个资源目录排除生成的字节码。</p>
+<p>最终全量回归：Windows / Python 3.12.13 为 2540 通过（1 条第三方弃用警告），自有后端覆盖率 53.41%；Windows / Python 3.14.3 为 2540 通过，覆盖率 53.28%。两份副本均核对了 608 个自有后端源文件。</p>
+<p>最终 Windows ZIP 含 7281 个文件，已逐项校验 CRC；在新目录解压，使用独立用户资料运行其中的可执行文件 <code>--check-install</code>，退出 0，报告 FastAPI 0.141.0、Starlette 0.52.1。包大小与 SHA-256 见<a href="../docs/20261127_01_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E6%9C%AC%E5%9C%B0%E9%AA%8C%E6%94%B6%E4%B8%8E%E5%BE%85%E8%AF%84%E5%AE%A1%E4%BA%8B%E9%A1%B9.html">本地验收记录</a>。未提交或触发远端 CI。</p>
+</article><nav class="adjacent" aria-label="相邻文档"><a href="2026-11-27_187_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E7%BC%96%E6%8E%92%E4%B8%8E%E6%9C%8D%E5%8A%A1%E7%9A%84%E6%9F%A5%E8%AF%A2%E5%BD%92%E5%B1%9E.html">上一篇：编排与服务的查询归属</a>
+<a href="2026-11-27_189_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E8%81%8A%E5%A4%A9%E8%B7%AF%E7%94%B1%E4%B8%8E%E5%9B%9E%E5%A4%8D%E6%9C%8D%E5%8A%A1.html">下一篇：聊天路由与回复服务</a></nav></main></body></html>

@@ -1,0 +1,12 @@
+<!doctype html>
+<!-- 由 scripts/docs-html/export.mjs 生成，请编辑 Markdown 原稿。 -->
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>R0 验收：所有自有模块已归层 · ADS 文档</title><link rel="stylesheet" href="../docs/assets/refactor-docs/reader.css"></head>
+<body><nav class="bar" aria-label="主导航"><b>ADS · 开发文档</b><a href="../docs/%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E6%96%87%E6%A1%A3%E7%B4%A2%E5%BC%95.html">系列索引</a></nav>
+<main><header><p class="meta">开发笔记 · DevNote · <a href="2026-11-27_56_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E5%BD%92%E5%B1%82%E4%B8%8E%E5%AE%89%E5%85%A8%E7%BD%91%E9%AA%8C%E6%94%B6.md">Markdown 原稿</a></p>
+<h1>R0 验收：所有自有模块已归层</h1></header>
+<article><p>2026-11-27 · <a href="../docs/20261124_01_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84%E6%96%B9%E6%A1%88.html">重构方案</a></p>
+<p>后台图片、UE Agent 和 MCP 对同一导入服务传递已验证的资产路径。模型客户端沿用宿主当前实例；没有更改模型选择策略。专项使用临时 SQLite、临时文件与假编辑器，覆盖导入成功回写、越界或不存在的文件和可替换客户端。未连接 UE 或真实模型。</p>
+<p>全量 <strong>2,192 项通过，8 项警告，307.88 秒</strong>。自有后端覆盖 <strong>18,231 / 48,556（37.55%）</strong>；结果分发 <strong>87.50%</strong>、工单执行 <strong>84.21%</strong>、CLI 流 <strong>79.53%</strong>。独立守卫检查 503 个模块：未归层、循环、解析失败和相对 P0 新增违规都为 0，仍有 80 条已知方向违规。R0 的两项验收均已满足。</p>
+</article><nav class="adjacent" aria-label="相邻文档"><a href="2026-11-27_55_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E7%8E%AF%E5%A2%83%E7%8A%B6%E6%80%81%E4%B8%8E%E4%BA%A4%E4%BB%98%E7%AD%96%E7%95%A5.html">上一篇：项目页面和 Web 交付共用环境状态</a>
+<a href="2026-11-27_57_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E5%89%8D%E7%AB%AF%E5%86%92%E7%83%9F%E4%B8%8E%E9%9D%99%E6%80%81%E6%A3%80%E6%9F%A5.html">下一篇：三条核心页面路径有了离线回归</a></nav></main></body></html>

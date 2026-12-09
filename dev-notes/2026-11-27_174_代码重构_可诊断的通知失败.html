@@ -1,0 +1,12 @@
+<!doctype html>
+<!-- 由 scripts/docs-html/export.mjs 生成，请编辑 Markdown 原稿。 -->
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>可诊断的通知失败 · ADS 文档</title><link rel="stylesheet" href="../docs/assets/refactor-docs/reader.css"></head>
+<body><nav class="bar" aria-label="主导航"><b>ADS · 开发文档</b><a href="../docs/%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E6%96%87%E6%A1%A3%E7%B4%A2%E5%BC%95.html">系列索引</a></nav>
+<main><header><p class="meta">开发笔记 · DevNote · <a href="2026-11-27_174_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E5%8F%AF%E8%AF%8A%E6%96%AD%E7%9A%84%E9%80%9A%E7%9F%A5%E5%A4%B1%E8%B4%A5.md">Markdown 原稿</a></p>
+<h1>可诊断的通知失败</h1></header>
+<article><p>2026-11-27 · <a href="../docs/20261124_01_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84%E6%96%B9%E6%A1%88.html">重构方案</a></p>
+<p>将可选进度、SSE 通知和附属日志统一为记录操作名及异常类型；不记录通知数据。调用方取消仍会传播。</p>
+<p>隔离全量 2,529 passed，10 warnings，358.79 秒；覆盖 25,613 / 48,916（52.36%）。取消通知发布失败、原业务成功且不记录载荷及任务取消传播均有行为测试。</p>
+</article><nav class="adjacent" aria-label="相邻文档"><a href="2026-11-27_173_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E4%BC%9A%E8%AF%9D%E9%80%90%E6%9D%A1%E8%A7%A3%E7%A0%81%E4%B8%8E%E8%A7%A3%E6%9E%90%E5%A4%B1%E8%B4%A5%E8%BE%B9%E7%95%8C.html">上一篇：会话逐条解码与解析失败边界</a>
+<a href="2026-11-27_175_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E5%AE%8C%E6%88%90%E9%95%BF%E5%87%BD%E6%95%B0%E6%8B%86%E5%88%86.html">下一篇：完成长函数拆分</a></nav></main></body></html>

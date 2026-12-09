@@ -1,0 +1,40 @@
+<!doctype html>
+<!-- 由 scripts/docs-html/export.mjs 生成，请编辑 Markdown 原稿。 -->
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>项目画布首版：工单、工作流与产物双向定位 · ADS 文档</title><link rel="stylesheet" href="../docs/assets/refactor-docs/reader.css"></head>
+<body><nav class="bar" aria-label="主导航"><b>ADS · 开发文档</b><a href="../docs/%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E6%96%87%E6%A1%A3%E7%B4%A2%E5%BC%95.html">系列索引</a></nav>
+<main><header><p class="meta">开发笔记 · DevNote · <a href="2026-11-28_05_%E9%A1%B9%E7%9B%AE%E7%94%BB%E5%B8%83%E9%A6%96%E7%89%88.md">Markdown 原稿</a></p>
+<h1>项目画布首版：工单、工作流与产物双向定位</h1></header>
+<article><p>项目左侧「画布」进入当前项目总览。需求可逐层进入工单，工单有工作流、产物、规范版本三个视图。只在有记录时连线；现行项目流程可按当前工单状态反查，时间轴沿用前一阶段的事件会标为归组。工单抽屉、需求详情、回收站、规范面板及登记产物提供反向定位。画布打开正式工单时使用只读详情，不触发终态工单的 OpenSpec 收尾。</p>
+<div class="table-scroll"><table>
+<thead>
+<tr>
+<th>在 8000 工作台复验</th>
+<th>结果</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>WebRacing3D · TK-20261128-572764</td>
+<td>读到 7 条产物登记和已有游戏预览；能从开发阶段看到当前流程，返回原阶段；从试玩入口定位到看板与抽屉，再返回同一预览节点。430px 宽度下可操作适配按钮。</td>
+</tr>
+<tr>
+<td>弗罗多自述 · TK-20261128-7fb926</td>
+<td>默认隐藏历史工单，勾选「包含回收站」后可读到 28 条登记和 5 个生成任务。3 个角色参考图、2 个正式分段视频和 1 个试片路径分别展示；浏览器加载了角色原图和正式视频元数据。往返回收站未勾选恢复。</td>
+</tr>
+</tbody>
+</table></div>
+<p><a href="../docs/design/production-canvas/workbench-game.png">游戏实拍</a> · <a href="../docs/design/production-canvas/workbench-drama.png">漫剧实拍</a> · <a href="../docs/design/production-canvas/README.html">完整方案与待做范围</a>。</p>
+<p><strong>扩大画布。</strong> 移除重复标题、统计和「定位项目附件」行，节点区直接贴工作台标签栏。搜索、刷新、回收站及子视图导航收进左下角「画布工具」。在弗罗多总览实测，1440×900 窗口内画布高度从约 536 增至 746 像素；430×840 窗口内从约 383 增至 686 像素。</p>
+<p><strong>子画布路径。</strong> 总览不显示面包屑；进入需求、工单或流程阶段后，工作台标签下显示一行路径，工单末项也标出当前视图。无需展开工具就能点击上级，返回对应范围和视角。<a href="../docs/design/production-canvas/workbench-breadcrumbs.png">弗罗多需求画布实拍</a>。</p>
+<p><strong>处理中的节点。</strong> 项目和需求汇总执行中的工单，展开后用沿边移动的高亮标出具体节点，另有文字提示。工单状态推送会更新当前画布；正在跟踪生成任务的工作流在可见时每 15 秒补读详情，生成完成可独立停止高亮。离线浏览器用例验证开始、转为待确认、生成任务单独完成与减少动态效果。<a href="../docs/design/production-canvas/workbench-processing.gif">浏览器录制的离线样例</a>。</p>
+<p><strong>新需求同步。</strong> 弗罗多项目的「第一集《弗罗多自述》补完与成片交付」已进画布接口，之前前端收到创建事件只刷新需求列表。现在画布在创建成功或收到项目事件时重读总览，保留视角；旧需求子画布提供「查看新需求」而不自动离开。聊天创建卡可按返回的需求 ID 直接定位。<a href="../docs/design/production-canvas/workbench-requirement-sync.png">两条并列需求的实际画布</a>。</p>
+<p><strong>项目输入附件。</strong> 画布总览列出项目 <code>docs/Design/</code> 的文件；需求正文引用相对路径时，需求画布也显示附件。在弗罗多项目中，默认 0 张可见工单时就能点「查看附件」在工作台标签页阅读原稿，或下载原件。总览和需求复用同一附件页；切回顶栏「画布」保留选中节点和视角，再次查看附件可接着上次的位置阅读。<a href="../docs/design/production-canvas/workbench-attachments.png">总览实拍</a> · <a href="../docs/design/production-canvas/workbench-input.png">原稿标签页实拍</a>。</p>
+<p><strong>阶段展开与告警定位（11 月 29 日）。</strong> 工作流默认展开全部阶段记录。画布顶部的数量按钮可以轮换定位，旁边的小箭头列出可选节点，手动收起阶段也不会漏掉告警。在弗罗多项目只读验证：总览一键进入阻塞工单，7 个阶段、14 条事件默认展开；工作流显示「处理中 0、告警 5」，分别是 1 个当前阻塞工单节点和 4 条历史告警记录。<a href="../docs/design/production-canvas/workbench-alert-locator.png">实拍</a>。</p>
+<p>Markdown 原稿默认使用仓库文档浏览器的标题、段落和列表排版，右上角可切换源码与预览。解析器随 ADS 一起提供，断开外网也能阅读；原件仍由当前项目的附件接口提供。</p>
+<p>从仓库根目录运行 <code>python scripts/tests/verify_project_canvas.py</code>，使用无头 Chrome 和已有本机项目复验；脚本屏蔽外部请求与业务写入。后端用例见 <a href="../backend/tests/api/test_project_canvas.py">test_project_canvas.py</a>；两次校验的往返用固定记录验证，见 <a href="../scripts/frontend/smoke/canvas.spec.mjs">canvas.spec.mjs</a>。不为测试新建、恢复或重跑工单。</p>
+<p><strong>节点预览（11 月 29 日）。</strong> 原先只有产物视图的图片有缩略图。现在项目、需求、工单可翻看登记产物；阶段、事件和生成任务只显示实际关联的输出。补读执行日志的输出路径，并按工单、技能和原始相对路径对应到登记文件。用弗罗多的「片段01.mp4」实测：360×201 静态封面来自 1928×1076、约 10 秒的实际视频，点击可播放。<a href="../docs/design/production-canvas/workbench-artifact-previews.png">画布实拍</a>。</p>
+<p><strong>节点双击（11 月 29 日）。</strong> 双击卡片标题或空白处即可执行主操作；缩略图和按钮继续响应单击，从卡片拖动只平移画布。在 8000 的弗罗多和 WebRacing3D 项目复验了需求、工单、阶段收展、附件标签页、图片、视频和游戏预览。</p>
+<p>阶段中查到的文件和游戏试玩指向当前工作区，不是历史构建。规范快照只显示库里保存的版本；不可变媒体快照、输入输出版本登记、跨工单复用和个人布局属于后续阶段。</p>
+</article><nav class="adjacent" aria-label="相邻文档"><a href="2026-11-28_04_%E5%B7%A5%E5%8D%95%E5%8F%B3%E9%94%AE%E5%88%A0%E9%99%A4%E4%B8%8E%E5%9B%9E%E6%94%B6%E7%AB%99.html">上一篇：工单右键删除与回收站</a>
+<a href="2026-12-04_02_agy%E9%A1%B9%E7%9B%AE%E8%81%8A%E5%A4%A9P4%E6%9D%83%E9%99%90%E4%B8%8E%E4%BB%BB%E5%8A%A1%E7%8A%B6%E6%80%81.html">下一篇：ADS 切换到 agy 后：P4 查询被拒绝，后台任务卡在运行中</a></nav></main></body></html>

@@ -1,0 +1,15 @@
+<!doctype html>
+<!-- 由 scripts/docs-html/export.mjs 生成，请编辑 Markdown 原稿。 -->
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>模型调用协议与最终验收 · ADS 文档</title><link rel="stylesheet" href="../docs/assets/refactor-docs/reader.css"></head>
+<body><nav class="bar" aria-label="主导航"><b>ADS · 开发文档</b><a href="../docs/%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E6%96%87%E6%A1%A3%E7%B4%A2%E5%BC%95.html">系列索引</a></nav>
+<main><header><p class="meta">开发笔记 · DevNote · <a href="2026-11-27_192_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E6%A8%A1%E5%9E%8B%E8%B0%83%E7%94%A8%E5%8D%8F%E8%AE%AE%E4%B8%8E%E6%9C%80%E7%BB%88%E9%AA%8C%E6%94%B6.md">Markdown 原稿</a></p>
+<h1>模型调用协议与最终验收</h1></header>
+<article><p>2026-11-27 · <a href="../docs/20261124_01_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84%E6%96%B9%E6%A1%88.html">重构方案</a> · <a href="../docs/20261127_01_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E6%9C%AC%E5%9C%B0%E9%AA%8C%E6%94%B6%E4%B8%8E%E5%BE%85%E8%AF%84%E5%AE%A1%E4%BA%8B%E9%A1%B9.html">本地验收报告与 Windows 包</a></p>
+<p>R4 第 3 步按继续实施完成。L0 定义 <a href="../backend/llm/calls.py">ModelClient、QueryModel 和宿主契约</a>，<a href="../backend/llm_client.py">兼容入口</a> 提供当前默认客户端、按 Agent 路由的客户端和基于原 ContextVar 的会话作用域。发现插件、列出 Agent 时不解析模型。独立构建时例如 <code>get_action(&quot;summarize_code&quot;, llm_client=fake)</code>；注入此 Action 的实例只需实现实际使用的能力。默认生产调用保留原模型配置、审计标识、实时流清理和 CLI 行为。</p>
+<p>移除的 27 条依赖涉及 15 个 Action 模块、4 个 Agent 模块、7 个插件 Action 模块和 SkillRunner。纯 JSON 提取独立成函数，旧静态方法继续可用。聊天重连用真实 Agent 加离线模型回放，上下文的正常结束、异常、取消、嵌套和并发另有<a href="../backend/tests/test_model_injection.py">行为测试</a>。受影响的查询引擎使用公共异步流方法，同时接受旧客户端的流方法。</p>
+<p>分层守卫报告方向违规 0、SCC 0、双向对 0、豁免环 0；12 项度量的方向违规上限从 27 收紧到 0。OpenAPI 的 314 条路径、顺序及全部 schemas 与第 191 批逐字节一致。复查前端时纠正三个回归脚本引用的旧位置（时间轴路由、恢复 analyzing 的查询、保存附件的服务）；脚本的断言仍覆盖原有业务行为。</p>
+<p>Windows ZIP 由本批源码重新构建，逐文件校验 CRC；在独立资料目录解压执行真实 EXE 的 <code>--check-install</code>，包括验证 Agent 取得生产模型门面。没有启动业务服务、调用真实模型、操作可见桌面窗口或触发远端 CI。最终双版本结果、覆盖率及下载校验值见上方验收报告。</p>
+<p>最终源码全量回归：Python 3.12.13、3.14.3 各 2547 项通过，自有覆盖率 54.13% / 53.96%；两套环境均超过 50% 的计划目标。新增注入回归 5 项。静态门禁、前端 22 个回归脚本和 22 项浏览器冒烟通过。</p>
+</article><nav class="adjacent" aria-label="相邻文档"><a href="2026-11-27_191_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E6%80%9D%E8%80%83%E6%97%A5%E5%BF%97%E9%87%8D%E8%BF%9E%E4%B8%8E%E5%85%BC%E5%AE%B9%E7%BB%91%E5%AE%9A.html">上一篇：思考日志重连与兼容绑定</a>
+<a href="2026-11-27_193_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_CLI%E7%BB%AD%E8%81%8A%E5%8F%82%E6%95%B0%E4%B8%8E%E9%A2%84%E7%AE%97%E8%80%97%E5%B0%BD.html">下一篇：CLI 续聊参数与预算耗尽</a></nav></main></body></html>

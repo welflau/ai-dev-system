@@ -1,0 +1,13 @@
+<!doctype html>
+<!-- 由 scripts/docs-html/export.mjs 生成，请编辑 Markdown 原稿。 -->
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>关闭 CLI 流会回收进程，工单通知失败也能收完正文 · ADS 文档</title><link rel="stylesheet" href="../docs/assets/refactor-docs/reader.css"></head>
+<body><nav class="bar" aria-label="主导航"><b>ADS · 开发文档</b><a href="../docs/%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E6%96%87%E6%A1%A3%E7%B4%A2%E5%BC%95.html">系列索引</a></nav>
+<main><header><p class="meta">开发笔记 · DevNote · <a href="2026-11-27_47_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_CLI%E8%BF%9B%E7%A8%8B%E4%B8%8E%E5%B7%A5%E5%8D%95%E9%80%9A%E7%9F%A5.md">Markdown 原稿</a></p>
+<h1>关闭 CLI 流会回收进程，工单通知失败也能收完正文</h1></header>
+<article><p>2026-11-27 · <a href="2026-11-27_46_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_CLI%E8%B6%85%E9%95%BF%E8%A1%8C.html">上期：CLI 超长行</a> · <a href="../docs/20261124_01_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84%E6%96%B9%E6%A1%88.html">重构方案</a></p>
+<p>旧版在调用方关闭流时会移除工单登记，但子进程可能继续运行。另一个问题是工单 SSE 通知一旦失败，聊天调用方就收不到后续正文。这两种情况先通过离线回放复现，再修复。</p>
+<p><a href="../backend/llm/cli/runner.py">进程管理</a>负责启动、监听中断、结束进程和回收等待任务；流正常读完时给进程退出时间，未读完就关闭时先终止进程再移除登记。<a href="../backend/llm/cli/ticket_feed.py">工单通知</a>单独处理心跳、增量缓存和最后一次刷新，发送失败留下日志，聊天仍继续。CLI 流入口从第 44 批的 396 行减至 249 行；解析、行读取、进程管理与工单通知已分开，聊天记录仍由客户端保存。进程关闭、SSE 故障、解析、模型探测等共 <strong>37 项通过</strong>。</p>
+<p>隔离全量 <strong>2,170 项通过，8 条资源警告，308.20 秒</strong>。自有代码覆盖 36.62%，CLI 流入口 79.41%。进程管理当时只有 55.77%；第 50 批补测 Windows 退出与取消竞态后为 82.26%。</p>
+</article><nav class="adjacent" aria-label="相邻文档"><a href="2026-11-27_46_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_CLI%E8%B6%85%E9%95%BF%E8%A1%8C.html">上一篇：超长工具输出后仍能收到正文和用量</a>
+<a href="2026-11-27_48_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_CLI%E5%91%BD%E4%BB%A4%E5%92%8C%E6%A8%A1%E5%9E%8B%E5%88%97%E8%A1%A8.html">下一篇：CLI 命令和本地模型列表拆出客户端</a></nav></main></body></html>

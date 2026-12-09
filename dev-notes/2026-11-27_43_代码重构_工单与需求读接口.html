@@ -1,0 +1,47 @@
+<!doctype html>
+<!-- 由 scripts/docs-html/export.mjs 生成，请编辑 Markdown 原稿。 -->
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>工单和需求按项目读取，作用域不再散在调用方 · ADS 文档</title><link rel="stylesheet" href="../docs/assets/refactor-docs/reader.css"></head>
+<body><nav class="bar" aria-label="主导航"><b>ADS · 开发文档</b><a href="../docs/%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E6%96%87%E6%A1%A3%E7%B4%A2%E5%BC%95.html">系列索引</a></nav>
+<main><header><p class="meta">开发笔记 · DevNote · <a href="2026-11-27_43_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E5%B7%A5%E5%8D%95%E4%B8%8E%E9%9C%80%E6%B1%82%E8%AF%BB%E6%8E%A5%E5%8F%A3.md">Markdown 原稿</a></p>
+<h1>工单和需求按项目读取，作用域不再散在调用方</h1></header>
+<article><p>2026-11-27 · <a href="2026-11-27_42_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E5%90%AF%E5%8A%A8%E6%8E%A2%E6%B5%8B%E4%B8%8E%E7%9F%A5%E8%AF%86%E5%BA%93%E5%AD%98%E5%82%A8.html">上期：启动探测与知识库存储</a> · <a href="../docs/20261124_01_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84%E6%96%B9%E6%A1%88.html">重构方案</a></p>
+<p>把 19 个业务文件中的 48 处查询收进<a href="../backend/repositories/tickets.py">工单</a>、<a href="../backend/repositories/requirements.py">需求</a>和<a href="../backend/repositories/ticket_logs.py">工单日志</a>三个仓储。API 直接访问数据库从 <strong>415 → 389 处</strong>。项目、工单、需求、工单日志已都有可用接口，其他查询和写入仍在迁移。</p>
+<div class="table-scroll"><table>
+<thead>
+<tr>
+<th>读取</th>
+<th style="text-align:right">调用处</th>
+<th>保留的行为</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>项目范围内的完整工单、需求</td>
+<td style="text-align:right">17 + 12</td>
+<td>对应的项目 ID 是必传关键字，项目不匹配返回 None</td>
+</tr>
+<tr>
+<td>原先只按主键读取的完整工单、需求</td>
+<td style="text-align:right">6 + 3</td>
+<td>仅替换原已按全局 ID 查询的地方；不把有项目范围的查询改成宽查询</td>
+</tr>
+<tr>
+<td>需求下的有序工单、项目各状态的工单数</td>
+<td style="text-align:right">4 + 3</td>
+<td>同一排序号继续按创建时间排列，统计仅含当前项目</td>
+</tr>
+<tr>
+<td>最近一次拒绝记录</td>
+<td style="text-align:right">3</td>
+<td>先按工单与 reject 动作过滤，再取时间最新一条；原始 detail 保持原样</td>
+</tr>
+</tbody>
+</table></div>
+<p><a href="../backend/tests/harness/test_ticket_reads.py">专项测试</a>使用真实外键和内存 SQLite，验证错误项目查不到、同一排序号的工单顺序稳定，以及其他动作和其他工单的更新不干扰拒绝日志选择。</p>
+<pre><code class="language-sh">python -m pytest backend/tests/harness/test_ticket_reads.py backend/tests/harness/test_subtasks.py
+python scripts/code_metrics.py --check
+</code></pre>
+<p>隔离副本中的 API、Agent、产物和 harness 相关回归 <strong>1,392 项通过（218.46 秒）</strong>。含本批的下一次后端全量为 2,161 项通过。</p>
+</article><nav class="adjacent" aria-label="相邻文档"><a href="2026-11-27_42_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E5%90%AF%E5%8A%A8%E6%8E%A2%E6%B5%8B%E4%B8%8E%E7%9F%A5%E8%AF%86%E5%BA%93%E5%AD%98%E5%82%A8.html">上一篇：启动探测和知识库索引不再反向导入界面</a>
+<a href="2026-11-27_44_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_CLI%E4%BA%8B%E4%BB%B6%E8%A7%A3%E6%9E%90.html">下一篇：CLI 的协议行可以脱离进程回放</a></nav></main></body></html>

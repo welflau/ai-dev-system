@@ -1,0 +1,12 @@
+<!doctype html>
+<!-- 由 scripts/docs-html/export.mjs 生成，请编辑 Markdown 原稿。 -->
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>原生模块与共享页面状态 · ADS 文档</title><link rel="stylesheet" href="../docs/assets/refactor-docs/reader.css"></head>
+<body><nav class="bar" aria-label="主导航"><b>ADS · 开发文档</b><a href="../docs/%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E6%96%87%E6%A1%A3%E7%B4%A2%E5%BC%95.html">系列索引</a></nav>
+<main><header><p class="meta">开发笔记 · DevNote · <a href="2026-11-27_177_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E5%8E%9F%E7%94%9F%E6%A8%A1%E5%9D%97%E4%B8%8E%E5%85%B1%E4%BA%AB%E9%A1%B5%E9%9D%A2%E7%8A%B6%E6%80%81.md">Markdown 原稿</a></p>
+<h1>原生模块与共享页面状态</h1></header>
+<article><p>2026-11-27 · <a href="../docs/20261124_01_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84%E6%96%B9%E6%A1%88.html">重构方案</a></p>
+<p>本地页面脚本改用原生 import/export。状态按功能归属，初始化入口显式注册事件；列表操作不再按字符串查找全局函数。模块依赖通过 import map 复用同一内容版本。</p>
+<p>第一轮 17/20；三个测试仍以全局函数操控页面，改用实际模块后 20/20。原有 22 个回归脚本保持行为断言，ESLint 独立检查每个模块。后端页面入口与版本变化 12 项通过。</p>
+</article><nav class="adjacent" aria-label="相邻文档"><a href="2026-11-27_176_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E9%A1%B9%E7%9B%AE%E4%BA%8B%E4%BB%B6%E8%BF%9E%E6%8E%A5%E4%B8%8E%E8%BF%87%E6%9C%9F%E5%9B%9E%E8%B0%83.html">上一篇：项目事件连接与过期回调</a>
+<a href="2026-11-27_178_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_ES%E6%A8%A1%E5%9D%97%E7%BC%93%E5%AD%98%E4%B8%8E%E6%A1%8C%E9%9D%A2%E5%AE%89%E8%A3%85%E8%87%AA%E6%A3%80.html">下一篇：ES模块缓存与桌面安装自检</a></nav></main></body></html>

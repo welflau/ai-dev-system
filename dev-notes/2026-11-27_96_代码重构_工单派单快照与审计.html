@@ -1,0 +1,12 @@
+<!doctype html>
+<!-- 由 scripts/docs-html/export.mjs 生成，请编辑 Markdown 原稿。 -->
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>工单派单快照与审计 · ADS 文档</title><link rel="stylesheet" href="../docs/assets/refactor-docs/reader.css"></head>
+<body><nav class="bar" aria-label="主导航"><b>ADS · 开发文档</b><a href="../docs/%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E6%96%87%E6%A1%A3%E7%B4%A2%E5%BC%95.html">系列索引</a></nav>
+<main><header><p class="meta">开发笔记 · DevNote · <a href="2026-11-27_96_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E5%B7%A5%E5%8D%95%E6%B4%BE%E5%8D%95%E5%BF%AB%E7%85%A7%E4%B8%8E%E5%AE%A1%E8%AE%A1.md">Markdown 原稿</a></p>
+<h1>工单派单快照与审计</h1></header>
+<article><p>2026-11-27 · <a href="../docs/20261124_01_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84%E6%96%B9%E6%A1%88.html">重构方案</a></p>
+<p>熔断、阶段重试、跳过、缺少 Agent 和派单都核对项目、状态及执行批次。</p>
+<p>状态、派单和审计一起提交；快照过期时不诊断、不标忙、不推事件。五种取消竞态及一次审计写入失败在旧版全部复现。专项 184 项通过；隔离后端全量 2,317 项通过、8 条警告，319.27 秒，覆盖率 43.59%。显式状态写点 20 → 16，动态候选 5 → 4。</p>
+</article><nav class="adjacent" aria-label="相邻文档"><a href="2026-11-27_95_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E9%A1%B9%E7%9B%AE%E7%BA%A7%E8%81%94%E5%88%A0%E9%99%A4%E4%BA%8B%E5%8A%A1.html">上一篇：项目级联删除事务</a>
+<a href="2026-11-27_97_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E5%B7%A5%E5%8D%95%E6%97%B6%E9%97%B4%E8%BD%B4%E4%B8%8E%E7%A1%AE%E8%AE%A4%E5%8D%A1%E6%9F%A5%E8%AF%A2.html">下一篇：工单时间轴与确认卡查询</a></nav></main></body></html>

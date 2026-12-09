@@ -1,0 +1,23 @@
+<!doctype html>
+<!-- 由 scripts/docs-html/export.mjs 生成，请编辑 Markdown 原稿。 -->
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WebRacing3D 工单交付与看板边线 · ADS 文档</title><link rel="stylesheet" href="../docs/assets/refactor-docs/reader.css"></head>
+<body><nav class="bar" aria-label="主导航"><b>ADS · 开发文档</b><a href="../docs/%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E6%96%87%E6%A1%A3%E7%B4%A2%E5%BC%95.html">系列索引</a></nav>
+<main><header><p class="meta">开发笔记 · DevNote · <a href="2026-11-28_01_WebRacing3D%E5%B7%A5%E5%8D%95%E4%BA%A4%E4%BB%98%E4%B8%8E%E7%9C%8B%E6%9D%BF%E8%BE%B9%E7%BA%BF.md">Markdown 原稿</a></p>
+<h1>WebRacing3D 工单交付与看板边线</h1></header><details><summary>本页目录（3 节）</summary><ol><li><a href="#section-1">游戏是谁交付的</a></li><li><a href="#section-2">游戏截图</a></li><li><a href="#section-3">看板边线</a></li></ol></details>
+<article><p>2026-11-28 · 项目 <code>PRJ-20261110-46e015</code> · 工单 <code>TK-20261128-572764</code></p>
+<h2 id="section-1">游戏是谁交付的</h2>
+<p>WebRacing3D 的游戏入口、赛道、车辆与计时来自原项目的 DevAgent 工单提交（<code>51bd3a1</code>、<code>d18e174</code>、<code>de23ff2</code>）。用原仓库重新构建后，HTML 和生产 JS 均与 8000 上的开发预览逐字节一致。详见<a href="../docs/20261128_01_WebRacing3D%E5%B7%A5%E5%8D%95%E9%87%8D%E5%81%9A%E9%AA%8C%E6%94%B6.html">工单验收报告</a>。</p>
+<p>这次交付有人工介入：验收遗漏了同票早前提交的源码，又发起了重复开发。01:32 由操作员取消该次执行，保留源码；补齐证据后，01:34 恢复原单，01:35 产品验收通过、部署完成。部分阶段由单独的 ADS 执行进程处理。试玩窗口也是操作员打开的。此次交付不能计为 ADS 无人干预跑通。</p>
+<h2 id="section-2">游戏截图</h2>
+<p><strong>工单自动留档（开赛前）。</strong> 以下为 TestAgent 提交 <code>f0a4dd3</code> 中的原图副本，已核对 Git 对象一致。原图位于游戏仓库的 <code>docs/Reqs/2379c9/572764/screenshots/h5_playtest.png</code>，同一工单目录内还有 DevAgent 的 <code>dev-notes.md</code>。</p>
+<p><img src="../docs/screenshots/20261128-webracing-ticket-h5.png" alt="TestAgent 截图：山谷环赛开始菜单"></p>
+<p><strong>独立试玩复验（驾驶中）。</strong> 以下两张取自同一项目的 8000 开发预览。桌面图可见车辆正在赛道上、时速 53 km/h、检查点 1/3；手机图可见竖屏油门与转向键、时速 48 km/h。这两张是复验留档，与上面的工单自动截图来源不同。</p>
+<p><img src="../docs/screenshots/20261128-webracing-desktop.png" alt="桌面驾驶，900 × 560"></p>
+<p><img src="../docs/screenshots/20261128-webracing-mobile.png" alt="手机竖屏驾驶，390 × 844"></p>
+<h2 id="section-3">看板边线</h2>
+<p>当前看板各列按同一尺度比较最后更新时间：最新工单的边线最醒目，旧单逐渐变淡。左边线保留状态色，时间相同的工单使用相同亮度；缺少更新时间时依次使用完成、开始、创建时间。卡片日期与边线使用同一个时间。</p>
+<p>在实际 WebRacing3D 看板上验证了深、浅两种主题。下图为深色主题：11/28 的重做工单最亮，11/17 的两张历史工单较淡，三张仍都用绿色表示完成。</p>
+<p><img src="../docs/screenshots/20261128-board-recency.png" alt="WebRacing3D 已完成列的三张工单，最新卡片边线最亮"></p>
+</article><nav class="adjacent" aria-label="相邻文档"><a href="2026-11-27_99_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E9%A1%B9%E7%9B%AE%E8%81%8A%E5%A4%A9%E7%9A%84%E6%8F%90%E7%A4%BA%E5%92%8C%E6%96%87%E6%A1%A3%E9%A2%84%E7%AE%97.html">上一篇：项目聊天的提示和文档预算</a>
+<a href="2026-11-28_02_%E5%BC%97%E7%BD%97%E5%A4%9AAI%E6%BC%AB%E5%89%A7%E5%88%B6%E7%89%87%E5%AE%9E%E6%B5%8B.html">下一篇：弗罗多 AI 漫剧：ADS 制片实测</a></nav></main></body></html>

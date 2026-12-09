@@ -1,0 +1,12 @@
+<!doctype html>
+<!-- 由 scripts/docs-html/export.mjs 生成，请编辑 Markdown 原稿。 -->
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>全局会话复制与卡片确认 · ADS 文档</title><link rel="stylesheet" href="../docs/assets/refactor-docs/reader.css"></head>
+<body><nav class="bar" aria-label="主导航"><b>ADS · 开发文档</b><a href="../docs/%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E6%96%87%E6%A1%A3%E7%B4%A2%E5%BC%95.html">系列索引</a></nav>
+<main><header><p class="meta">开发笔记 · DevNote · <a href="2026-11-27_125_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E5%85%A8%E5%B1%80%E4%BC%9A%E8%AF%9D%E5%A4%8D%E5%88%B6%E4%B8%8E%E5%8D%A1%E7%89%87%E7%A1%AE%E8%AE%A4.md">Markdown 原稿</a></p>
+<h1>全局会话复制与卡片确认</h1></header>
+<article><p>2026-11-27 · <a href="../docs/20261124_01_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84%E6%96%B9%E6%A1%88.html">重构方案</a></p>
+<p>全局会话复制保留消息顺序、卡片状态和统计，并在失败时整份回滚；重复确认保留服务端溯源字段。</p>
+<p>修正旧竞态测试的注入位置，保留并发者抢先提交的真实数据库行为。专项 127 项，全量 2,416 项通过，8 个警告，318.51 秒，行覆盖率 46.71%。</p>
+</article><nav class="adjacent" aria-label="相邻文档"><a href="2026-11-27_124_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E5%88%9B%E5%BB%BA%E9%A1%B9%E7%9B%AE%E7%9A%84%E9%85%8D%E7%BD%AE%E5%92%8C%E6%AC%A2%E8%BF%8E%E5%8D%A1.html">上一篇：创建项目的配置和欢迎卡</a>
+<a href="2026-11-27_126_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E7%BE%A4%E8%81%8A%E6%B5%81%E4%B8%8E%E4%B8%BB%E6%8C%81%E4%BA%BA%E6%9C%8D%E5%8A%A1.html">下一篇：群聊流与主持人服务</a></nav></main></body></html>

@@ -1,0 +1,12 @@
+<!doctype html>
+<!-- 由 scripts/docs-html/export.mjs 生成，请编辑 Markdown 原稿。 -->
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>子单、父单等待状态和派发日志一起提交 · ADS 文档</title><link rel="stylesheet" href="../docs/assets/refactor-docs/reader.css"></head>
+<body><nav class="bar" aria-label="主导航"><b>ADS · 开发文档</b><a href="../docs/%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E6%96%87%E6%A1%A3%E7%B4%A2%E5%BC%95.html">系列索引</a></nav>
+<main><header><p class="meta">开发笔记 · DevNote · <a href="2026-11-27_60_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E5%AD%90%E5%B7%A5%E5%8D%95%E4%BA%8B%E5%8A%A1.md">Markdown 原稿</a></p>
+<h1>子单、父单等待状态和派发日志一起提交</h1></header>
+<article><p>2026-11-27 · <a href="../docs/20261124_01_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84%E6%96%B9%E6%A1%88.html">重构方案</a></p>
+<p>旧代码上验证了两种中断：最后一个子单写失败留下一张孤立子单；日志失败后父单仍是等待态。状态仓储现在只在确认父工单项目及原状态后执行相关写入。等待中的父单可以继续追加子任务；若父单已被人取消，迟到的派发会返回失败。提交后才发送通知。</p>
+<p>两例失败在原实现复现，修复后相关回归 188 项通过。隔离副本全量 2,197 项通过、8 个警告（307.44 秒）；覆盖率 37.67%。可静态识别的状态写点 39 → 37，另有 6 个动态候选。</p>
+</article><nav class="adjacent" aria-label="相邻文档"><a href="2026-11-27_59_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E8%AF%B7%E6%B1%82%E4%B8%8E%E5%AE%9E%E6%97%B6%E8%AE%A2%E9%98%85.html">上一篇：浏览器共用请求入口与项目事件表</a>
+<a href="2026-11-27_61_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E6%97%B6%E9%97%B4%E8%BD%B4%E5%AA%92%E4%BD%93%E9%A2%84%E8%A7%88.html">下一篇：按来源取图，按阶段规则合并到时间轴</a></nav></main></body></html>

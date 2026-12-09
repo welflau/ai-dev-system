@@ -1,0 +1,12 @@
+<!doctype html>
+<!-- 由 scripts/docs-html/export.mjs 生成，请编辑 Markdown 原稿。 -->
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>保持服务单例的替换时机 · ADS 文档</title><link rel="stylesheet" href="../docs/assets/refactor-docs/reader.css"></head>
+<body><nav class="bar" aria-label="主导航"><b>ADS · 开发文档</b><a href="../docs/%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E6%96%87%E6%A1%A3%E7%B4%A2%E5%BC%95.html">系列索引</a></nav>
+<main><header><p class="meta">开发笔记 · DevNote · <a href="2026-11-27_172_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E4%BF%9D%E6%8C%81%E6%9C%8D%E5%8A%A1%E5%8D%95%E4%BE%8B%E7%9A%84%E6%9B%BF%E6%8D%A2%E6%97%B6%E6%9C%BA.md">Markdown 原稿</a></p>
+<h1>保持服务单例的替换时机</h1></header>
+<article><p>2026-11-27 · <a href="../docs/20261124_01_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84%E6%96%B9%E6%A1%88.html">重构方案</a></p>
+<p>98 个模块移出 242 处局部服务导入，运行时从模块读取可替换的单例。</p>
+<p>本批延迟导入降到 14.95%。隔离全量 2,524 passed，8 warnings，346.31 秒；自有语句覆盖 25,532 / 48,994（52.11%）。</p>
+</article><nav class="adjacent" aria-label="相邻文档"><a href="2026-11-27_171_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E6%A0%87%E5%87%86%E5%BA%93%E5%AF%BC%E5%85%A5%E5%BD%92%E4%BD%8D.html">上一篇：标准库导入归位</a>
+<a href="2026-11-27_173_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E4%BC%9A%E8%AF%9D%E9%80%90%E6%9D%A1%E8%A7%A3%E7%A0%81%E4%B8%8E%E8%A7%A3%E6%9E%90%E5%A4%B1%E8%B4%A5%E8%BE%B9%E7%95%8C.html">下一篇：会话逐条解码与解析失败边界</a></nav></main></body></html>

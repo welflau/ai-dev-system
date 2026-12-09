@@ -1,0 +1,13 @@
+<!doctype html>
+<!-- 由 scripts/docs-html/export.mjs 生成，请编辑 Markdown 原稿。 -->
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>自动化任务与调度记录 · ADS 文档</title><link rel="stylesheet" href="../docs/assets/refactor-docs/reader.css"></head>
+<body><nav class="bar" aria-label="主导航"><b>ADS · 开发文档</b><a href="../docs/%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E6%96%87%E6%A1%A3%E7%B4%A2%E5%BC%95.html">系列索引</a></nav>
+<main><header><p class="meta">开发笔记 · DevNote · <a href="2026-11-27_76_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E8%87%AA%E5%8A%A8%E5%8C%96%E4%BB%BB%E5%8A%A1%E4%B8%8E%E8%B0%83%E5%BA%A6%E8%AE%B0%E5%BD%95.md">Markdown 原稿</a></p>
+<h1>自动化任务与调度记录</h1></header>
+<article><p>2026-11-27 · <a href="../docs/20261124_01_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84%E6%96%B9%E6%A1%88.html">重构方案</a></p>
+<p>手动和定时执行使用相同流程，开始、结束各自成对提交任务状态和历史记录。</p>
+<p>旧实现复现当天到期的单次任务不派发；现在使用日期判定有效日，在数据库内按原计划时间领取，重叠轮询只派发一次。单次指定模型不改动全局或 Agent 配置。真实 SQLite 与替代模型验证项目隔离、500 字摘要、失败历史、SSE 顺序、并发轮询与并发模型选项。专项 8 项通过；API 直接数据库调用 293 → 268。</p>
+<p>隔离副本后端全量 2,258 项通过，8 条警告，317.44 秒；自有后端覆盖率 40.49%。</p>
+</article><nav class="adjacent" aria-label="相邻文档"><a href="2026-11-27_75_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E5%86%85%E5%AE%B9%E4%BA%A7%E7%89%A9%E4%B8%8E%E5%B7%A5%E5%8D%95%E4%BA%8B%E5%8A%A1.html">上一篇：内容产物与工单事务</a>
+<a href="2026-11-27_77_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E6%8A%80%E8%83%BD%E6%B8%85%E5%8D%95%E4%B8%8E%E6%96%87%E4%BB%B6%E8%AF%BB%E5%8F%96.html">下一篇：技能清单与文件读取</a></nav></main></body></html>

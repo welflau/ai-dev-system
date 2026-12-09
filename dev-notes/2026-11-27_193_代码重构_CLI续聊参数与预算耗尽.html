@@ -1,0 +1,15 @@
+<!doctype html>
+<!-- 由 scripts/docs-html/export.mjs 生成，请编辑 Markdown 原稿。 -->
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CLI 续聊参数与预算耗尽 · ADS 文档</title><link rel="stylesheet" href="../docs/assets/refactor-docs/reader.css"></head>
+<body><nav class="bar" aria-label="主导航"><b>ADS · 开发文档</b><a href="../docs/%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E6%96%87%E6%A1%A3%E7%B4%A2%E5%BC%95.html">系列索引</a></nav>
+<main><header><p class="meta">开发笔记 · DevNote · <a href="2026-11-27_193_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_CLI%E7%BB%AD%E8%81%8A%E5%8F%82%E6%95%B0%E4%B8%8E%E9%A2%84%E7%AE%97%E8%80%97%E5%B0%BD.md">Markdown 原稿</a></p>
+<h1>CLI 续聊参数与预算耗尽</h1></header>
+<article><p>2026-11-27 · R4 后续修复 · <a href="../docs/20261127_01_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E6%9C%AC%E5%9C%B0%E9%AA%8C%E6%94%B6%E4%B8%8E%E5%BE%85%E8%AF%84%E5%AE%A1%E4%BA%8B%E9%A1%B9.html">本地验收报告与 Windows 包</a></p>
+<p>使用 R4 公共协议按位置传入续聊 ID 和超时值时，生产客户端会抛出 <code>TypeError</code>。<a href="../backend/llm/client.py">CLI 流入口</a> 现在与<a href="../backend/llm/calls.py">协议</a>的参数顺序一致；调用方可以使用位置参数或关键字参数。离线回放验证了续聊 ID 被传给 CLI 的 <code>--resume</code>，且回复文本正常返回。</p>
+<p><a href="../backend/llm/cli/invocation.py">CLI 调用</a> 现在区分未指定超时和没有剩余时间：<code>None</code> 使用配置上限，正值取剩余时间与配置上限的较小值，零或负值仅返回一次 <code>cli_timeout</code>，不会准备命令、创建临时文件或启动进程。<a href="../backend/query_engine/cli_round.py">查询引擎</a> 在派发前再次检查剩余时间。如果这时预算刚好耗尽，会记录会话因预算结束，返回预算耗尽事件；不调用模型、不扣 token 或轮次，也不发送成功事件。</p>
+<p>先用未修复代码跑四项新增回归，均按预期失败：<a href="../backend/tests/test_cli_stream_replay.py">按位置续聊、零和负数余额</a>及<a href="../backend/tests/harness/test_cli_query_round.py">预检通过但派发时到期</a>。修复后，Python 3.12.13 和 3.14.3 的隔离副本分别通过 69 项专项测试（7.89 秒、3.70 秒），涵盖 CLI 事件回放、查询、聊天续连、Skill 超时和模型注入。测试未连接真实模型。</p>
+<p>代码度量检查、分层检查、相关 Ruff 规则及空白检查通过；实际方向违规、依赖循环及双向依赖均为零，未调整基线。第 192 批的全量测试和前端验收结果仍单独记录。</p>
+<p>从本批源码重建 Windows ZIP。包内 7281 个文件的路径与 R192 相同，逐项 CRC 通过。解压后用独立用户资料目录运行 EXE 的 <code>--check-install</code>，退出码 0，并读到自检成功日志。包大小 130,706,678 字节；下载链接和 SHA-256 见<a href="../docs/20261127_01_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E6%9C%AC%E5%9C%B0%E9%AA%8C%E6%94%B6%E4%B8%8E%E5%BE%85%E8%AF%84%E5%AE%A1%E4%BA%8B%E9%A1%B9.html">验收报告</a>。</p>
+</article><nav class="adjacent" aria-label="相邻文档"><a href="2026-11-27_192_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E6%A8%A1%E5%9E%8B%E8%B0%83%E7%94%A8%E5%8D%8F%E8%AE%AE%E4%B8%8E%E6%9C%80%E7%BB%88%E9%AA%8C%E6%94%B6.html">上一篇：模型调用协议与最终验收</a>
+<a href="2026-11-27_34_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E5%8A%A9%E6%89%8B%E6%B5%81%E5%BC%8F%E5%9B%9E%E5%A4%8D.html">下一篇：代码重构：项目助手中断后，刷新只恢复一份草稿</a></nav></main></body></html>

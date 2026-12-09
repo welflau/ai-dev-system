@@ -1,0 +1,12 @@
+<!doctype html>
+<!-- 由 scripts/docs-html/export.mjs 生成，请编辑 Markdown 原稿。 -->
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>需求流水线查询与展示 · ADS 文档</title><link rel="stylesheet" href="../docs/assets/refactor-docs/reader.css"></head>
+<body><nav class="bar" aria-label="主导航"><b>ADS · 开发文档</b><a href="../docs/%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E6%96%87%E6%A1%A3%E7%B4%A2%E5%BC%95.html">系列索引</a></nav>
+<main><header><p class="meta">开发笔记 · DevNote · <a href="2026-11-27_91_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E9%9C%80%E6%B1%82%E6%B5%81%E6%B0%B4%E7%BA%BF%E6%9F%A5%E8%AF%A2%E4%B8%8E%E5%B1%95%E7%A4%BA.md">Markdown 原稿</a></p>
+<h1>需求流水线查询与展示</h1></header>
+<article><p>2026-11-27 · <a href="../docs/20261124_01_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84%E6%96%B9%E6%A1%88.html">重构方案</a></p>
+<p>流水线批量读取工单记录，按实际时间比较起止点。</p>
+<p>原来从一张工单增加到四张时，查询从 7 次增到 13 次；相同回放现在查询次数不变。混用 Z 与 +08:00 的样本实际耗时 30 分钟，原来显示 15 分钟。专项 131 项通过；隔离后端全量 2,303 项通过、8 条警告，319.32 秒，自有代码覆盖率 42.94%。API 直接数据库调用 184，超过 200 行的函数 17 个。</p>
+</article><nav class="adjacent" aria-label="相邻文档"><a href="2026-11-27_90_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E7%A1%AE%E8%AE%A4%E5%85%B3%E9%97%AD%E5%92%8C%E9%87%8D%E8%B7%91%E9%9C%80%E6%B1%82.html">上一篇：确认关闭和重跑需求</a>
+<a href="2026-11-27_92_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E9%A1%B9%E7%9B%AE%E5%91%BD%E4%BB%A4%E5%92%8C%E5%8A%A9%E6%89%8B%E6%B8%85%E5%8D%95.html">下一篇：项目命令和助手清单</a></nav></main></body></html>

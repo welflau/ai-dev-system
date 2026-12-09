@@ -1,0 +1,12 @@
+<!doctype html>
+<!-- 由 scripts/docs-html/export.mjs 生成，请编辑 Markdown 原稿。 -->
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>浏览器共用请求入口与项目事件表 · ADS 文档</title><link rel="stylesheet" href="../docs/assets/refactor-docs/reader.css"></head>
+<body><nav class="bar" aria-label="主导航"><b>ADS · 开发文档</b><a href="../docs/%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E6%96%87%E6%A1%A3%E7%B4%A2%E5%BC%95.html">系列索引</a></nav>
+<main><header><p class="meta">开发笔记 · DevNote · <a href="2026-11-27_59_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E8%AF%B7%E6%B1%82%E4%B8%8E%E5%AE%9E%E6%97%B6%E8%AE%A2%E9%98%85.md">Markdown 原稿</a></p>
+<h1>浏览器共用请求入口与项目事件表</h1></header>
+<article><p>2026-11-27 · <a href="../docs/20261124_01_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84%E6%96%B9%E6%A1%88.html">重构方案</a></p>
+<p>74 个 fetch 调用统一到原生传输封装，JSON 请求共用原有错误解码和日志；上传、SSE 与取消信号保持原语义。51 项推送监听按工单、聊天、编辑器、交付和活动分组，支持同名监听，重连不会累计。67 个静态按钮由原生 ES 模块按明确名单分发，仅绑定启动时存在的受控元素。</p>
+<p>36 个普通脚本和 2 个 ES 模块语法检查、ESLint 无错误；2 个协议回放、3 个浏览器冒烟和 11 个页面接口用例通过。内联 onclick 766 → 699。</p>
+</article><nav class="adjacent" aria-label="相邻文档"><a href="2026-11-27_58_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E6%8C%89%E5%8A%9F%E8%83%BD%E6%8B%86%E5%88%86%E5%89%8D%E7%AB%AF%E8%84%9A%E6%9C%AC.html">上一篇：按功能分文件，静态资源按内容更新</a>
+<a href="2026-11-27_60_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E5%AD%90%E5%B7%A5%E5%8D%95%E4%BA%8B%E5%8A%A1.html">下一篇：子单、父单等待状态和派发日志一起提交</a></nav></main></body></html>

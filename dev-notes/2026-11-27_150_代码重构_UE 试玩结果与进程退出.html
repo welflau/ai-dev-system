@@ -1,0 +1,12 @@
+<!doctype html>
+<!-- 由 scripts/docs-html/export.mjs 生成，请编辑 Markdown 原稿。 -->
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>UE 试玩结果与进程退出 · ADS 文档</title><link rel="stylesheet" href="../docs/assets/refactor-docs/reader.css"></head>
+<body><nav class="bar" aria-label="主导航"><b>ADS · 开发文档</b><a href="../docs/%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E6%96%87%E6%A1%A3%E7%B4%A2%E5%BC%95.html">系列索引</a></nav>
+<main><header><p class="meta">开发笔记 · DevNote · <a href="2026-11-27_150_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_UE%20%E8%AF%95%E7%8E%A9%E7%BB%93%E6%9E%9C%E4%B8%8E%E8%BF%9B%E7%A8%8B%E9%80%80%E5%87%BA.md">Markdown 原稿</a></p>
+<h1>UE 试玩结果与进程退出</h1></header>
+<article><p>2026-11-27 · <a href="../docs/20261124_01_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84%E6%96%B9%E6%A1%88.html">重构方案</a></p>
+<p>编译、打包、试玩共用进程输出收集和总时限。标准输出先关闭但子进程不停时，按超时回收并保存已有结果。试玩读取整个输出判断模块缺失；进程空输出或崩溃不再误报通过，明确无匹配用例仍可通过。</p>
+<p>先用假进程复现 6 项误报，再跑 UE 进程、动作注册和插件专项 33 项通过。试玩入口由 313 行减至 65 行。</p>
+</article><nav class="adjacent" aria-label="相邻文档"><a href="2026-11-27_149_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_Git%20%E5%8E%86%E5%8F%B2%E4%B8%8E%E7%89%B9%E6%AE%8A%E8%B7%AF%E5%BE%84%E5%AF%B9%E5%BA%94.html">上一篇：Git 历史与特殊路径对应</a>
+<a href="2026-11-27_151_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_UE%20%E6%88%AA%E5%9B%BE%E5%BD%92%E5%B1%9E%E4%B8%8E%E9%A1%B9%E7%9B%AE%E5%AE%9A%E4%BD%8D.html">下一篇：UE 截图归属与项目定位</a></nav></main></body></html>

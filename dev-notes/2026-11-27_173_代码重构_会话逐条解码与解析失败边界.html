@@ -1,0 +1,12 @@
+<!doctype html>
+<!-- 由 scripts/docs-html/export.mjs 生成，请编辑 Markdown 原稿。 -->
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>会话逐条解码与解析失败边界 · ADS 文档</title><link rel="stylesheet" href="../docs/assets/refactor-docs/reader.css"></head>
+<body><nav class="bar" aria-label="主导航"><b>ADS · 开发文档</b><a href="../docs/%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E6%96%87%E6%A1%A3%E7%B4%A2%E5%BC%95.html">系列索引</a></nav>
+<main><header><p class="meta">开发笔记 · DevNote · <a href="2026-11-27_173_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E4%BC%9A%E8%AF%9D%E9%80%90%E6%9D%A1%E8%A7%A3%E7%A0%81%E4%B8%8E%E8%A7%A3%E6%9E%90%E5%A4%B1%E8%B4%A5%E8%BE%B9%E7%95%8C.md">Markdown 原稿</a></p>
+<h1>会话逐条解码与解析失败边界</h1></header>
+<article><p>2026-11-27 · <a href="../docs/20261124_01_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84%E6%96%B9%E6%A1%88.html">重构方案</a></p>
+<p>收紧 59 个模块中 101 个解析、文件和进程异常分支。外部编辑器的坏行、非法编码、数组或 null 不再导致后续正常会话或消息消失。</p>
+<p>三个新增行为测试在修复前均失败；临时 JSONL 和 SQLite 验证三种 provider 的扫描、搜索及详情。全量结果随 174 记录。</p>
+</article><nav class="adjacent" aria-label="相邻文档"><a href="2026-11-27_172_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E4%BF%9D%E6%8C%81%E6%9C%8D%E5%8A%A1%E5%8D%95%E4%BE%8B%E7%9A%84%E6%9B%BF%E6%8D%A2%E6%97%B6%E6%9C%BA.html">上一篇：保持服务单例的替换时机</a>
+<a href="2026-11-27_174_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E5%8F%AF%E8%AF%8A%E6%96%AD%E7%9A%84%E9%80%9A%E7%9F%A5%E5%A4%B1%E8%B4%A5.html">下一篇：可诊断的通知失败</a></nav></main></body></html>

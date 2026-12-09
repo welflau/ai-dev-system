@@ -1,0 +1,12 @@
+<!doctype html>
+<!-- 由 scripts/docs-html/export.mjs 生成，请编辑 Markdown 原稿。 -->
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>用只读快照展示本轮模型配置 · ADS 文档</title><link rel="stylesheet" href="../docs/assets/refactor-docs/reader.css"></head>
+<body><nav class="bar" aria-label="主导航"><b>ADS · 开发文档</b><a href="../docs/%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E6%96%87%E6%A1%A3%E7%B4%A2%E5%BC%95.html">系列索引</a></nav>
+<main><header><p class="meta">开发笔记 · DevNote · <a href="2026-11-27_51_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E6%A8%A1%E5%9E%8B%E9%85%8D%E7%BD%AE%E5%BF%AB%E7%85%A7.md">Markdown 原稿</a></p>
+<h1>用只读快照展示本轮模型配置</h1></header>
+<article><p>2026-11-27 · <a href="2026-11-27_50_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_LLM%E5%85%BC%E5%AE%B9%E5%85%A5%E5%8F%A3.html">上期</a> · <a href="../docs/20261124_01_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84%E6%96%B9%E6%A1%88.html">重构方案</a></p>
+<p><a href="../backend/llm/public_config.py">配置快照</a>仅包含九个公开字段。查看配置、显示模型、选择 CLI 路径以及生成消息元数据时按次读取。修改运行时设置不会改变已有快照；读取公开快照不会访问凭据，配置编辑器仍能单独执行原有写入。</p>
+<p>配置读写接口、Agent、查询循环、CLI 技能和<a href="../backend/tests/test_llm_public_config.py">快照测试</a>共 <strong>1,385 项通过（163.19 秒）</strong>。本批不引入新的模型选择策略。</p>
+</article><nav class="adjacent" aria-label="相邻文档"><a href="2026-11-27_50_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_LLM%E5%85%BC%E5%AE%B9%E5%85%A5%E5%8F%A3.html">上一篇：LLM 兼容入口降到 288 行</a>
+<a href="2026-11-27_52_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E9%A1%B9%E7%9B%AE%E7%B1%BB%E5%9E%8B%E5%88%97.html">下一篇：项目类型列从调用方收回仓储</a></nav></main></body></html>

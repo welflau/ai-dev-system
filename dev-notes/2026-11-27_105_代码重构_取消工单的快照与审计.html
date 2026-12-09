@@ -1,0 +1,12 @@
+<!doctype html>
+<!-- 由 scripts/docs-html/export.mjs 生成，请编辑 Markdown 原稿。 -->
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>取消工单的快照与审计 · ADS 文档</title><link rel="stylesheet" href="../docs/assets/refactor-docs/reader.css"></head>
+<body><nav class="bar" aria-label="主导航"><b>ADS · 开发文档</b><a href="../docs/%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E6%96%87%E6%A1%A3%E7%B4%A2%E5%BC%95.html">系列索引</a></nav>
+<main><header><p class="meta">开发笔记 · DevNote · <a href="2026-11-27_105_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E5%8F%96%E6%B6%88%E5%B7%A5%E5%8D%95%E7%9A%84%E5%BF%AB%E7%85%A7%E4%B8%8E%E5%AE%A1%E8%AE%A1.md">Markdown 原稿</a></p>
+<h1>取消工单的快照与审计</h1></header>
+<article><p>2026-11-27 · <a href="../docs/20261124_01_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84%E6%96%B9%E6%A1%88.html">重构方案</a></p>
+<p>取消时一起提交状态、活动字段和审计，再停 CLI；批量停止跳过已完成或重新派单的工单。</p>
+<p>取消前核对项目、状态和执行批次；文件还原仍在数据库事务外，另保留还原明细与原有通知顺序。五个旧版失败用例涵盖两种取消、晚到请求和运行时副作用；加上文件还原与状态后缀，连同相关回归 16 项通过。</p>
+</article><nav class="adjacent" aria-label="相邻文档"><a href="2026-11-27_104_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E9%A1%B9%E7%9B%AE%E5%88%97%E8%A1%A8%E5%B0%81%E9%9D%A2.html">上一篇：项目列表封面</a>
+<a href="2026-11-27_106_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E6%81%A2%E5%A4%8D%E5%B7%A5%E5%8D%95%E4%B8%8E%E7%94%9F%E5%9B%BE%E6%A0%87%E8%AE%B0.html">下一篇：恢复工单与生图标记</a></nav></main></body></html>

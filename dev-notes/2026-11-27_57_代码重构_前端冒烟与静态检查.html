@@ -1,0 +1,12 @@
+<!doctype html>
+<!-- 由 scripts/docs-html/export.mjs 生成，请编辑 Markdown 原稿。 -->
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>三条核心页面路径有了离线回归 · ADS 文档</title><link rel="stylesheet" href="../docs/assets/refactor-docs/reader.css"></head>
+<body><nav class="bar" aria-label="主导航"><b>ADS · 开发文档</b><a href="../docs/%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E6%96%87%E6%A1%A3%E7%B4%A2%E5%BC%95.html">系列索引</a></nav>
+<main><header><p class="meta">开发笔记 · DevNote · <a href="2026-11-27_57_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E5%89%8D%E7%AB%AF%E5%86%92%E7%83%9F%E4%B8%8E%E9%9D%99%E6%80%81%E6%A3%80%E6%9F%A5.md">Markdown 原稿</a></p>
+<h1>三条核心页面路径有了离线回归</h1></header>
+<article><p>2026-11-27 · <a href="../docs/20261124_01_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84%E6%96%B9%E6%A1%88.html">重构方案</a></p>
+<p>本机样本服务只提供静态前端和固定接口数据，不启动业务后端。Playwright 从真实项目卡进入看板和工单详情，并从输入框发送消息、读取流式回复。每个用例检查未捕获的页面异常。CI 已配置 node 语法检查、三条 ESLint 规则和无头 Chromium。</p>
+<p>拆分前的三个冒烟用例 <strong>3/3 通过</strong>。初次 lint 报 13 处未定义引用、1 处重复声明；修正元素查找、内置 Agent 展示和旧函数名，保留原先生效的状态颜色函数。最终 <strong>0 个错误</strong>；未使用变量作为警告，含只被 HTML 模板调用的函数。</p>
+</article><nav class="adjacent" aria-label="相邻文档"><a href="2026-11-27_56_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E5%BD%92%E5%B1%82%E4%B8%8E%E5%AE%89%E5%85%A8%E7%BD%91%E9%AA%8C%E6%94%B6.html">上一篇：R0 验收：所有自有模块已归层</a>
+<a href="2026-11-27_58_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E6%8C%89%E5%8A%9F%E8%83%BD%E6%8B%86%E5%88%86%E5%89%8D%E7%AB%AF%E8%84%9A%E6%9C%AC.html">下一篇：按功能分文件，静态资源按内容更新</a></nav></main></body></html>

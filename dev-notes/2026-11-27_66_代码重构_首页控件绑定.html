@@ -1,0 +1,12 @@
+<!doctype html>
+<!-- 由 scripts/docs-html/export.mjs 生成，请编辑 Markdown 原稿。 -->
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>首页的 185 个剩余内联点击已迁出 · ADS 文档</title><link rel="stylesheet" href="../docs/assets/refactor-docs/reader.css"></head>
+<body><nav class="bar" aria-label="主导航"><b>ADS · 开发文档</b><a href="../docs/%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E6%96%87%E6%A1%A3%E7%B4%A2%E5%BC%95.html">系列索引</a></nav>
+<main><header><p class="meta">开发笔记 · DevNote · <a href="2026-11-27_66_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E9%A6%96%E9%A1%B5%E6%8E%A7%E4%BB%B6%E7%BB%91%E5%AE%9A.md">Markdown 原稿</a></p>
+<h1>首页的 185 个剩余内联点击已迁出</h1></header>
+<article><p>2026-11-27 · <a href="../docs/20261124_01_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84%E6%96%B9%E6%A1%88.html">重构方案</a></p>
+<p>163 个普通操作通过具名操作和参数绑定，另外 22 个需要当前项目、控件或事件对象的操作使用具名监听。首页 HTML 内联点击为 0；动态模板仍有 514 处。仅页面启动时确认为静态控件的节点能够分发这些操作。</p>
+<p>37 个普通脚本和 2 个 ES 模块通过语法与 ESLint 检查（0 错误，346 个警告）；2 项协议回放、4 项本机无头浏览器冒烟通过。新用例通过透明度和点击穿透验证弹窗确实关闭。22 个旧 Node 脚本未引入新的失败；当批仍有 6 个既有失败。远程 CI 尚未实跑。</p>
+</article><nav class="adjacent" aria-label="相邻文档"><a href="2026-11-27_65_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E7%BC%96%E8%BE%91%E5%99%A8%E8%BF%9B%E7%A8%8B%E5%9B%9E%E6%94%B6.html">上一篇：UE 编译、打包、试玩和截图共享进程回收</a>
+<a href="2026-11-27_67_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E6%89%8B%E5%8A%A8%E5%8F%98%E6%9B%B4%E4%B8%8E%E8%A7%A3%E9%99%A4%E9%98%BB%E5%A1%9E.html">下一篇：人工变更状态和解除阻塞与日志一起提交</a></nav></main></body></html>

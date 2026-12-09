@@ -1,0 +1,12 @@
+<!doctype html>
+<!-- 由 scripts/docs-html/export.mjs 生成，请编辑 Markdown 原稿。 -->
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>超长工具输出后仍能收到正文和用量 · ADS 文档</title><link rel="stylesheet" href="../docs/assets/refactor-docs/reader.css"></head>
+<body><nav class="bar" aria-label="主导航"><b>ADS · 开发文档</b><a href="../docs/%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E6%96%87%E6%A1%A3%E7%B4%A2%E5%BC%95.html">系列索引</a></nav>
+<main><header><p class="meta">开发笔记 · DevNote · <a href="2026-11-27_46_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_CLI%E8%B6%85%E9%95%BF%E8%A1%8C.md">Markdown 原稿</a></p>
+<h1>超长工具输出后仍能收到正文和用量</h1></header>
+<article><p>2026-11-27 · <a href="2026-11-27_45_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_HTTP%E6%A8%A1%E5%9E%8B%E5%8D%8F%E8%AE%AE.html">上期：HTTP 模型协议</a> · <a href="../docs/20261124_01_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84%E6%96%B9%E6%A1%88.html">重构方案</a></p>
+<p>当 CLI stdout 的一行超过管道缓冲上限时，旧读取器会直接结束。单次送入超长行、分两次送入超长行，两种<a href="../backend/tests/test_cli_stream_replay.py">入口回放</a>在拆分前都只收到空的 stop，尾随的有效正文和用量丢失。</p>
+<p><a href="../backend/llm/cli/reader.py">管道读取器</a>使用 asyncio 的记录分隔符读取接口，丢弃出错行直至换行，再恢复解析。正常的最后一行没有换行也能送达。stderr 保留前十条非空记录用于诊断，正文和用量由本次调用持有。两条失败用例修复后通过；连同已有 CLI、HTTP 和聊天等相关检查共 <strong>72 项通过</strong>。</p>
+</article><nav class="adjacent" aria-label="相邻文档"><a href="2026-11-27_45_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_HTTP%E6%A8%A1%E5%9E%8B%E5%8D%8F%E8%AE%AE.html">上一篇：两种 HTTP 模型协议分别维护</a>
+<a href="2026-11-27_47_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_CLI%E8%BF%9B%E7%A8%8B%E4%B8%8E%E5%B7%A5%E5%8D%95%E9%80%9A%E7%9F%A5.html">下一篇：关闭 CLI 流会回收进程，工单通知失败也能收完正文</a></nav></main></body></html>

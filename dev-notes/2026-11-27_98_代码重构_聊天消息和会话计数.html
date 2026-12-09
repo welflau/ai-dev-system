@@ -1,0 +1,12 @@
+<!doctype html>
+<!-- 由 scripts/docs-html/export.mjs 生成，请编辑 Markdown 原稿。 -->
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>聊天消息和会话计数 · ADS 文档</title><link rel="stylesheet" href="../docs/assets/refactor-docs/reader.css"></head>
+<body><nav class="bar" aria-label="主导航"><b>ADS · 开发文档</b><a href="../docs/%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E6%96%87%E6%A1%A3%E7%B4%A2%E5%BC%95.html">系列索引</a></nav>
+<main><header><p class="meta">开发笔记 · DevNote · <a href="2026-11-27_98_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E8%81%8A%E5%A4%A9%E6%B6%88%E6%81%AF%E5%92%8C%E4%BC%9A%E8%AF%9D%E8%AE%A1%E6%95%B0.md">Markdown 原稿</a></p>
+<h1>聊天消息和会话计数</h1></header>
+<article><p>2026-11-27 · <a href="../docs/20261124_01_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84%E6%96%B9%E6%A1%88.html">重构方案</a></p>
+<p>消息、首条标题、条数与活动时间在一个事务内写入。</p>
+<p>并发首条消息不会争抢同一个会话主键；计数失败不会留下消息或新会话。老客户端跨项目重复使用 default 时仍按原键保存消息，不再改到另一项目或全局会话的标题。三项旧版失败反例修复，相关专项 467 项通过。</p>
+</article><nav class="adjacent" aria-label="相邻文档"><a href="2026-11-27_97_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E5%B7%A5%E5%8D%95%E6%97%B6%E9%97%B4%E8%BD%B4%E4%B8%8E%E7%A1%AE%E8%AE%A4%E5%8D%A1%E6%9F%A5%E8%AF%A2.html">上一篇：工单时间轴与确认卡查询</a>
+<a href="2026-11-27_99_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E9%A1%B9%E7%9B%AE%E8%81%8A%E5%A4%A9%E7%9A%84%E6%8F%90%E7%A4%BA%E5%92%8C%E6%96%87%E6%A1%A3%E9%A2%84%E7%AE%97.html">下一篇：项目聊天的提示和文档预算</a></nav></main></body></html>

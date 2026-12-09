@@ -1,0 +1,12 @@
+<!doctype html>
+<!-- 由 scripts/docs-html/export.mjs 生成，请编辑 Markdown 原稿。 -->
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>群聊断开时释放成员任务 · ADS 文档</title><link rel="stylesheet" href="../docs/assets/refactor-docs/reader.css"></head>
+<body><nav class="bar" aria-label="主导航"><b>ADS · 开发文档</b><a href="../docs/%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E6%96%87%E6%A1%A3%E7%B4%A2%E5%BC%95.html">系列索引</a></nav>
+<main><header><p class="meta">开发笔记 · DevNote · <a href="2026-11-27_100_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E7%BE%A4%E8%81%8A%E6%96%AD%E5%BC%80%E6%97%B6%E9%87%8A%E6%94%BE%E6%88%90%E5%91%98%E4%BB%BB%E5%8A%A1.md">Markdown 原稿</a></p>
+<h1>群聊断开时释放成员任务</h1></header>
+<article><p>2026-11-27 · <a href="../docs/20261124_01_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84%E6%96%B9%E6%A1%88.html">重构方案</a></p>
+<p>关闭群聊直播时，先取消并等待本轮成员任务，再结束事件流。</p>
+<p>原先前端关闭后，两名模拟成员仍在生成回复。新回放确认两人均在关闭返回前退出；成员增量按到达顺序投递，最终发言按点名顺序。定长和 PM 会议复用发言与黑板更新。四处会话结束状态改为按项目更新；相关专项 469 项通过。</p>
+</article><nav class="adjacent" aria-label="相邻文档"><a href="2026-11-26_33_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E7%BE%A4%E8%81%8A%E7%AD%94%E5%A4%8D%E8%A7%A3%E6%9E%90.html">上一篇：代码重构：群聊正在生成的草稿也要保留引号和换行</a>
+<a href="2026-11-27_101_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E7%B3%BB%E7%BB%9F%E8%AE%BE%E7%BD%AE%E6%89%B9%E9%87%8F%E4%BF%9D%E5%AD%98.html">下一篇：系统设置批量保存</a></nav></main></body></html>

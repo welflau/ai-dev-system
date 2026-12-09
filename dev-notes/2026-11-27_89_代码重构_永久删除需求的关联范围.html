@@ -1,0 +1,12 @@
+<!doctype html>
+<!-- 由 scripts/docs-html/export.mjs 生成，请编辑 Markdown 原稿。 -->
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>永久删除需求的关联范围 · ADS 文档</title><link rel="stylesheet" href="../docs/assets/refactor-docs/reader.css"></head>
+<body><nav class="bar" aria-label="主导航"><b>ADS · 开发文档</b><a href="../docs/%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E6%96%87%E6%A1%A3%E7%B4%A2%E5%BC%95.html">系列索引</a></nav>
+<main><header><p class="meta">开发笔记 · DevNote · <a href="2026-11-27_89_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E6%B0%B8%E4%B9%85%E5%88%A0%E9%99%A4%E9%9C%80%E6%B1%82%E7%9A%84%E5%85%B3%E8%81%94%E8%8C%83%E5%9B%B4.md">Markdown 原稿</a></p>
+<h1>永久删除需求的关联范围</h1></header>
+<article><p>2026-11-27 · <a href="../docs/20261124_01_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84%E6%96%B9%E6%A1%88.html">重构方案</a></p>
+<p>永久删除只清理该项目、该需求的关联记录。</p>
+<p>删除顺序按外键约束安排；同项目的聊天记录、独立缺陷以及其他需求的工单保留。最后一步删除失败，前面解除的关联也回滚。三个内存库反例在旧实现全部失败，修后通过。</p>
+</article><nav class="adjacent" aria-label="相邻文档"><a href="2026-11-27_88_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E5%AE%A1%E6%9F%A5%E9%AA%8C%E6%94%B6%E6%B5%8B%E8%AF%95%E9%83%A8%E7%BD%B2%E7%9A%84%E5%B7%A5%E5%8D%95%E7%BB%93%E6%9E%9C.html">上一篇：审查验收测试部署的工单结果</a>
+<a href="2026-11-27_90_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E7%A1%AE%E8%AE%A4%E5%85%B3%E9%97%AD%E5%92%8C%E9%87%8D%E8%B7%91%E9%9C%80%E6%B1%82.html">下一篇：确认关闭和重跑需求</a></nav></main></body></html>

@@ -1,0 +1,13 @@
+<!doctype html>
+<!-- 由 scripts/docs-html/export.mjs 生成，请编辑 Markdown 原稿。 -->
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>目录导入根据用户源码推荐模式 · ADS 文档</title><link rel="stylesheet" href="../docs/assets/refactor-docs/reader.css"></head>
+<body><nav class="bar" aria-label="主导航"><b>ADS · 开发文档</b><a href="../docs/%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E6%96%87%E6%A1%A3%E7%B4%A2%E5%BC%95.html">系列索引</a></nav>
+<main><header><p class="meta">开发笔记 · DevNote · <a href="2026-11-27_73_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E9%A1%B9%E7%9B%AE%E7%9B%AE%E5%BD%95%E6%89%AB%E6%8F%8F.md">Markdown 原稿</a></p>
+<h1>目录导入根据用户源码推荐模式</h1></header>
+<article><p>2026-11-27 · <a href="../docs/20261124_01_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84%E6%96%B9%E6%A1%88.html">重构方案</a></p>
+<p>以前即使没有源码，目录扫描也会推荐手动模式：旧判断测试了迭代器对象而不是匹配结果。现在空目录、只有依赖文件的目录推荐自动模式；有嵌套源码时推荐手动模式。未声明 UE 引擎版本时提示手动配置。目录读取移入线程，聊天和 API 的类型判断共用同一实现。</p>
+<p>用临时目录、内存 SQLite 和替代 VCS 验证；目录、套件、探针共 8 项通过。方向违规 64 → 63。前端默认检查新增 22 个既有回归脚本，22/22 通过；另有两个协议回放通过，静态检查 0 错误、346 条警告。</p>
+<p>隔离副本后端全量 2,229 项通过，8 条警告，311.13 秒；自有后端语句覆盖率 40.07%。</p>
+</article><nav class="adjacent" aria-label="相邻文档"><a href="2026-11-27_72_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E5%A5%97%E4%BB%B6%E5%AE%89%E8%A3%85%E8%AE%B0%E5%BD%95.html">上一篇：用户和项目套件安装记录</a>
+<a href="2026-11-27_74_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E6%97%A7%E8%81%8A%E5%A4%A9%E5%8A%A8%E4%BD%9C%E5%8D%8F%E8%AE%AE.html">下一篇：旧聊天动作协议</a></nav></main></body></html>

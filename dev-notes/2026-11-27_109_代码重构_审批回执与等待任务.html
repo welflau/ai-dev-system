@@ -1,0 +1,12 @@
+<!doctype html>
+<!-- 由 scripts/docs-html/export.mjs 生成，请编辑 Markdown 原稿。 -->
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>审批回执与等待任务 · ADS 文档</title><link rel="stylesheet" href="../docs/assets/refactor-docs/reader.css"></head>
+<body><nav class="bar" aria-label="主导航"><b>ADS · 开发文档</b><a href="../docs/%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E6%96%87%E6%A1%A3%E7%B4%A2%E5%BC%95.html">系列索引</a></nav>
+<main><header><p class="meta">开发笔记 · DevNote · <a href="2026-11-27_109_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E5%AE%A1%E6%89%B9%E5%9B%9E%E6%89%A7%E4%B8%8E%E7%AD%89%E5%BE%85%E4%BB%BB%E5%8A%A1.md">Markdown 原稿</a></p>
+<h1>审批回执与等待任务</h1></header>
+<article><p>2026-11-27 · <a href="../docs/20261124_01_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84%E6%96%B9%E6%A1%88.html">重构方案</a></p>
+<p>审批成功落库后才唤醒等待任务，同时提交的相反决定只有一个生效。</p>
+<p>通知发送前登记等待者，超时和人工结果比较同一条 pending 记录。三个旧版反例覆盖立即回复、写入失败先唤醒和重复处理；权限、甘特图与规格专项 28 项通过。</p>
+</article><nav class="adjacent" aria-label="相邻文档"><a href="2026-11-27_108_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E7%94%98%E7%89%B9%E5%9B%BE%E9%9C%80%E6%B1%82%E4%B8%8E%E6%97%B6%E9%97%B4%E8%8C%83%E5%9B%B4.html">上一篇：甘特图需求与时间范围</a>
+<a href="2026-11-27_110_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E7%BA%A7%E8%81%94%E6%89%93%E5%9B%9E%E4%B8%8E%E4%B8%8B%E6%B8%B8%E5%AE%A1%E8%AE%A1.html">下一篇：级联打回与下游审计</a></nav></main></body></html>

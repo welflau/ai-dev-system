@@ -1,0 +1,12 @@
+<!doctype html>
+<!-- 由 scripts/docs-html/export.mjs 生成，请编辑 Markdown 原稿。 -->
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LLM 兼容入口降到 288 行 · ADS 文档</title><link rel="stylesheet" href="../docs/assets/refactor-docs/reader.css"></head>
+<body><nav class="bar" aria-label="主导航"><b>ADS · 开发文档</b><a href="../docs/%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E6%96%87%E6%A1%A3%E7%B4%A2%E5%BC%95.html">系列索引</a></nav>
+<main><header><p class="meta">开发笔记 · DevNote · <a href="2026-11-27_50_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_LLM%E5%85%BC%E5%AE%B9%E5%85%A5%E5%8F%A3.md">Markdown 原稿</a></p>
+<h1>LLM 兼容入口降到 288 行</h1></header>
+<article><p>2026-11-27 · <a href="2026-11-27_49_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E6%A8%A1%E5%9E%8B%E5%AF%B9%E8%AF%9D%E8%AE%B0%E5%BD%95.html">上期</a> · <a href="../docs/20261124_01_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84%E6%96%B9%E6%A1%88.html">重构方案</a></p>
+<p><a href="../backend/llm_client.py">原入口</a>保留旧调用名、Agent 路由和操作登记表的方式；具体的<a href="../backend/llm/client.py">对话与工具循环</a>、<a href="../backend/llm/cli/invocation.py">CLI 调用</a>和<a href="../backend/llm/process_registry.py">工单进程登记</a>分别维护。默认设置在构造客户端时从兼容入口传入，避免运行时替换配置后还在使用旧值。体量已低于 R4 的 300 行上限。</p>
+<p>隔离全量 <strong>2,181 项通过，8 条资源警告，318.51 秒</strong>。自有后端 431 个文件覆盖 <strong>37.05%</strong>；三个重点入口为 <strong>87.50%、84.21%、79.53%</strong>。最后一项统计实际 CLI 实现 136/171 条语句；Windows 分隔符统一后，和逐行结果一致。<a href="../scripts/coverage_report.py">覆盖率报告</a>还单列解析器、读取器、进程管理和工单通知，分别为 <strong>93.75%、96.97%、82.26%、89.13%</strong>。</p>
+</article><nav class="adjacent" aria-label="相邻文档"><a href="2026-11-27_49_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E6%A8%A1%E5%9E%8B%E5%AF%B9%E8%AF%9D%E8%AE%B0%E5%BD%95.html">上一篇：对话记录保留项目、工单和工具摘要</a>
+<a href="2026-11-27_51_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E6%A8%A1%E5%9E%8B%E9%85%8D%E7%BD%AE%E5%BF%AB%E7%85%A7.html">下一篇：用只读快照展示本轮模型配置</a></nav></main></body></html>

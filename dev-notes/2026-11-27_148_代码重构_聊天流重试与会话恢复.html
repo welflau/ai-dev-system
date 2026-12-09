@@ -1,0 +1,13 @@
+<!doctype html>
+<!-- 由 scripts/docs-html/export.mjs 生成，请编辑 Markdown 原稿。 -->
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>聊天流重试与会话恢复 · ADS 文档</title><link rel="stylesheet" href="../docs/assets/refactor-docs/reader.css"></head>
+<body><nav class="bar" aria-label="主导航"><b>ADS · 开发文档</b><a href="../docs/%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E6%96%87%E6%A1%A3%E7%B4%A2%E5%BC%95.html">系列索引</a></nav>
+<main><header><p class="meta">开发笔记 · DevNote · <a href="2026-11-27_148_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E8%81%8A%E5%A4%A9%E6%B5%81%E9%87%8D%E8%AF%95%E4%B8%8E%E4%BC%9A%E8%AF%9D%E6%81%A2%E5%A4%8D.md">Markdown 原稿</a></p>
+<h1>聊天流重试与会话恢复</h1></header>
+<article><p>2026-11-27 · <a href="../docs/20261124_01_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84%E6%96%B9%E6%A1%88.html">重构方案</a></p>
+<p>项目和全局聊天共享引擎事件转接。恢复失败时关闭原引擎，最多重试一次，重试仍转发工具和确认卡。会话绑定只替换预期旧值；文件变更记录只属于当前轮次。</p>
+<p>离线引擎与 SQLite 的聊天等专项 31 项通过；分层无新增违规。</p>
+<p>隔离副本全量：2,482 项通过，8 个警告，耗时 329.37 秒。自有后端代码覆盖 24,685 / 49,217 行（50.16%）。</p>
+</article><nav class="adjacent" aria-label="相邻文档"><a href="2026-11-27_147_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E8%81%8A%E5%A4%A9%E6%8F%90%E7%A4%BA%E8%AF%8D%E6%A8%A1%E6%9D%BF%E4%B8%8E%E9%A1%B9%E7%9B%AE%E4%B8%8A%E4%B8%8B%E6%96%87.html">上一篇：聊天提示词模板与项目上下文</a>
+<a href="2026-11-27_149_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_Git%20%E5%8E%86%E5%8F%B2%E4%B8%8E%E7%89%B9%E6%AE%8A%E8%B7%AF%E5%BE%84%E5%AF%B9%E5%BA%94.html">下一篇：Git 历史与特殊路径对应</a></nav></main></body></html>

@@ -1,0 +1,13 @@
+<!doctype html>
+<!-- 由 scripts/docs-html/export.mjs 生成，请编辑 Markdown 原稿。 -->
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>技能目录与开关存储 · ADS 文档</title><link rel="stylesheet" href="../docs/assets/refactor-docs/reader.css"></head>
+<body><nav class="bar" aria-label="主导航"><b>ADS · 开发文档</b><a href="../docs/%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E6%96%87%E6%A1%A3%E7%B4%A2%E5%BC%95.html">系列索引</a></nav>
+<main><header><p class="meta">开发笔记 · DevNote · <a href="2026-11-27_102_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E6%8A%80%E8%83%BD%E7%9B%AE%E5%BD%95%E4%B8%8E%E5%BC%80%E5%85%B3%E5%AD%98%E5%82%A8.md">Markdown 原稿</a></p>
+<h1>技能目录与开关存储</h1></header>
+<article><p>2026-11-27 · <a href="../docs/20261124_01_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84%E6%96%B9%E6%A1%88.html">重构方案</a></p>
+<p>同一项目并发开关只写入一项，已存在开关的自定义技能上传后正确归类。</p>
+<p>两个反例在旧版分别出现唯一键冲突和上传技能无法列出、无法移除。固定目录接口供设置面板和预设匹配使用；UE 状态读取沿用已有宿主接口。第 101–102 批相关专项 651 项通过。API 直接数据库调用 159 → 141，方向违规 50 → 46。</p>
+<p>包含本批的隔离全量：2,328 项通过、8 个警告，自有后端语句覆盖率 44.23%。</p>
+</article><nav class="adjacent" aria-label="相邻文档"><a href="2026-11-27_101_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E7%B3%BB%E7%BB%9F%E8%AE%BE%E7%BD%AE%E6%89%B9%E9%87%8F%E4%BF%9D%E5%AD%98.html">上一篇：系统设置批量保存</a>
+<a href="2026-11-27_103_%E4%BB%A3%E7%A0%81%E9%87%8D%E6%9E%84_%E9%A1%B9%E7%9B%AE%E8%A3%85%E9%85%8D%E9%A2%84%E8%A7%88.html">下一篇：项目装配预览</a></nav></main></body></html>
