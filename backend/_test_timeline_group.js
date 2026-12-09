@@ -5,7 +5,7 @@
 const fs = require('fs');
 
 // ---- 从 app.js 里抽出被测函数，避免复制一份走样 ----
-const src = fs.readFileSync('../frontend/app.js', 'utf8');
+const src = require('../scripts/frontend/sources.cjs').readModuleSource();
 function extract(name) {
     const start = src.indexOf(`function ${name}(`);
     if (start < 0) throw new Error(`找不到 ${name}`);

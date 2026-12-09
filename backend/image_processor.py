@@ -14,6 +14,13 @@ ImageProcessor — LightAI 图片生成后台处理器
   jimeng   → 即梦（model: doubao-seedream-5-0-260128）
   midjourney → Midjourney v6
 """
+from optional_effects import best_effort
+import events
+import git_manager
+import json as _json
+from engines.ue_assets import import_asset
+from engines.ue_probe import probe_ucp
+from runtime_facade import default_model_client
 import asyncio
 import json
 import logging
@@ -27,6 +34,7 @@ from typing import Any, Optional
 
 from config import settings
 from database import db
+from repositories import image_requests
 from utils import generate_id, now_iso
 
 logger = logging.getLogger("image_processor")
@@ -34,6 +42,12 @@ logger = logging.getLogger("image_processor")
 
 class LightAIAuthError(Exception):
     """LightAI 鉴权失败（401/403 = Key 无效或已过期）。"""
+
+
+class LightAISubmissionInterrupted(Exception):
+    def __init__(self, reason, remote_id=""):
+        super().__init__(reason)
+        self.reason, self.remote_id = reason, remote_id
 
 
 # 鉴权失败提醒防抖：1 分钟内只推一次 SSE，避免连续失败刷屏
@@ -241,7 +255,7 @@ async def _create_lightai_task(req: dict) -> Optional[str]:
                     body = ""
                     try:
                         body = e.read().decode("utf-8", errors="replace")[:80]
-                    except Exception:
+                    except (OSError, UnicodeError):
                         pass
                     logger.warning(
                         "LightAI 429 并发限制（第 %d 次），%.0fs 后重试: %s",
@@ -251,11 +265,19 @@ async def _create_lightai_task(req: dict) -> Optional[str]:
                     continue
                 if e.code in (401, 403):
                     raise LightAIAuthError(f"LightAI 鉴权失败: HTTP {e.code}（Key 无效或已过期）")
+                if req.get("_ticket_dispatch") and (e.code == 429 or e.code == 408 or e.code >= 500):
+                    raise LightAISubmissionInterrupted("busy" if e.code == 429 else "unknown")
                 logger.warning("LightAI 创建任务失败: HTTP %s", e.code)
                 return None
             except Exception as e:
+                if req.get("_ticket_dispatch") and isinstance(e,(OSError,TimeoutError)):
+                    import socket
+                    reason = getattr(e,"reason",e)
+                    raise LightAISubmissionInterrupted("offline" if isinstance(reason,(socket.gaierror,ConnectionRefusedError)) else "unknown") from e
                 logger.warning("LightAI 创建任务失败: %s", e)
                 return None
+    except (LightAIAuthError,LightAISubmissionInterrupted):
+        raise
     except Exception as e:
         logger.warning("LightAI 创建任务失败: %s", e)
         return None
@@ -273,11 +295,12 @@ async def _create_and_poll(req: dict) -> tuple:
         if not task_id:
             return None, None
         engine = req.get("engine") or settings.LIGHTAI_IMAGE_ENGINE
-        url = await _poll_lightai_task(task_id, engine)
+        url = (await _poll_lightai_task(task_id, engine, ticket_dispatch=True) if req.get("_ticket_dispatch")
+               else await _poll_lightai_task(task_id, engine))
         return task_id, url
 
 
-async def _poll_lightai_task(task_id: str, engine: str) -> Optional[str]:
+async def _poll_lightai_task(task_id: str, engine: str, *, ticket_dispatch=False) -> Optional[str]:
     """轮询任务直到完成，返回第一张图片 URL"""
     cfg = _ENGINE_CONFIG.get(engine, _ENGINE_CONFIG["gemini"])
     interval = cfg["poll_interval"]
@@ -304,12 +327,16 @@ async def _poll_lightai_task(task_id: str, engine: str) -> Optional[str]:
                 return None
 
         except Exception as e:
+            if ticket_dispatch and isinstance(e,urllib.error.HTTPError) and e.code in (401,403):
+                raise LightAISubmissionInterrupted("unknown",task_id) from e
             logger.warning("LightAI 轮询异常: %s", e)
 
         await asyncio.sleep(interval)
         elapsed += interval
 
     logger.warning("LightAI 任务超时: task=%s", task_id)
+    if ticket_dispatch:
+        raise LightAISubmissionInterrupted("unknown",task_id)
     return None
 
 
@@ -335,8 +362,7 @@ async def _download_image(url: str, save_dir: Path, filename: str) -> Optional[s
 async def _generate_ascii_fallback(prompt: str) -> str:
     """调用 LLM 生成 ASCII 图作为兜底"""
     try:
-        from llm_client import llm_client
-        resp = await llm_client.generate(
+        resp = await default_model_client().generate(
             f"用 ASCII 艺术画出以下描述，20行以内，不要加解释：{prompt[:100]}"
         )
         return resp[:500]
@@ -352,16 +378,15 @@ async def _notify_auth_error(req: dict) -> None:
         return  # 60s 内已提醒过，不重复打扰
     _auth_notify_ts = now
     try:
-        from events import event_manager
         message = "LightAI 生图 Key 失效或未配置，图片生成失败。请更新 Key。"
         project_id = (req or {}).get("project_id") or ""
         if project_id:
-            await event_manager.publish_to_project(project_id, "lightai_auth_error", {
+            await events.event_manager.publish_to_project(project_id, "lightai_auth_error", {
                 "message": message,
                 "request_id": (req or {}).get("id", ""),
             })
         else:
-            await event_manager.publish_to_project("__global__", "lightai_auth_error", {
+            await events.event_manager.publish_to_project("__global__", "lightai_auth_error", {
                 "message": message,
             })
         logger.info("已推送 lightai_auth_error 提醒（project=%s）", project_id or "__global__")
@@ -379,11 +404,9 @@ async def process_image_request(req_id: str) -> None:
 
     # 标记处理中
     await db.update("image_requests", {"status": "processing", "updated_at": now_iso()}, "id = ?", (req_id,))
-    try:
+    with best_effort("image task running"):
         from ai_gen_tasks import update_by_external
         await update_by_external(req_id, status="running")
-    except Exception:
-        pass
 
     # 检查 API Key
     if not settings.LIGHTAI_API_KEY:
@@ -458,25 +481,20 @@ async def process_image_request(req_id: str) -> None:
         "result_path": result_path or "",
         "updated_at": now_iso(),
     }, "id = ?", (req_id,))
-    try:
+    with best_effort("image task done"):
         from ai_gen_tasks import update_by_external
         await update_by_external(req_id, status="done",
                                  result_url=image_url, result_path=result_path or "")
-    except Exception:
-        pass
 
     # 推送 SSE
-    try:
-        from events import event_manager
+    with best_effort("image_generated"):
         if req.get("project_id"):
-            await event_manager.publish_to_project(req["project_id"], "image_generated", {
+            await events.event_manager.publish_to_project(req["project_id"], "image_generated", {
                 "request_id": req_id,
                 "callback_tag": req.get("callback_tag", ""),
                 "result_url": image_url,
                 "result_path": result_path or "",
             })
-    except Exception:
-        pass
 
     logger.info("图片生成完成: %s → %s", req_id, result_path or image_url[:60])
 
@@ -503,14 +521,12 @@ async def _maybe_import_to_ue(req_id: str, req: dict, result_path: str) -> None:
             return  # 非 UE 项目，跳过
 
         # 用 TCP socket 探活 UCP 9876 端口，不 spawn subprocess，快速不阻塞
-        from actions.ue_editor_control import probe_ucp
         if not await probe_ucp(timeout=2.0):
             logger.debug("UE Editor 离线（UCP 9876 不可达），跳过自动导入: project=%s", project_id)
             return
 
         # 执行导入
-        from ue_mcp_server import _ue_import_asset_impl
-        result = await _ue_import_asset_impl(
+        result = await import_asset(
             asset_id=req_id,
             project_id=project_id,
             ue_dest_path="/Game/Textures/AI",
@@ -518,8 +534,7 @@ async def _maybe_import_to_ue(req_id: str, req: dict, result_path: str) -> None:
         logger.info("UE 自动导入: asset=%s result=%s", req_id, result.get("message", ""))
 
         # 推 SSE 通知前端
-        from events import event_manager
-        await event_manager.publish_to_project(project_id, "ue_asset_imported", {
+        await events.event_manager.publish_to_project(project_id, "ue_asset_imported", {
             "asset_id": req_id,
             "ue_path": result.get("ue_path", ""),
             "success": result.get("success", False),
@@ -540,25 +555,22 @@ async def _finish_with_ascii(req: dict) -> None:
         "result_path": "(ascii)",
         "updated_at": now_iso(),
     }, "id = ?", (req["id"],))
-    try:
+    with best_effort("image task fallback"):
         from ai_gen_tasks import update_by_external
         await update_by_external(req["id"], status="failed", error="ascii_fallback 兜底",
                                  result_path="(ascii)")
-    except Exception:
-        pass
 
 
 async def _replace_placeholder(req: dict, content: str, is_ascii: bool = False) -> None:
     """在项目 Git 仓库的文档中替换 [IMG_PENDING:id] 占位符"""
     tok = None
     try:
-        from git_manager import git_manager
         from checkpoint import push_checkpoint_context, pop_checkpoint_context
         project_id = req["project_id"]
         doc_path   = req["callback_doc"]
         tag        = req["callback_tag"]
 
-        if not git_manager.repo_exists(project_id):
+        if not git_manager.git_manager._repo_path(project_id).is_dir():
             return
 
         # 和 CI 调度器同理：这里没有工单（图片请求是项目级异步任务），
@@ -567,7 +579,8 @@ async def _replace_placeholder(req: dict, content: str, is_ascii: bool = False) 
         tok = push_checkpoint_context(project_id=project_id, agent_type="ImageProcessor",
                                      action="replace_placeholder")
 
-        file_content = await git_manager.read_file(project_id, doc_path)
+        doc_path = git_manager.git_manager.delivery_path(project_id, doc_path)
+        file_content = await git_manager.git_manager.get_file_content(project_id, doc_path)
         if not file_content or tag not in file_content:
             return
 
@@ -577,8 +590,9 @@ async def _replace_placeholder(req: dict, content: str, is_ascii: bool = False) 
             replacement = f"\n![AI生成图片]({content})\n"
 
         new_content = file_content.replace(tag, replacement)
-        await git_manager.write_file(project_id, doc_path, new_content)
-        await git_manager.commit(project_id, f"[ImageAgent] 图片生成完成: {req['id']}", author="ImageAgent")
+        from git_policy import project_policy
+        await git_manager.git_manager.deliver(project_id, {doc_path:new_content}, f"[ImageAgent] 图片生成完成: {req['id']}",
+                                              author="ImageAgent", policy=await project_policy(db, project_id))
         logger.info("占位符替换完成: %s in %s", tag, doc_path)
     except Exception as e:
         logger.warning("替换占位符失败: %s", e)
@@ -602,9 +616,8 @@ async def _backfill_media(req: dict, result_path: str, image_url: str) -> None:
         return
     tok = None
     try:
-        from git_manager import git_manager
         from checkpoint import push_checkpoint_context, pop_checkpoint_context
-        if not git_manager.repo_exists(project_id):
+        if not git_manager.git_manager._repo_path(project_id).is_dir():
             return
 
         src = result_path
@@ -619,11 +632,10 @@ async def _backfill_media(req: dict, result_path: str, image_url: str) -> None:
 
         tok = push_checkpoint_context(project_id=project_id, agent_type="ImageProcessor",
                                      action="backfill_media")
-        dest = git_manager._repo_path(project_id) / rel
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        dest.write_bytes(Path(src).read_bytes())
-        await git_manager.commit(project_id, f"[ImageAgent] AI 生图回填: {rel}",
-                                 author="ImageAgent")
+        dest = git_manager.git_manager._repo_path(project_id) / rel
+        from git_policy import project_policy
+        await git_manager.git_manager.deliver(project_id, {}, f"[ImageAgent] AI 生图回填: {rel}", media={rel:Path(src).read_bytes()},
+                                              author="ImageAgent", policy=await project_policy(db, project_id))
         logger.info("占位图已回填为真图: %s (%d bytes)", rel, dest.stat().st_size)
     except Exception as e:
         logger.warning("回填占位图失败: %s", e)
@@ -654,7 +666,6 @@ async def image_processor_loop(interval: int = 10) -> None:
 async def _store_generated_image(req_id: str, req: dict, file_path: str, source_url: str) -> None:
     """将 AI 生成的图片写入 art_assets 表和 manifest.json"""
     try:
-        import json as _json
         prompt = req.get("prompt", "")[:80]
         style = req.get("style", "illustration") or "illustration"
         rel_path = file_path.replace(str(settings.ART_ASSETS_LOCAL_PATH), "").lstrip("/\\").replace("\\", "/")
@@ -708,12 +719,13 @@ async def request_image(
     callback_media_path: str = "",
     session_id: str = "",
     message_id: str = "",
+    *, confirm_card: bool = False,
 ) -> str:
     """提交图片生成请求，返回占位符标签 [IMG_PENDING:id]"""
     req_id = generate_id("IMG")
     tag = f"[IMG_PENDING:{req_id}]"
 
-    await db.insert("image_requests", {
+    tag, queued = await image_requests.enqueue(db, {
         "id": req_id,
         "project_id": project_id,
         "ticket_id": ticket_id,
@@ -731,10 +743,12 @@ async def request_image(
         "message_id": message_id or None,
         "created_at": now_iso(),
         "updated_at": now_iso(),
-    })
+    }, confirm_card=confirm_card)
+    if not queued:
+        return tag
 
     # 统一 AI 任务记录（waiting）；失败静默降级，不影响入队
-    try:
+    with best_effort("image task waiting"):
         from ai_gen_tasks import record_task
         await record_task(
             kind="image", provider="lightai", status="waiting",
@@ -743,8 +757,6 @@ async def request_image(
             session_id=session_id, message_id=message_id,
             source="image_requests", external_task_id=req_id,
         )
-    except Exception:
-        pass
 
     logger.info("图片请求已入队: %s (%s...)", req_id, prompt[:30])
     return tag

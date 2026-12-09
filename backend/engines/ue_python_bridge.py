@@ -14,6 +14,9 @@ ue_python_bridge.py — 向運行中的 UE Editor 發送 Python 代碼執行
 """
 from __future__ import annotations
 
+import database
+import events
+import asyncio as _asyncio
 import asyncio
 import json
 import logging
@@ -141,8 +144,7 @@ async def _get_project_hint(project_id: Optional[str]) -> str:
     if not project_id:
         return ""
     try:
-        from database import db
-        row = await db.fetch_one(
+        row = await database.db.fetch_one(
             "SELECT git_repo_path, uproject_path FROM projects WHERE id = ?",
             (project_id,),
         )
@@ -253,9 +255,7 @@ async def run_python(
             # 推 SSE 通知前端弹出"启动 Editor"提示
             if project_id:
                 try:
-                    from events import event_manager
-                    import asyncio as _asyncio
-                    _asyncio.create_task(event_manager.publish_to_project(
+                    _asyncio.create_task(events.event_manager.publish_to_project(
                         project_id, "ue_editor_offline", {"project_id": project_id}
                     ))
                 except Exception:
@@ -298,5 +298,5 @@ async def run_python(
         if tmp_path:
             try:
                 os.unlink(tmp_path)
-            except Exception:
+            except OSError:
                 pass

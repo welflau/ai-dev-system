@@ -4,6 +4,13 @@ Hooks 可观测性 API
 GET /api/hooks/status   — 注册列表 + Shell 限流计数 + 今日调用总量
 GET /api/hooks/stats    — 近 N 小时工具调用统计（from tool_audit_log）
 """
+import utils
+import json
+import logging
+from datetime import timedelta
+from time_utils import wall_now
+from database import db
+from repositories import hook_audit
 from fastapi import APIRouter
 
 router = APIRouter(prefix="/api/hooks", tags=["hooks"])
@@ -14,8 +21,6 @@ async def hooks_status():
     """返回 Hook 注册列表、调用统计、Shell 限流计数器"""
     from hooks.registry import hook_registry
     from hooks.builtin import _shell_call_counts, _SHELL_LIMIT_PER_TICKET
-    from database import db
-    from utils import now_iso
 
     # Hook 调用统计
     hook_list = hook_registry.get_stats()
@@ -30,15 +35,12 @@ async def hooks_status():
 
     # 今日工具调用总量
     try:
-        today = now_iso()[:10]  # YYYY-MM-DD
-        row = await db.fetch_one(
-            "SELECT COUNT(*) as total, SUM(CASE WHEN success=0 THEN 1 ELSE 0 END) as errors "
-            "FROM tool_audit_log WHERE created_at >= ?",
-            (today + "T00:00:00",),
-        )
+        today = utils.now_iso()[:10]  # YYYY-MM-DD
+        row = await hook_audit.totals(db, today + "T00:00:00")
         today_calls  = row["total"]  if row else 0
         today_errors = row["errors"] if row else 0
     except Exception:
+        logging.getLogger(__name__).debug("读取当日工具统计失败", exc_info=True)
         today_calls = today_errors = 0
 
     return {
@@ -53,26 +55,14 @@ async def hooks_status():
 @router.get("/stats")
 async def hooks_stats(hours: int = 1):
     """近 N 小时各工具调用次数、错误数、平均耗时"""
-    from database import db
-    from datetime import datetime, timedelta, timezone
 
-    since = (datetime.now(timezone.utc) - timedelta(hours=hours)).strftime("%Y-%m-%dT%H:%M:%S")
+    since = (wall_now() - timedelta(hours=hours)).strftime("%Y-%m-%dT%H:%M:%S")
 
     try:
-        rows = await db.fetch_all(
-            """SELECT tool_name,
-                      COUNT(*)                                       AS calls,
-                      SUM(CASE WHEN success=0 THEN 1 ELSE 0 END)   AS errors,
-                      ROUND(AVG(duration_ms), 1)                    AS avg_ms
-               FROM tool_audit_log
-               WHERE created_at >= ?
-               GROUP BY tool_name
-               ORDER BY calls DESC
-               LIMIT 20""",
-            (since,),
-        )
+        rows = await hook_audit.by_tool(db, since)
         by_tool = [dict(r) for r in rows]
     except Exception:
+        logging.getLogger(__name__).debug("读取工具统计失败", exc_info=True)
         by_tool = []
 
     return {
@@ -86,20 +76,11 @@ async def hooks_stats(hours: int = 1):
 @router.get("/global-logs")
 async def get_global_chat_logs(since: str = None, limit: int = 50):
     """全局聊天工具调用日志（project_id IS NULL），供前端轮询显示"""
-    from database import db
-    from datetime import datetime, timedelta, timezone
 
     if not since:
-        since = (datetime.now(timezone.utc) - timedelta(minutes=30)).strftime("%Y-%m-%dT%H:%M:%S")
+        since = (wall_now() - timedelta(minutes=30)).strftime("%Y-%m-%dT%H:%M:%S")
 
-    rows = await db.fetch_all(
-        """SELECT tool_name, agent_type, duration_ms, success,
-                  input_summary, output_summary, error_msg, created_at
-           FROM tool_audit_log
-           WHERE project_id IS NULL AND created_at >= ?
-           ORDER BY created_at DESC LIMIT ?""",
-        (since, limit),
-    )
+    rows = await hook_audit.global_logs(db, since, limit)
     logs = []
     for r in rows:
         tool = r["tool_name"] or "?"
@@ -115,7 +96,7 @@ async def get_global_chat_logs(since: str = None, limit: int = 50):
             "id":            f"gl-{r['created_at']}",
             "agent_type":    r["agent_type"] or "ChatAssistant",
             "action":        f"chat:{tool}",
-            "detail":        __import__("json").dumps({
+            "detail":        json.dumps({
                 "message":        " | ".join(parts),
                 "input_summary":  r["input_summary"] or "",
                 "output_summary": r["output_summary"] or "",

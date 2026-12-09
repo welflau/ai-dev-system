@@ -17,8 +17,8 @@ const fs = require('fs');
 const path = require('path');
 // app.js 是 CRLF，所有按 '\n...' 找边界的哨兵都得先归一化（见 _test_tasks_main_tab.js）
 const norm = s => s.replace(/\r\n/g, '\n');
-const src = norm(fs.readFileSync('../frontend/app.js', 'utf8'));
-const css = norm(fs.readFileSync('../frontend/styles.css', 'utf8'));
+const src = norm(require('../scripts/frontend/sources.cjs').readModuleSource());
+const css = norm(require('../scripts/frontend/sources.cjs').readStyleSource());
 
 let pass = 0, fail = 0;
 function check(name, cond, detail = '') {
@@ -43,14 +43,16 @@ function body(name) {
 // 只改一个的话，用户切到另一种视图链接就没了。
 for (const fn of ['renderLogItem', '_renderLayerLogItem']) {
     const b = body(fn);
-    check(`${fn} 渲染了后台记录链接`, /\$\{_taskLinkHtml\(log\)\}/.test(b));
+    const link = fn === 'renderLogItem' ? '${rowTaskHtml}' : '${_taskLinkHtml(controls, log)}';
+    check(`${fn} 渲染了后台记录链接`, b.includes(link) &&
+        (fn !== 'renderLogItem' || b.includes('let rowTaskHtml = _taskLinkHtml(controls, log)')));
     // .log-time 自带 margin-left:auto，链接必须排在它**前面**才会贴着时间戳左侧
     check(`${fn} 里链接排在 .log-time 之前`,
-        b.indexOf('_taskLinkHtml(log)') < b.indexOf('class="log-time"'));
+        b.indexOf(link) >= 0 && b.indexOf(link) < b.indexOf('class="log-time"'));
 }
 // 日志条目本身可能带 onclick（展开/折叠），不拦截就会既跳面板又折叠
 check('链接吃掉冒泡（否则同时触发条目自身的展开/折叠）',
-    /event\.stopPropagation\(\);openTaskFromLog\(/.test(body('_taskLinkHtml')));
+    /event\.stopPropagation\(\);\s*openTaskFromLog\(/.test(body('_taskLinkHtml')));
 
 // ── 2. 只有一份判据：链接查索引，不自己猜规则 ──────────────────────
 // 这是第一版翻车的根因，钉死它
@@ -66,15 +68,21 @@ check('索引构建失败不炸掉整个时间轴', /catch \(e\) \{ console\.war
 // ── 3. 用真实 DB 数据跑建表函数 ───────────────────────────────────
 // 光用构造数据测，测的是"我以为日志长什么样"。上一版就是这么错的。
 const build = new Function(`
-    let _currentTimelineTicketId = null;
+    const window = {};
+    const document = {getElementById: () => null};
+    const projectState = {currentProjectId: 'test-project'};
+    const ticketState = {currentTimelineTicketId: null};
     const _TICKET_TASK_INDEX = {};
+    const _CLI_TASKS_MEM = {};
+    ${body('_liveStreamIsWaiting')}
+    ${body('_waitingForModelHint')}
     ${body('_buildTicketTasksFromLogs')}
     return { build: _buildTicketTasksFromLogs, index: _TICKET_TASK_INDEX };
 `)();
 
 const FIX = path.join(__dirname, '_fixture_ticket_logs.json');
 if (!fs.existsSync(FIX)) {
-    console.log(`\n[跳过] 缺少真实日志样本 ${path.basename(FIX)}，先跑 _dump_log_fixture.py 生成`);
+    console.log(`\n[跳过] 缺少真实日志样本 ${path.basename(FIX)}，先跑 python -m scripts.dev._dump_log_fixture 生成`);
 } else {
     const fixture = JSON.parse(fs.readFileSync(FIX, 'utf8'));
     for (const [tid, info] of Object.entries(fixture)) {
@@ -150,7 +158,11 @@ check('tool_start 指向配对后的同一个任务（不是自己单独建一�
     has('TS') && idx2['TS'] === idx2['TD'], `TS→${idx2['TS']} TD→${idx2['TD']}`);
 check('纯一行 message 的 thought_done 无链接（不把面板灌成噪音）', !has('THIN'));
 check('带文件产出的 thought_done 有链接', has('FAT'));
-check('thought_start / llm_call 无链接', !has('NOISE') && !has('LLM'));
+check('未收尾的 thought_start 和 llm_call 指向同一个进行中任务',
+    taskOf('NOISE')?.status === 'running' && idx2.NOISE === idx2.LLM);
+build.build([{ id: 'end', ticket_id: 'TK-X', action: 'cancelled', created_at: T(13), detail: '{}' },
+    ...[...LOGS].reverse()]);
+check('取消后两条临时链接均清除', !build.index['TK-X'].NOISE && !build.index['TK-X'].LLM);
 
 // UBT 任务的输出得真有内容可看，否则点进去是空的，等于白跳
 const ubt = taskOf('UBT');

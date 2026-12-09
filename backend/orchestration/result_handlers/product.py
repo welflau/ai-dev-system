@@ -1,16 +1,11 @@
-"""ProductAgent 的结果处理器。
-
-从 `TicketOrchestrator._handle_agent_result` 原样搬出（重构方案 R2 第 1 步），逻辑未改。
-和原文的差别只有三处：`self` 写成 `orch`；共享的局部变量从 `ctx` 取；
-`return` 写成 `return HANDLED`，落到函数尾部的路径写成 `return new_status`。
-"""
+"""产品验收结果：提交当前批次后才触发下游操作。"""
 import json
 import logging
 from typing import Optional
 
 from models import TicketStatus
 from orchestration.result_handlers.context import HANDLED, ResultContext
-from utils import now_iso
+from orchestration.result_handlers.content_stage import finish
 
 # 沿用拆分前的 logger 名，现有的日志过滤和采集规则不受影响。
 logger = logging.getLogger("orchestrator")
@@ -22,15 +17,10 @@ async def handle_acceptance_review(ctx: ResultContext) -> Optional[str]:
     通过和不通过都返回新状态。LLM 降级时重派验收或转 blocked，在处理器内收尾。
     """
     orch = ctx.orch
-    db = ctx.db
     project_id = ctx.project_id
     ticket_id = ctx.ticket_id
     ticket = ctx.ticket
-    agent_name = ctx.agent_name
     result = ctx.result
-    result_json = ctx.result_json
-    current_status = ctx.current_status
-    requirement_id = ctx.requirement_id
     git_result = ctx.git_result
 
     # LLM 降级 ≠ 代码有问题：验收根本没执行，不该当成「验收不通过」打回开发。
@@ -54,15 +44,11 @@ async def handle_acceptance_review(ctx: ResultContext) -> Optional[str]:
             log_action, level = "acceptance_retry", "warning"
             msg = (f"验收未执行（LLM 降级），不打回开发，直接重派验收（第 {retry_cnt + 1} 次）。"
                    f"原因: {degrade_reason[:120]}")
-        await db.update("tickets", {
-            "status": new_status,
-            "result": result_json,
-            "updated_at": now_iso(),
-        }, "id = ?", (ticket_id,))
-        await orch._log(
-            project_id, requirement_id, ticket_id, agent_name,
-            log_action, current_status, new_status, msg, level,
-            detail_data={"degraded": True, "degrade_reason": degrade_reason,
+        await finish(
+            ctx, new_status, msg,
+            action=log_action,
+            level=level,
+            detail={"degraded": True, "degrade_reason": degrade_reason,
                          "issues": result.get("issues") or []},
         )
         return HANDLED
@@ -73,19 +59,12 @@ async def handle_acceptance_review(ctx: ResultContext) -> Optional[str]:
         review_status = TicketStatus.ACCEPTANCE_PASSED.value
     new_status = review_status
 
-    await db.update("tickets", {
-        "status": new_status,
-        "result": result_json,
-        "updated_at": now_iso(),
-    }, "id = ?", (ticket_id,))
-
     _acc_shots = [result["screenshot_path"]] if result.get("screenshot_path") else []
     if new_status == TicketStatus.ACCEPTANCE_PASSED.value:
-        await orch._log(
-            project_id, requirement_id, ticket_id, agent_name,
-            "accept", current_status, new_status,
-            "验收通过，转测试",
-            detail_data={
+        await finish(
+            ctx, new_status, "验收通过，转测试",
+            action="accept",
+            detail={
                 "git_commit": git_result.get("commit_hash") if git_result else None,
                 "screenshots": _acc_shots,
             },
@@ -99,10 +78,9 @@ async def handle_acceptance_review(ctx: ResultContext) -> Optional[str]:
         # 知识蒸馏：验收通过后，后台尝试将修复经验沉淀到知识库（fire-and-forget）
         ctx.fire_knowledge_distill(project_id, ticket_id)
     else:
-        await orch._log(
-            project_id, requirement_id, ticket_id, agent_name,
-            "reject", current_status, new_status,
-            f"验收不通过，打回开发。原因: {json.dumps(result.get('review', {}).get('issues') or result.get('issues') or [], ensure_ascii=False)}"
+        await finish(
+            ctx, new_status, f"验收不通过，打回开发。原因: {json.dumps(result.get('review', {}).get('issues') or result.get('issues') or [], ensure_ascii=False)}",
+            action="reject",
         )
 
     return new_status

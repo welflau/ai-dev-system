@@ -5,7 +5,7 @@
 
 const fs = require('fs');
 
-const src = fs.readFileSync('../frontend/app.js', 'utf8');
+const src = require('../scripts/frontend/sources.cjs').readModuleSource();
 function extract(name) {
     const start = src.indexOf(`function ${name}(`);
     if (start < 0) throw new Error(`找不到 ${name}`);
@@ -27,6 +27,7 @@ const _extSearchQuery = {};
 // 必须一次 eval：分开 eval 的 const 不会互相可见（各自是独立的 eval 作用域）
 eval([
     extractConst('_EXT_SOURCE_KEYS'),
+    extractConst('_EXT_CLI_KEYS'),
     extractConst('_EXT_SEARCH_KEYS'),
     extract('_extHaystack'),
     extract('_extTokens'),

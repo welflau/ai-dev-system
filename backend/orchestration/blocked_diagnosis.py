@@ -26,7 +26,12 @@
 - 状态都放在 `orch` 上，这个模块自己不存状态。
 - 函数内的延迟导入保持原样，测试的打桩打在这些源模块上。
 """
+from repositories import tickets as tickets_repo
+from repositories import artifacts as artifacts_repo
+from repositories import ticket_logs as ticket_logs_repo
+import json as _json
 import logging
+from repositories import projects as project_repo
 from typing import Any, Dict, List
 
 from events import event_manager
@@ -50,27 +55,11 @@ async def diagnose_blocked_ticket(
     """
     try:
         # 收集上下文
-        import json as _json
-        proj_row = await db.fetch_one(
-            "SELECT traits FROM projects WHERE id = ?", (project_id,)
-        )
-        traits: List[str] = []
-        if proj_row:
-            try:
-                raw = proj_row.get("traits") or "[]"
-                parsed = _json.loads(raw) if isinstance(raw, str) else raw
-                if isinstance(parsed, list):
-                    traits = [str(t) for t in parsed]
-            except Exception:
-                pass
+        proj_row = await project_repo.find_trait_column(db, project_id)
+        traits = [str(t) for t in project_repo.trait_array((proj_row or {}).get("traits"))]
 
         # 最近 10 条日志（最新在前）
-        recent_logs = await db.fetch_all(
-            "SELECT agent_type, action, from_status, to_status, detail, created_at "
-            "FROM ticket_logs WHERE ticket_id = ? "
-            "ORDER BY created_at DESC LIMIT 10",
-            (ticket_id,),
-        )
+        recent_logs = await ticket_logs_repo.recent_for_diagnosis(db, ticket_id)
 
         # 定位该 action 对应的 SOP 阶段定义（若能 compose）
         sop_stage: Dict[str, Any] = {}
@@ -113,11 +102,7 @@ async def diagnose_blocked_ticket(
         skill_status = str(parsed_result.get("skill_status") or "")
         extra_files = []
         try:
-            art_rows = await db.fetch_all(
-                "SELECT path FROM artifacts WHERE ticket_id = ? "
-                "ORDER BY created_at DESC LIMIT 20",
-                (ticket_id,),
-            )
+            art_rows = await artifacts_repo.recent_paths(db, ticket_id)
             extra_files = [r.get("path") for r in (art_rows or []) if r.get("path")]
         except Exception:
             extra_files = []
@@ -140,15 +125,7 @@ async def diagnose_blocked_ticket(
             diagnosis = (result.data or {}).get("diagnosis") or {}
 
         # 写回 ticket
-        await db.update(
-            "tickets",
-            {
-                "diagnosis": _json.dumps(diagnosis, ensure_ascii=False),
-                "updated_at": now_iso(),
-            },
-            "id = ?",
-            (ticket_id,),
-        )
+        await tickets_repo.record_diagnosis(db, _json.dumps(diagnosis, ensure_ascii=False), now_iso(), ticket_id=ticket_id)
 
         # 日志 + SSE
         await orch._log(

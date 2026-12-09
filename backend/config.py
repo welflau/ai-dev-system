@@ -5,8 +5,11 @@ import os
 import sys
 from pathlib import Path
 from dotenv import load_dotenv, dotenv_values
+from llm.cli.adapters import saved_agy_cli_values
 
+# Explicit launcher settings must also reach the skill subprocesses it starts.
 _LAUNCH_PORT = os.environ.get("PORT")
+_LAUNCH_H3_ENABLED = os.environ.get("MINIMAX_H3_ENABLED")
 
 # PyInstaller 打包后：资源在 sys._MEIPASS，可写数据放 exe 旁
 _FROZEN = getattr(sys, "frozen", False)
@@ -33,7 +36,10 @@ ENV_PATH = (_APP_DIR if _FROZEN else BASE_DIR) / ".env"
 try:
     _dotenv = dotenv_values(str(ENV_PATH))
     for _k, _v in _dotenv.items():
-        if _v and not (_k == "PORT" and _LAUNCH_PORT):
+        if _k == "MINIMAX_H3_ENABLED" and _LAUNCH_H3_ENABLED is not None:
+            continue
+        # An explicitly empty CLI model means agy should pick its own default.
+        if (_v or (_k == "LLM_CLI_MODEL" and _v == "")) and not (_k == "PORT" and _LAUNCH_PORT):
             os.environ[_k] = _v
 except Exception:
     pass
@@ -63,6 +69,8 @@ class Settings:
     HOST: str = os.getenv("HOST", "127.0.0.1")
     PORT: int = int(os.getenv("PORT", "8008"))
     DEBUG: bool = os.getenv("DEBUG", "true").lower() == "true"
+    # 仅控制后台 CI 分支巡检；手动构建和工单内的检查不读取此开关。
+    CI_SCHEDULER_ENABLED: bool = os.getenv("ADS_CI_SCHEDULER_ENABLED", "false").strip().lower() in ("1", "true", "yes")
 
     # 额外允许的跨域来源，逗号分隔，如 http://192.168.1.10:5173。
     # 本机来源（localhost / 127.0.0.1 / [::1]，任意端口）始终允许，无需配置；
@@ -91,10 +99,12 @@ class Settings:
     OPENSPEC_ARTIFACT_TIMEOUT: int = int(os.getenv("OPENSPEC_ARTIFACT_TIMEOUT", "90"))
 
     # LLM CLI 模式（LLM_API_FORMAT=cli 时生效）
-    LLM_CLI_TYPE:    str = os.getenv("LLM_CLI_TYPE",    "claude")   # claude / codebuddy / cursor / custom
-    LLM_CLI_CMD:     str = os.getenv("LLM_CLI_CMD",     "claude")   # 可执行文件名或完整路径（cursor 默认 agent）
-    LLM_CLI_MODEL:   str = os.getenv("LLM_CLI_MODEL",   "")         # 留空则复用 LLM_MODEL
-    LLM_CLI_TIMEOUT: int = int(os.getenv("LLM_CLI_TIMEOUT", "1800")) # 子进程超时（秒），UBT/hy3等长任务需要更长时间
+    LLM_CLI_TYPE:    str = os.getenv("LLM_CLI_TYPE",    "claude")   # claude / codebuddy / cursor / agy / custom
+    LLM_CLI_CMD:     str = os.getenv("LLM_CLI_CMD",     "agy" if LLM_CLI_TYPE == "agy" else "claude")
+    LLM_CLI_MODEL:   str = os.getenv("LLM_CLI_MODEL",   "")         # agy 留空用 CLI 默认模型；其他复用 LLM_MODEL
+    LLM_CLI_TIMEOUT: int = int(os.getenv("LLM_CLI_TIMEOUT", "1800")) # CLI 无输出超时（秒），到点判卡死；持续输出则不受限
+    if LLM_CLI_TYPE == "agy":
+        LLM_CLI_CMD, LLM_CLI_MODEL = saved_agy_cli_values(LLM_CLI_CMD, LLM_CLI_MODEL)
 
     # Agent 技能系统（Tool Use）
     ENABLE_AGENT_TOOLS: bool = agent_tools_enabled()

@@ -16,6 +16,9 @@ TK-20260920-ce79a9 就是这么在超时 602s 后拿到 acceptance_passed 的。
 所以降级时置 `self.degraded=True` + `degrade_reason`，调用方**必须**先看这个
 标志再读分数（见 acceptance_review.py / code_review.py）。
 """
+from llm.calls import audit_identity
+from optional_effects import best_effort
+import config
 import asyncio
 import json
 import logging
@@ -84,10 +87,8 @@ class ActionNode:
             content = _build_vision_content(prompt, images)
 
         # 3. 调用 LLM（带超时约束，防止 Agent 无限等待）
-        from config import settings as _cfg
-        from llm_client import _llm_ctx
         _t0 = time.monotonic()
-        timeout_s = _cfg.AGENT_MAX_SECONDS  # 默认 600s
+        timeout_s = config.settings.AGENT_MAX_SECONDS  # 默认 600s
 
         try:
             response = await asyncio.wait_for(
@@ -105,18 +106,18 @@ class ActionNode:
                 f"（{elapsed}s > {timeout_s}s）"
             )
             logger.error("⏱️ %s", err_msg)
-            await _emit_action_node_error(err_msg, _llm_ctx)
+            await _emit_action_node_error(err_msg, audit_identity())
             return self._degrade(err_msg)
         except Exception as exc:
             elapsed = int((time.monotonic() - _t0))
             err_msg = f"ActionNode[{self.key}] LLM 调用异常（{elapsed}s）: {exc}"
             logger.error("❌ %s", err_msg)
-            await _emit_action_node_error(err_msg, _llm_ctx)
+            await _emit_action_node_error(err_msg, audit_identity())
             return self._degrade(err_msg)
 
         elapsed_ms = (time.monotonic() - _t0) * 1000
         # 成功后 emit SESSION_END Hook，写 tool_audit_log
-        await _emit_action_node_done(self.key, elapsed_ms, _llm_ctx)
+        await _emit_action_node_done(self.key, elapsed_ms, audit_identity())
 
         # 4. 解析并验证
         if response and isinstance(response, dict):
@@ -194,7 +195,7 @@ class ActionNode:
 
 async def _emit_action_node_error(err_msg: str, llm_ctx) -> None:
     """ActionNode LLM 調用失敗 → emit TOOL_ERROR Hook（觸發 chat_alert_hook 通知用戶）"""
-    try:
+    with best_effort("action node TOOL_ERROR hook"):
         from hooks.registry import hook_registry
         from hooks.types import HookEvent, ToolHookContext
         await hook_registry.emit(ToolHookContext(
@@ -206,13 +207,11 @@ async def _emit_action_node_error(err_msg: str, llm_ctx) -> None:
             ticket_id=llm_ctx.ticket_id,
             agent_type=llm_ctx.agent_type,
         ))
-    except Exception:
-        pass
 
 
 async def _emit_action_node_done(key: str, elapsed_ms: float, llm_ctx) -> None:
     """ActionNode LLM 調用完成 → emit SESSION_END Hook（寫 tool_audit_log）"""
-    try:
+    with best_effort("action node SESSION_END hook"):
         from hooks.registry import hook_registry
         from hooks.types import HookEvent, ToolHookContext
         await hook_registry.emit(ToolHookContext(
@@ -231,8 +230,6 @@ async def _emit_action_node_done(key: str, elapsed_ms: float, llm_ctx) -> None:
             ticket_id=llm_ctx.ticket_id,
             agent_type=llm_ctx.agent_type,
         ))
-    except Exception:
-        pass
 
 
 def _build_vision_content(text: str, images: List[str]) -> List[dict]:

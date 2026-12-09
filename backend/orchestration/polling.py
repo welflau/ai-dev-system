@@ -20,14 +20,20 @@
 - 状态都放在 `orch` 上，这个模块自己不存状态。
 - 函数内的延迟导入保持原样，测试的打桩打在这些源模块上。
 """
+from repositories import requirements as requirements_repo
+from repositories import ticket_logs as ticket_logs_repo
+from repositories import tickets as tickets_repo
 import asyncio
-import json
 import logging
 from typing import Optional
 
-from events import event_manager
+from repositories import projects as project_repo
+from repositories.ticket_state import transition
+from orchestration.poll_recovery import recover
+from sop.loader import compose_sop
+from sop.status_repair import next_status_if_outside_sop
 from models import TicketStatus
-from utils import generate_id, now_iso
+from utils import now_iso
 
 logger = logging.getLogger("orchestrator")
 
@@ -81,9 +87,7 @@ async def ticket_heartbeat(orch, db, ticket_id: str, interval: float = 20.0):
     while True:
         await asyncio.sleep(interval)
         try:
-            await db.update(
-                "tickets", {"updated_at": now_iso()}, "id = ?", (ticket_id,),
-            )
+            await tickets_repo.touch(db, now_iso(), ticket_id=ticket_id)
         except Exception:
             pass
 
@@ -173,14 +177,7 @@ async def repair_status_outside_sop(
     """status 不在当前项目 SOP 里时（视频工单被 unblock 到 architecture_done），
     回退到第一条可派单 trigger，避免看板永久停在「审核中」。"""
     try:
-        from sop.loader import compose_sop
-        from sop.status_repair import next_status_if_outside_sop
-        row = await db.fetch_one(
-            "SELECT traits FROM projects WHERE id = ?", (project_id,),
-        )
-        traits = json.loads((row or {}).get("traits") or "[]")
-        if not isinstance(traits, list):
-            traits = []
+        traits = await project_repo.get_traits(db, project_id)
         stages = compose_sop(
             traits=traits, ticket_type=ticket.get("type"),
         ).get("stages", [])
@@ -188,17 +185,10 @@ async def repair_status_outside_sop(
         if not new_status:
             return None
         ticket_id = ticket["id"]
-        await db.update("tickets", {
-            "status": new_status, "updated_at": now_iso(),
-        }, "id = ?", (ticket_id,))
-        await orch._log(
-            project_id, ticket.get("requirement_id"), ticket_id, "Orchestrator",
-            "sop_repair", current_status, new_status,
-            f"工单状态「{current_status}」不在当前 SOP 中"
-            f"（对应软件阶段已被裁掉），已回退到「{new_status}」继续派单。",
-            "warning",
-            detail_data={"from": current_status, "to": new_status},
-        )
+        message = (f"工单状态「{current_status}」不在当前 SOP 中"
+                   f"（对应软件阶段已被裁掉），已回退到「{new_status}」继续派单。")
+        if not await recover(db, ticket, new_status, "sop_repair", message, {"from": current_status, "to": new_status}):
+            return None
         logger.info(
             "🔧 SOP 状态修复: %s %s → %s", ticket_id, current_status, new_status,
         )
@@ -227,21 +217,9 @@ async def zombie_rewind_status(orch, db, ticket_id: str, status: str) -> Optiona
     MAX_ZOMBIE_REWIND = 3
     rewind_cnt = 0
     try:
-        reset_row = await db.fetch_one(
-            """SELECT created_at FROM ticket_logs
-                   WHERE ticket_id = ? AND action IN ('unblock', 'reject_reset')
-                   ORDER BY created_at DESC LIMIT 1""",
-            (ticket_id,),
-        )
+        reset_row = await ticket_logs_repo.latest_retry_reset(db, ticket_id)
         since = (reset_row or {}).get("created_at")
-        sql = """SELECT COUNT(*) AS c FROM ticket_logs
-                     WHERE ticket_id = ? AND action = 'zombie_reset' AND from_status = ?"""
-        params: list = [ticket_id, status]
-        if since:
-            sql += " AND created_at > ?"
-            params.append(since)
-        row = await db.fetch_one(sql, tuple(params))
-        rewind_cnt = (row or {}).get("c", 0) or 0
+        rewind_cnt = await ticket_logs_repo.count_zombie_resets(db, ticket_id, status, since)
     except Exception as e:
         logger.debug("zombie_reset 计数失败: %s", e)
     if rewind_cnt >= MAX_ZOMBIE_REWIND:
@@ -253,12 +231,7 @@ async def zombie_rewind_status(orch, db, ticket_id: str, status: str) -> Optiona
 
     # 1. 最近一条把工单推进到本状态的 assign 日志
     try:
-        row = await db.fetch_one(
-            """SELECT from_status FROM ticket_logs
-                   WHERE ticket_id = ? AND action = 'assign' AND to_status = ?
-                   ORDER BY created_at DESC LIMIT 1""",
-            (ticket_id, status),
-        )
+        row = await ticket_logs_repo.last_assignment_source(db, ticket_id, status)
         prev = (row or {}).get("from_status")
         if prev and prev != status:
             return prev
@@ -267,9 +240,7 @@ async def zombie_rewind_status(orch, db, ticket_id: str, status: str) -> Optiona
 
     # 2. 从 SOP 反查：哪个 stage 的 success_status 是本状态 → 退回它的 trigger_on
     try:
-        ticket = await db.fetch_one(
-            "SELECT project_id, type FROM tickets WHERE id = ?", (ticket_id,)
-        )
+        ticket = await tickets_repo.project_and_type(db, ticket_id)
         rules = await orch._get_rules_for_project(
             (ticket or {}).get("project_id") or "", ticket_type=(ticket or {}).get("type"),
         )
@@ -284,9 +255,7 @@ async def zombie_rewind_status(orch, db, ticket_id: str, status: str) -> Optiona
 
 async def resume_stuck_analyses(orch, db):
     """status=analyzing 但本进程没在跑 → 上次进程死了，重新拆单。"""
-    rows = await db.fetch_all(
-        "SELECT id, project_id, title FROM requirements WHERE status = 'analyzing'"
-    )
+    rows = await requirements_repo.analyzing(db)
     for row in rows or []:
         rid = row["id"]
         if rid in orch._analyzing_reqs:
@@ -306,36 +275,12 @@ async def resume_stuck_analyses(orch, db):
 
 async def resume_parent_ticket(orch, db, parent_ticket_id: str, project_id: str, parent_row: dict):
     """恢复父 Ticket：从 waiting_subtasks 恢复到 PENDING，让轮询器正常拾取"""
-    now = now_iso()
-    requirement_id = parent_row.get("requirement_id")
-
-    await db.update("tickets", {
-        "status":     TicketStatus.PENDING.value,
-        "updated_at": now,
-    }, "id = ?", (parent_ticket_id,))
-
-    await db.insert("ticket_logs", {
-        "id":             generate_id("LOG"),
-        "ticket_id":      parent_ticket_id,
-        "project_id":     project_id,
-        "requirement_id": requirement_id,
-        "agent_type":     "Orchestrator",
-        "action":         "subtasks_complete",
-        "from_status":    "waiting_subtasks",
-        "to_status":      TicketStatus.PENDING.value,
-        "detail":         json.dumps({"message": "所有子任务完成，父任务恢复执行"}, ensure_ascii=False),
-        "level":          "info",
-        "created_at":     now,
-    })
-
-    try:
-        await event_manager.publish_to_project(project_id, "ticket_status_changed", {
-            "ticket_id": parent_ticket_id,
-            "from":      "waiting_subtasks",
-            "to":        TicketStatus.PENDING.value,
-        })
-    except Exception:
-        pass
+    await transition(
+        db, project_id=project_id, ticket_id=parent_ticket_id,
+        expected="waiting_subtasks", target=TicketStatus.PENDING.value,
+        action="subtasks_complete", agent="Orchestrator",
+        detail={"message": "所有子任务完成，父任务恢复执行"},
+    )
 
 
 async def poll_process(orch, project_id: str, ticket_id: str, is_subtask: bool = False):

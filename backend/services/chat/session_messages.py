@@ -1,4 +1,6 @@
 """转换会话消息的存储格式；只有项目会话会回填历史工单卡。"""
+from repositories import chat_cards as chat_cards_repo
+from repositories import chat_history as chat_history_repo
 import json
 import logging
 
@@ -10,12 +12,7 @@ logger = logging.getLogger("chat")
 
 
 async def fetch_project_messages(project_id: str, session_id: str, limit: int):
-    rows = await db.fetch_all(
-        """SELECT * FROM chat_messages
-           WHERE project_id = ? AND session_id = ?
-           ORDER BY created_at ASC, id ASC LIMIT ?""",
-        (project_id, session_id, limit),
-    )
+    rows = await chat_history_repo.project_messages(db, project_id, session_id, limit)
     messages = []
     for row in rows:
         msg = decode_message(row)
@@ -25,12 +22,7 @@ async def fetch_project_messages(project_id: str, session_id: str, limit: int):
 
 
 async def fetch_global_messages(session_id: str, limit: int):
-    rows = await db.fetch_all(
-        """SELECT * FROM chat_messages
-           WHERE session_id = ? AND project_id = '__global__'
-           ORDER BY created_at ASC LIMIT ?""",
-        (session_id, limit),
-    )
+    rows = await chat_history_repo.global_messages(db, session_id, limit)
     return [decode_message(row) for row in rows]
 
 
@@ -50,19 +42,11 @@ async def _heal_pending_direct_ticket_card(project_id: str, msg: dict) -> None:
         title = (ad.get("title") or "").strip()
         if not title:
             return
-        ticket = await db.fetch_one(
-            """SELECT id, title, created_at FROM tickets
-               WHERE project_id = ? AND title = ? AND status != 'cancelled'
-               ORDER BY created_at DESC LIMIT 1""",
-            (project_id, title),
-        )
+        ticket = await chat_cards_repo.recent_ticket_named(db, project_id, title)
         if not ticket:
             return
         ar = {"ticket_id": ticket["id"], "title": title, "at": ticket.get("created_at") or now_iso()}
-        await db.execute(
-            "UPDATE chat_messages SET action_state='executed', action_result=? WHERE id=?",
-            (json.dumps(ar, ensure_ascii=False), msg["id"]),
-        )
+        await chat_cards_repo.mark_executed(db, json.dumps(ar, ensure_ascii=False), msg["id"])
         msg["action_state"] = "executed"
         msg["action_result"] = ar
         logger.info("heal confirm_direct_ticket: msg=%s → ticket=%s", msg["id"][:12], ticket["id"][:12])

@@ -5,10 +5,15 @@ PreCommit: 提交前完整 bug pattern 扫描
 """
 from __future__ import annotations
 
+import database
+import json as _json
+from runtime_facade import default_model_client
+from skills.frontmatter import _parse_frontmatter
 import logging
 from pathlib import Path
 from typing import Optional
 
+from repositories import projects as project_repo
 from .scene import AICRScene, AICRResult, AICRIssue
 
 logger = logging.getLogger("aicr")
@@ -66,7 +71,6 @@ class AICREngine:
         path = _RULES_DIR / filename
         if not path.exists():
             return ""
-        from skills.loader import _parse_frontmatter
         text = path.read_text(encoding="utf-8")
         _, body = _parse_frontmatter(text)
         return body.strip()
@@ -113,9 +117,7 @@ class AICREngine:
         if not project_id:
             return ""
         try:
-            from database import db
-            row = await db.fetch_one("SELECT git_repo_path FROM projects WHERE id = ?", (project_id,))
-            repo_path = row.get("git_repo_path", "") if row else ""
+            repo_path = await project_repo.get_repo_path(database.db, project_id, missing="")
             if not repo_path:
                 return ""
             from skills import skill_loader
@@ -126,8 +128,7 @@ class AICREngine:
 
     async def _call_llm(self, scene: AICRScene, system: str, user_msg: str) -> AICRResult:
         try:
-            from llm_client import llm_client
-            import json as _json
+            llm_client = default_model_client()
 
             messages = [
                 {"role": "user", "content": user_msg},

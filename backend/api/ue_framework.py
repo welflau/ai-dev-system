@@ -8,13 +8,25 @@ UE 框架生成 API（v0.18 Phase A.6）
 """
 from __future__ import annotations
 
+from optional_effects import best_effort
+from services import ue_project_runs
+import events
+import git_manager
+import utils
+from pathlib import Path as _P
+import asyncio
+import re
+import subprocess as _sp
+from runtime_facade import ci_strategies
 import logging
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from runtime_facade import actions_ue_editor_control
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
+from repositories import projects as project_repo
 from database import db
 
 logger = logging.getLogger("api.ue_framework")
@@ -86,111 +98,18 @@ async def instantiate(project_id: str, req: InstantiateRequest):
     同步执行（1-5s），期间通过 SSE 事件 ue_instantiate_log 推每个里程碑 log 到前端日志面板。
     返回最终结果 data（含 files_created / uproject_path / git_commit）给卡片替换 DOM 用。
     """
-    from events import event_manager
 
-    proj = await db.fetch_one("SELECT id, name FROM projects WHERE id = ?", (project_id,))
+    proj = await project_repo.identity_and_name(db, project_id)
     if not proj:
         raise HTTPException(404, "项目不存在")
 
     # 用项目的 git_repo_path（custom path 或 PROJECTS_DIR/{pid}）
-    from git_manager import git_manager
-    repo_path = git_manager._repo_path(project_id)
+    repo_path = git_manager.git_manager._repo_path(project_id)
     if not repo_path:
         raise HTTPException(500, "无法确定项目仓库路径")
     target_dir = str(repo_path)
 
-    async def _push_log(line: str):
-        try:
-            await event_manager.publish_to_project(
-                project_id, "ue_instantiate_log", {"line": line}
-            )
-        except Exception:
-            pass
-
-    # 启动事件
-    try:
-        await event_manager.publish_to_project(
-            project_id, "ue_instantiate_started",
-            {
-                "template": req.template_name,
-                "project_name": req.project_name,
-                "engine_path": req.engine_path,
-                "target_dir": target_dir,
-            },
-        )
-    except Exception:
-        pass
-
-    await _push_log(f"[api] POST /instantiate template={req.template_name} project={req.project_name}")
-
-    # 执行 Action（带 log_callback）
-    from plugins.registry import require_action
-    action = require_action("instantiate_ue_template")
-    context = {
-        "engine_path": req.engine_path,
-        "template_name": req.template_name,
-        "target_dir": target_dir,
-        "project_name": req.project_name,
-        "allow_overwrite": req.allow_overwrite,
-        "copy_content_assets": req.copy_content_assets,
-        "install_ucp": req.install_ucp,
-        "log_callback": _push_log,
-    }
-    result = await action.run(context)
-    if not result.success:
-        data = result.data or {}
-        await _push_log(f"[error] {result.error or data.get('message') or '实例化失败'}")
-        raise HTTPException(400, result.error or data.get("message") or "实例化失败")
-
-    # Git commit 落地（每步都推 log）
-    git_commit: Optional[str] = None
-    if git_manager.repo_exists(project_id):
-        try:
-            msg = req.commit_message or f"feat: 基于 {req.template_name} 生成 UE 项目框架"
-            await _push_log(f"[git] cwd={target_dir}")
-            await _push_log(f"[git] git add -A")
-            await git_manager._run_git(target_dir, "add", "-A")
-            await _push_log(f"[git] git commit -m \"{msg}\" --allow-empty")
-            rc, out, err = await git_manager._run_git(
-                target_dir, "commit", "-m", msg, "--allow-empty",
-            )
-            if rc == 0:
-                rc2, out2, _ = await git_manager._run_git(
-                    target_dir, "rev-parse", "HEAD",
-                )
-                if rc2 == 0:
-                    git_commit = (out2 or "").strip()[:12]
-                    await _push_log(f"[git] commit: {git_commit}")
-            else:
-                await _push_log(f"[git] commit rc={rc} err={(err or '').strip()[:200]}")
-        except Exception as e:
-            logger.warning("git commit 落地失败（非致命）: %s", e)
-            await _push_log(f"[git] 异常（非致命）: {e}")
-
-    # 完成事件（原有）
-    try:
-        await event_manager.publish_to_project(
-            project_id,
-            "ue_framework_instantiated",
-            {
-                "template": req.template_name,
-                "project_name": req.project_name,
-                "files_created": result.data.get("files_created"),
-                "uproject_path": result.data.get("uproject_path"),
-                "git_commit": git_commit,
-            },
-        )
-    except Exception:
-        pass
-
-    await _push_log(
-        f"[done] 实例化完成 · {result.data.get('files_created')} 文件 · commit={git_commit or '(无)'}"
-    )
-
-    return {
-        **result.data,
-        "git_commit": git_commit,
-    }
+    return await ue_project_runs.instantiate(project_id, req, target_dir, git_manager.git_manager)
 
 
 @router.post("/baseline-compile")
@@ -202,13 +121,11 @@ async def baseline_compile(project_id: str, req: BaselineCompileRequest):
       - 在「最近构建」留一条 ci_builds 记录（可看详情/日志）
       - 通过 SSE 实时推日志
     """
-    from ci.loader import ci_loader
 
-    project = await db.fetch_one("SELECT id FROM projects WHERE id = ?", (project_id,))
-    if not project:
+    if not await project_repo.project_exists(db, project_id):
         raise HTTPException(404, "项目不存在")
 
-    strategy = await ci_loader.pick_for_project(project_id)
+    strategy = await ci_strategies().pick_for_project(project_id)
     valid_ids = {bt.id for bt in strategy.build_types()}
     if "ubt_compile" not in valid_ids:
         raise HTTPException(400, f"策略 {strategy.name} 不支持 ubt_compile")
@@ -238,78 +155,8 @@ async def run_playtest(project_id: str, req: PlaytestRequest):
       - ue_playtest_log     每行 Editor 输出（流式）
       - ue_playtest_result  最终结果（含 tests / summary / screenshots）
     """
-    import asyncio
-    from events import event_manager
 
-    async def _log_cb(line: str):
-        try:
-            await event_manager.publish_to_project(
-                project_id, "ue_playtest_log", {"line": line},
-            )
-        except Exception:
-            pass
-
-    async def _run_bg():
-        from plugins.registry import require_action
-        action = require_action("ue_playtest")
-        context: Dict[str, Any] = {
-            "project_id": project_id,
-            "timeout_seconds": req.timeout_seconds,
-            "log_callback": _log_cb,
-        }
-        if req.engine_path:
-            context["engine_path"] = req.engine_path
-        if req.test_filter:
-            context["test_filter"] = req.test_filter
-        if req.test_names:
-            context["test_names"] = req.test_names
-
-        try:
-            await event_manager.publish_to_project(
-                project_id, "ue_playtest_started",
-                {"test_filter": req.test_filter or "Project.",
-                 "test_names": req.test_names},
-            )
-        except Exception:
-            pass
-
-        try:
-            result = await action.run(context)
-            data = result.data or {}
-            cmd_str = data.get("command")
-            if cmd_str:
-                await _log_cb(f"[playtest] cmd: {cmd_str}")
-                await _log_cb(
-                    f"[playtest] exit={data.get('exit_code')} "
-                    f"duration={data.get('duration_ms', 0)}ms"
-                )
-        except Exception as e:
-            logger.exception("run-playtest 后台异常")
-            data = {
-                "status": "error",
-                "message": f"Action 异常: {e}",
-                "tests": [],
-                "summary": {"total": 0, "passed": 0, "failed": 0, "skipped": 0},
-            }
-
-        try:
-            await event_manager.publish_to_project(
-                project_id, "ue_playtest_result",
-                {
-                    "status": data.get("status"),
-                    "exit_code": data.get("exit_code"),
-                    "duration_ms": data.get("duration_ms"),
-                    "summary": data.get("summary"),
-                    "tests": (data.get("tests") or [])[:20],
-                    "screenshots": (data.get("screenshots") or [])[:10],
-                    "message": data.get("message"),
-                    "command": data.get("command"),
-                },
-            )
-        except Exception:
-            pass
-
-    asyncio.create_task(_run_bg())
+    asyncio.create_task(ue_project_runs.playtest(project_id, req))
     return {"status": "started", "message": "Playtest 已在后台启动，请看实时日志"}
 
 
@@ -318,9 +165,8 @@ async def run_playtest(project_id: str, req: PlaytestRequest):
 @router.get("/editor-status")
 async def get_editor_status(project_id: str):
     """探测 UE Editor 是否运行 + UCP 插件是否可达（9876 端口）"""
-    from actions.ue_editor_control import probe_ucp
     host, port = "127.0.0.1", 9876
-    connected = await probe_ucp(host, port, timeout=2.0)
+    connected = await actions_ue_editor_control().probe_ucp(host, port, timeout=2.0)
     return {
         "connected": connected,
         "host": host,
@@ -337,8 +183,7 @@ async def get_editor_status(project_id: str):
 async def editor_control(project_id: str, body: Dict[str, Any]):
     """直接调用 UCP 操作（调试 / ChatAssistant 工具调用入口）"""
     from plugins.registry import require_action
-    project = await db.fetch_one("SELECT id FROM projects WHERE id = ?", (project_id,))
-    if not project:
+    if not await project_repo.project_exists(db, project_id):
         raise HTTPException(404, "项目不存在")
     ctx = {"project_id": project_id, **body}
     result = await require_action("ue_editor_control").run(ctx)
@@ -348,81 +193,17 @@ async def editor_control(project_id: str, body: Dict[str, Any]):
 @router.post("/editor-launch")
 async def editor_launch(project_id: str):
     """启动 UE Editor（后台进程，不阻塞）+ SSE 推启动进度"""
-    import asyncio, subprocess as _sp
-    from engines.ue_resolver import resolve_project_engine
-    from git_manager import git_manager
-    from events import event_manager
-    from utils import now_iso
-
-    project = await db.fetch_one("SELECT id, ue_engine_path FROM projects WHERE id = ?", (project_id,))
+    project = await project_repo.engine_location(db, project_id)
     if not project:
         raise HTTPException(404, "项目不存在")
 
     # 找 .uproject 路径
-    repo_path = git_manager._repo_path(project_id)
-    uproject = None
-    if repo_path:
-        from pathlib import Path as _P
-        found = sorted(_P(repo_path).glob("*.uproject"))
-        if found:
-            uproject = str(found[0])
-    if not uproject:
-        raise HTTPException(400, "找不到 .uproject 文件，请先生成 UE 框架")
-
-    # 解析引擎
-    engine_info = resolve_project_engine(uproject)
-    if not engine_info or not engine_info.path:
-        raise HTTPException(400, "找不到 UE 引擎，请在项目设置里配置 ue_engine_path")
-
-    from pathlib import Path as _P
-    editor_exe = _P(engine_info.path) / "Engine" / "Binaries" / "Win64" / "UnrealEditor.exe"
-    if not editor_exe.is_file():
-        raise HTTPException(400, f"找不到 UnrealEditor.exe: {editor_exe}")
-
-    async def _push_log(msg: str):
-        try:
-            await event_manager.publish_to_project(project_id, "log_added", {
-                "id": f"ue-editor-{now_iso()}",
-                "agent_type": "UE-Editor",
-                "action": "editor_launch",
-                "level": "info",
-                "detail": msg,
-                "created_at": now_iso(),
-            })
-        except Exception:
-            pass
-
-    # 后台启动，不等待返回（Editor 是长驻进程）
-    try:
-        proc = _sp.Popen(
-            [str(editor_exe), uproject],
-            creationflags=_sp.CREATE_NEW_PROCESS_GROUP if hasattr(_sp, 'CREATE_NEW_PROCESS_GROUP') else 0,
-        )
-    except Exception as e:
-        raise HTTPException(500, f"启动 Editor 失败: {e}")
-
-    await _push_log(f"[editor] 正在启动 UE Editor: {editor_exe.name} {_P(uproject).name}")
-    await _push_log(f"[editor] 引擎版本: UE {engine_info.version} [{engine_info.type}]")
-    await _push_log("[editor] 首次加载约 30-120 秒（shader 编译），请耐心等待…")
-
-    # 后台轮询 UCP，传入进程句柄和 log 路径用于崩溃检测
-    log_path = str(_P(uproject).parent / "Saved" / "Logs" / f"{_P(uproject).stem}.log")
-    asyncio.create_task(_poll_ucp_ready(project_id, _push_log, proc, log_path))
-
-    return {
-        "status": "launching",
-        "uproject": uproject,
-        "engine": engine_info.path,
-        "hint": "UE Editor 正在启动，首次加载约 30-120 秒，日志面板会实时更新状态",
-    }
+    repo_path = git_manager.git_manager._repo_path(project_id)
+    return await ue_project_runs.launch_editor(project_id, repo_path, _poll_ucp_ready)
 
 
 async def _poll_ucp_ready(project_id: str, push_log, proc=None, log_path: str = ""):
     """后台轮询 UCP 9876 端口；进程早退时自动读 UE log 解析错误原因"""
-    import asyncio
-    from actions.ue_editor_control import probe_ucp
-    from events import event_manager
-    from pathlib import Path as _P
 
     # 已知错误模式 → 友好提示
     _ERROR_HINTS = [
@@ -440,7 +221,6 @@ async def _poll_ucp_ready(project_id: str, push_log, proc=None, log_path: str = 
 
     def _parse_ue_log(log_file: str) -> list:
         """读取 UE log 文件，提取 Error/Warning 关键行"""
-        import re
         errors = []
         try:
             p = _P(log_file)
@@ -453,7 +233,7 @@ async def _poll_ucp_ready(project_id: str, push_log, proc=None, log_path: str = 
                     clean = line.strip()
                     if clean and len(clean) < 300:
                         errors.append(clean)
-        except Exception:
+        except (OSError, UnicodeError):
             pass
         return errors[:10]
 
@@ -463,15 +243,13 @@ async def _poll_ucp_ready(project_id: str, push_log, proc=None, log_path: str = 
         await asyncio.sleep(5)
 
         # 检测 UCP 是否已就绪
-        if await probe_ucp(timeout=2.0):
+        if await actions_ue_editor_control().probe_ucp(timeout=2.0):
             await push_log("✅ [editor] UE Editor 已就绪！UCP 插件已连接（9876），编辑态 AI 控制可用")
-            try:
-                await event_manager.publish_to_project(project_id, "ue_editor_connected", {
+            with best_effort("ue_editor_connected: ready"):
+                await events.event_manager.publish_to_project(project_id, "ue_editor_connected", {
                     "connected": True,
                     "hint": "UE Editor 已就绪，UCP 编辑态控制可用",
                 })
-            except Exception:
-                pass
             return
 
         # 检测进程是否已提前退出（崩溃/报错）
@@ -487,7 +265,6 @@ async def _poll_ucp_ready(project_id: str, push_log, proc=None, log_path: str = 
                     await push_log(f"  ▷ {err}")
 
                 # 匹配已知错误给出友好提示
-                import re
                 all_text = " ".join(errors).lower()
                 for pattern, hint in _ERROR_HINTS:
                     if re.search(pattern, all_text, re.IGNORECASE):
@@ -496,13 +273,11 @@ async def _poll_ucp_ready(project_id: str, push_log, proc=None, log_path: str = 
             else:
                 await push_log(f"[editor] 未找到 UE log 文件（路径: {log_path}），请手动检查错误")
 
-            try:
-                await event_manager.publish_to_project(project_id, "ue_editor_connected", {
+            with best_effort("ue_editor_connected: exited"):
+                await events.event_manager.publish_to_project(project_id, "ue_editor_connected", {
                     "connected": False,
                     "hint": "Editor 已退出，请查看实时日志了解错误原因",
                 })
-            except Exception:
-                pass
             return
 
         if i % 3 == 2:  # 每 15 秒报一次进度

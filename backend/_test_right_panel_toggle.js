@@ -10,9 +10,9 @@ const path = require('path');
 
 const ROOT = path.join(__dirname, '..');
 const norm = s => s.replace(/\r\n/g, '\n');
-const app = norm(fs.readFileSync(path.join(ROOT, 'frontend/app.js'), 'utf8'));
+const app = norm(require('../scripts/frontend/sources.cjs').readModuleSource());
 const html = norm(fs.readFileSync(path.join(ROOT, 'frontend/index.html'), 'utf8'));
-const css = norm(fs.readFileSync(path.join(ROOT, 'frontend/styles.css'), 'utf8'));
+const css = norm(require('../scripts/frontend/sources.cjs').readStyleSource());
 
 let pass = 0, fail = 0;
 function check(name, cond, detail = '') {
@@ -24,7 +24,8 @@ function check(name, cond, detail = '') {
 const tabbar = html.slice(html.indexOf('id="mainWsTabBar"'), html.indexOf('id="mainWsHost"'));
 check('开关在主舞台标题栏里（面板关了也还在）', /id="mainWsRightToggle"/.test(tabbar));
 check('标题栏的开关调 adsShell.toggleRight()',
-    /id="mainWsRightToggle"[\s\S]{0,200}onclick="adsShell\.toggleRight\(\)"/.test(html));
+    /id="mainWsRightToggle"[^>]*data-ui-local="toggleRight"/.test(html)
+    && /toggleRight: \(\) => adsShell\.toggleRight\(\)/.test(app));
 // 图标要是 Cursor 那种"右半边实心的面板方框"，不是 ✕
 check('用的是面板方框图标而不是文字符号',
     /id="mainWsRightToggle"[\s\S]{0,400}<svg[\s\S]{0,400}<rect/.test(html));
@@ -35,7 +36,7 @@ check('图标右半边实心（表示右侧面板那一侧）',
 const rwToolbar = html.slice(html.indexOf('id="rwToolbar"'), html.indexOf('id="rwBody"'));
 check('面板工具栏里也有一个开关', /id="rwToggleBtn"/.test(rwToolbar));
 check('面板里的开关走同一个 toggleRight',
-    /id="rwToggleBtn"[\s\S]{0,200}onclick="adsShell\.toggleRight\(\)"/.test(html));
+    /id="rwToggleBtn"[^>]*data-ui-local="toggleRight"/.test(html));
 // 老的 ✕ 只会关不会开，必须没了
 check('旧的 rwCloseBtn（✕）已移除', !/rwCloseBtn/.test(html) && !/rwCloseBtn/.test(app));
 check('工具栏里不再有裸的 ✕ 按钮', !/>✕<\/button>/.test(rwToolbar));
@@ -111,7 +112,7 @@ check('toggleChatPanel 仍有其他调用方',
 // 但用户看到的应该是同一个按钮在同一个位置
 const topbar = html.slice(html.indexOf('<div class="top-bar-right">'), html.indexOf('</header>'));
 check('顶栏有 AI 面板开关', /id="topbarChatToggle"/.test(topbar));
-check('顶栏开关调 toggleChatPanel', /id="topbarChatToggle"[\s\S]{0,200}onclick="toggleChatPanel\(\)"/.test(topbar));
+check('顶栏开关调 toggleChatPanel', /id="topbarChatToggle"[^>]*data-ui-action="toggleChatPanel"/.test(topbar));
 check('顶栏开关和项目内那个用同一个 class',
     /class="[^"]*ws-right-toggle[^"]*" id="topbarChatToggle"/.test(topbar));
 check('顶栏开关用同一个面板方框 SVG（不是 emoji）',

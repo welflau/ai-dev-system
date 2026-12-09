@@ -30,6 +30,7 @@ from .base import (
     ExternalSessionDetail,
     ExternalSessionSummary,
     contains_query,
+    iter_records,
     match_snippet,
 )
 from .cursor import _ms_to_iso, _norm, _path_matches_any
@@ -80,15 +81,8 @@ def _load_titles(user_dir: Path) -> dict:
     if not hist.is_file():
         return titles
     try:
-        with hist.open("r", encoding="utf-8") as f:
-            for line in f:
-                line = line.strip()
-                if not line:
-                    continue
-                try:
-                    e = json.loads(line)
-                except Exception:
-                    continue
+        with hist.open("rb") as f:
+            for e in iter_records(f):
                 sid = e.get("sessionId")
                 d = (e.get("display") or "").strip()
                 if sid and d:
@@ -116,7 +110,7 @@ def _assistant_search_text(e: dict) -> str:
             elif inp is not None:
                 try:
                     parts.append(json.dumps(inp, ensure_ascii=False))
-                except Exception:
+                except (ValueError, TypeError, RecursionError):
                     pass
         elif bt == "tool_result":
             content = b.get("content")
@@ -136,15 +130,8 @@ def _scan_session(path: Path, norm_roots: List[str], query: str = "") -> Optiona
     snippet = ""
     q = (query or "").strip()
     try:
-        with path.open("r", encoding="utf-8") as f:
-            for line in f:
-                line = line.strip()
-                if not line:
-                    continue
-                try:
-                    e = json.loads(line)
-                except Exception:
-                    continue
+        with path.open("rb") as f:
+            for e in iter_records(f):
                 if cwd is None:
                     c = e.get("cwd")
                     if c:
@@ -211,15 +198,18 @@ class ClaudeProvider:
             return False
         return (self.user_dir / "projects").is_dir()
 
-    def _find_session_file(self, session_id: str) -> Optional[Path]:
+    def _find_session_file(self, session_id: str, candidate_roots=None) -> Optional[Path]:
         name = Path(session_id).name
-        if not name:
+        if not name or name != session_id or any(c in name for c in "*?[]"):
             return None
         projects = self.user_dir / "projects"
         if not projects.is_dir():
             return None
         hits = list(projects.glob(f"*/{name}.jsonl"))
-        return hits[0] if hits else None
+        if candidate_roots is None:
+            return hits[0] if hits else None
+        roots = [_norm(root) for root in candidate_roots if root]
+        return next((path for path in hits if roots and _scan_session(path, roots, query="")), None)
 
     def list_sessions(self, candidate_roots: List[str], query: str = "") -> List[ExternalSessionSummary]:
         if not self.available:
@@ -264,10 +254,10 @@ class ClaudeProvider:
         sessions.sort(key=lambda s: s.updated_at or "", reverse=True)
         return sessions
 
-    def get_session(self, session_id: str) -> Optional[ExternalSessionDetail]:
+    def get_session(self, session_id: str, candidate_roots: Optional[List[str]] = None) -> Optional[ExternalSessionDetail]:
         if not self.available:
             return None
-        path = self._find_session_file(session_id)
+        path = self._find_session_file(session_id, candidate_roots)
         if not path:
             return None
 
@@ -285,15 +275,8 @@ class ClaudeProvider:
             return _to_iso(e.get("timestamp")) or None
 
         try:
-            with path.open("r", encoding="utf-8") as f:
-                for line in f:
-                    line = line.strip()
-                    if not line:
-                        continue
-                    try:
-                        e = json.loads(line)
-                    except Exception:
-                        continue
+            with path.open("rb") as f:
+                for e in iter_records(f):
                     t = e.get("type")
 
                     if not cwd and e.get("cwd"):

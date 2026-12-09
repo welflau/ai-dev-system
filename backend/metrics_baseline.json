@@ -1,0 +1,14 @@
+{
+  "api_db_calls": 0,
+  "delayed_imports_per_10000": 1331,
+  "direction_violations": 0,
+  "dynamic_ticket_updates": 0,
+  "empty_broad_handlers": 92,
+  "functions_over_200": 0,
+  "inline_onclick": 0,
+  "literal_ticket_status_updates": 1,
+  "max_function_lines": 150,
+  "max_js_lines": 2165,
+  "max_python_lines": 1473,
+  "unclassified_modules": 0
+}

@@ -23,10 +23,15 @@
 - 状态都放在 `orch` 上，这个模块自己不存状态。
 - 函数内的延迟导入保持原样，测试的打桩打在这些源模块上。
 """
+from repositories import ticket_comments as ticket_comments_repo
+from repositories import ticket_logs as ticket_logs_repo
 import json
 import logging
 from typing import Optional
 
+from repositories import ticket_replacement
+from repositories import tickets as ticket_repo
+from repositories import projects as project_repo
 from utils import now_iso
 
 logger = logging.getLogger("orchestrator")
@@ -46,7 +51,7 @@ async def reply_to_comment(
     无变更 → 原有 LLM 回复路径。
     """
     try:
-        ticket = await db.fetch_one("SELECT * FROM tickets WHERE id = ?", (ticket_id,))
+        ticket = await ticket_repo.get_by_id(db, ticket_id)
         if not ticket:
             return
 
@@ -58,11 +63,7 @@ async def reply_to_comment(
             return  # 已由变更 Flow 处理，不走普通回复
 
         # 读取完整评论历史（正序）
-        history = await db.fetch_all(
-            "SELECT author, author_type, content FROM ticket_comments "
-            "WHERE ticket_id = ? ORDER BY created_at ASC",
-            (ticket_id,),
-        )
+        history = await ticket_comments_repo.discussion_history(db, ticket_id)
 
         # 选择回复的 Agent：优先用当前负责的 Agent，否则用 ChatAssistant
         agent_name = ticket.get("assigned_agent") or "ChatAssistant"
@@ -92,7 +93,7 @@ async def reply_to_comment(
                 if val:
                     result_brief = str(val)[:200]
                     break
-        except Exception:
+        except (TypeError, ValueError, AttributeError):
             pass
 
         # 若用户是在某条具体日志（或挂在该日志下的评论串）上追问，向上追溯绑定的 log 详情注入 prompt
@@ -103,10 +104,7 @@ async def reply_to_comment(
             for _ in range(6):
                 if not cur_cid:
                     break
-                crow = await db.fetch_one(
-                    "SELECT reply_to_log_id, reply_to_comment_id FROM ticket_comments WHERE id = ?",
-                    (cur_cid,),
-                )
+                crow = await ticket_comments_repo.reply_targets(db, cur_cid)
                 if not crow:
                     break
                 if crow.get("reply_to_log_id"):
@@ -115,14 +113,9 @@ async def reply_to_comment(
                 cur_cid = crow.get("reply_to_comment_id")
             log_row = None
             if bound_log_id:
-                log_row = await db.fetch_one(
-                    "SELECT action, detail FROM ticket_logs WHERE id = ?", (bound_log_id,)
-                )
+                log_row = await ticket_logs_repo.action_detail(db, bound_log_id)
             if not log_row:
-                log_row = await db.fetch_one(
-                    "SELECT action, detail FROM ticket_logs WHERE ticket_id = ? AND action = 'reject' ORDER BY created_at DESC LIMIT 1",
-                    (ticket_id,),
-                )
+                log_row = await ticket_logs_repo.latest_reject_action(db, ticket_id)
             if log_row and log_row.get("detail"):
                 ld = json.loads(log_row["detail"])
                 l_parts = [f"[{log_row.get('action')}] {ld.get('message') or ''}"]
@@ -203,10 +196,7 @@ async def handle_change_impact(
         specs_content = None
         try:
             from capability_check import get_ticket_specs_path
-            repo_row = await db.fetch_one(
-                "SELECT git_repo_path FROM projects WHERE id = ?", (project_id,)
-            )
-            repo_path = (repo_row or {}).get("git_repo_path", "")
+            repo_path = await project_repo.get_repo_path(db, project_id, missing="")
             if repo_path:
                 sp = get_ticket_specs_path(repo_path, ticket_id)
                 if sp.exists():
@@ -266,11 +256,7 @@ async def tweak_flow(
     适用于 tweak 和 P2 前的 partial（specs 更新逻辑 P2 再补）。
     """
     # 1. 记录变更日志（change_count + 1）
-    await db.execute(
-        "UPDATE tickets SET change_count = COALESCE(change_count, 0) + 1, updated_at = ? "
-        "WHERE id = ?",
-        (now_iso(), ticket_id),
-    )
+    await ticket_repo.increment_change_count(db, now_iso(), ticket_id)
 
     # 2. 判断从哪个阶段重置
     #    tweak → 从 development 重置
@@ -278,7 +264,7 @@ async def tweak_flow(
     from_phase = "development"
     reason = f"{impact.type}: {impact.reason} （来自评论 {comment[:60]}）"
 
-    before = await db.fetch_one("SELECT status FROM tickets WHERE id = ?", (ticket_id,))
+    before = await ticket_repo.status_row(db, ticket_id)
     before_status = (before or {}).get("status") or ""
 
     reset_ok = await orch.reset_phases(ticket_id, project_id, from_phase, reason)
@@ -286,7 +272,7 @@ async def tweak_flow(
     if reset_ok:
         # 3. 回复用户确认。区分「真回退了」和「尚未跑到该阶段，只记指令」，
         #    否则用户看到「已重置」但工单没动会以为系统骗人。
-        after = await db.fetch_one("SELECT status FROM tickets WHERE id = ?", (ticket_id,))
+        after = await ticket_repo.status_row(db, ticket_id)
         after_status = (after or {}).get("status") or ""
         queued = ticket_id in orch._pending_restart
         if queued:
@@ -378,11 +364,7 @@ async def partial_flow(
         )
 
         # 5. 更新 change_count
-        await db.execute(
-            "UPDATE tickets SET change_count=COALESCE(change_count,0)+1, "
-            "openspec_stage='proposed', updated_at=? WHERE id=?",
-            (now_iso(), ticket_id),
-        )
+        await ticket_repo.propose_change(db, now_iso(), ticket_id)
 
         # 6. 判断是否影响架构（含"架构"关键词时从 architecture 重置）
         arch_keywords = ("架构", "数据库", "接口", "API", "数据结构", "architecture", "database", "schema")
@@ -390,9 +372,7 @@ async def partial_flow(
         from_phase = "architecture" if needs_arch else "development"
 
         reason = f"partial({ver}→{spec_mgr.current_version}): {impact.reason}"
-        before = await db.fetch_one(
-            "SELECT status FROM tickets WHERE id = ?", (ticket_id,)
-        )
+        before = await ticket_repo.status_row(db, ticket_id)
         before_status = (before or {}).get("status") or ""
         reset_ok = await orch.reset_phases(ticket_id, project_id, from_phase, reason)
 
@@ -419,9 +399,7 @@ async def partial_flow(
                 f"但阶段重置次数超限，请人工确认。"
             )
         else:
-            after = await db.fetch_one(
-                "SELECT status FROM tickets WHERE id = ?", (ticket_id,)
-            )
+            after = await ticket_repo.status_row(db, ticket_id)
             after_status = (after or {}).get("status") or ""
             if ticket_id in orch._pending_restart:
                 msg = (
@@ -464,54 +442,23 @@ async def breaking_flow(
     """
     Breaking Flow：需求根本变更，关闭当前工单，创建衍生新工单。
 
-    步骤：
-    1. 当前工单 → cancelled
-    2. 从评论提取新需求标题和描述
-    3. 创建新工单（source_ticket_id 关联原工单）
-    4. 两边都留记录
+    在事务外生成标题；核对原工单后原子提交替代关系，再告知两边的参与者。
     """
     try:
-        from utils import generate_id
-
-        # 1. 关闭当前工单
-        await db.execute(
-            "UPDATE tickets SET status='cancelled', updated_at=? WHERE id=?",
-            (now_iso(), ticket_id),
-        )
-
-        # 2. 提取新需求标题（LLM 从评论中抽取，失败用评论前30字）
         new_title = await orch._extract_title_from_comment(comment, ticket.get("title", ""))
-        new_desc = comment[:500]
-
-        # 3. 创建新工单
-        new_ticket_id = generate_id("TK")
-        requirement_id = ticket.get("requirement_id", "")
-        project_id_t = ticket.get("project_id", project_id)
-
-        await db.insert("tickets", {
-            "id": new_ticket_id,
-            "requirement_id": requirement_id,
-            "project_id": project_id_t,
-            "title": new_title,
-            "description": new_desc,
-            "type": ticket.get("type", "feature"),
-            "module": ticket.get("module", "other"),
-            "priority": ticket.get("priority", 3),
-            "sort_order": 0,
-            "status": "pending",
-            "assigned_agent": ticket.get("assigned_agent", ""),
-            "source_ticket_id": ticket_id,
-            "estimated_hours": ticket.get("estimated_hours"),
-            "created_at": now_iso(),
-            "updated_at": now_iso(),
-        })
-
-        # 4. 更新 change_count
-        await db.execute(
-            "UPDATE tickets SET change_count=COALESCE(change_count,0)+1, updated_at=? WHERE id=?",
-            (now_iso(), ticket_id),
+        new_ticket_id = await ticket_replacement.replace(
+            db, project_id=project_id, ticket_id=ticket_id, snapshot=ticket, title=new_title,
+            description=comment[:500], reason=impact.reason,
         )
-
+    except Exception as error:
+        logger.warning("创建替代工单失败: %s", error)
+        await orch.post_milestone_comment(
+            ticket_id, project_id, f"⚠️ 检测到根本性变更（{impact.reason}），自动处理失败，请人工介入。", level="error",
+        )
+        return
+    if new_ticket_id is None:
+        return
+    try:
         # 5. 原工单留记录
         await orch._write_phase_comment(
             project_id, ticket_id, "System",
@@ -528,21 +475,8 @@ async def breaking_flow(
             f"变更原因：{impact.reason}",
         )
 
-        await orch._add_layer_log(
-            ticket_id, project_id, action="breaking_change", layer="harness",
-            detail={"new_ticket_id": new_ticket_id, "reason": impact.reason},
-        )
-
-        logger.info("breaking_flow: old=%s new=%s reason=%s", ticket_id[:12], new_ticket_id[:12], impact.reason[:40])
-
-    except Exception as e:
-        logger.warning("_breaking_flow 失败: %s", e)
-        # 降级：通知人工
-        await orch.post_milestone_comment(
-            ticket_id, project_id,
-            f"⚠️ 检测到根本性变更（{impact.reason}），自动处理失败，请人工介入。",
-            level="error",
-        )
+    except Exception:
+        logger.warning("已生成替代工单 %s，写来源评论失败", new_ticket_id, exc_info=True)
 
 
 async def extract_title_from_comment(orch, comment: str, original_title: str) -> str:

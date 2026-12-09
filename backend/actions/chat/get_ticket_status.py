@@ -11,25 +11,18 @@ GetTicketStatusAction — 查看工单详细状态
 - 最近一条日志（用于判断为什么卡住）
 - 子任务数量分布
 """
+from time_utils import minutes_since
 import logging
-from datetime import datetime
 from typing import Any, Dict, List
 
+from repositories import tickets as ticket_repo
 from actions.base import ActionBase, ActionResult
 from database import db
 
 logger = logging.getLogger("actions.chat.get_ticket_status")
 
 
-def _minutes_since(iso_str: str) -> int:
-    if not iso_str:
-        return -1
-    try:
-        dt = datetime.fromisoformat(iso_str.replace("Z", "+00:00"))
-        now = datetime.now(dt.tzinfo) if dt.tzinfo else datetime.now()
-        return max(0, int((now - dt).total_seconds() / 60))
-    except Exception:
-        return -1
+_minutes_since = minutes_since
 
 
 async def _build_ticket_snapshot(t: Dict[str, Any]) -> Dict[str, Any]:
@@ -127,10 +120,7 @@ class GetTicketStatusAction(ActionBase):
 
         # 单工单查询
         if ticket_id:
-            t = await db.fetch_one(
-                "SELECT * FROM tickets WHERE id = ? AND project_id = ?",
-                (ticket_id, project_id),
-            )
+            t = await ticket_repo.get_for_project(db, ticket_id=ticket_id, project_id=project_id)
             if not t:
                 return ActionResult(
                     success=False,
@@ -160,10 +150,7 @@ class GetTicketStatusAction(ActionBase):
                     data={"type": "error", "message": f"未找到需求「{requirement_id}」"},
                 )
 
-        tickets = await db.fetch_all(
-            "SELECT * FROM tickets WHERE requirement_id = ? ORDER BY sort_order, created_at",
-            (req["id"],),
-        )
+        tickets = await ticket_repo.list_for_requirement(db, req["id"])
 
         snapshots: List[Dict[str, Any]] = []
         for t in tickets:

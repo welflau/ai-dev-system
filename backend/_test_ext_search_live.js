@@ -3,7 +3,7 @@
 //   2) node _test_ext_search_live.js
 const fs = require('fs');
 
-const src = fs.readFileSync('../frontend/app.js', 'utf8');
+const src = require('../scripts/frontend/sources.cjs').readModuleSource();
 function extract(name) {
     const start = src.indexOf(`function ${name}(`);
     if (start < 0) throw new Error(`找不到 ${name}`);

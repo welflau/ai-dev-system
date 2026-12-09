@@ -13,11 +13,15 @@
 - 状态都放在 `orch` 上，这个模块自己不存状态。
 - 函数内的延迟导入保持原样，测试的打桩打在这些源模块上。
 """
+from repositories import knowledge as knowledge_repo
+import config
+import re as _re
 import json
 import logging
 from pathlib import Path
 from typing import Dict
 
+from repositories import ticket_logs as log_repo
 from git_manager import git_manager
 
 logger = logging.getLogger("orchestrator")
@@ -51,12 +55,7 @@ async def inject_rejection_context(orch, db, context: Dict, ticket: Dict) -> Non
         issues = [str(i) for i in (review.get("issues") or result_obj.get("issues") or []) if i]
         reason = str(result_obj.get("degrade_reason") or "")
 
-        reject_row = await db.fetch_one(
-            """SELECT detail FROM ticket_logs
-                   WHERE ticket_id = ? AND action = 'reject'
-                   ORDER BY created_at DESC LIMIT 1""",
-            (ticket["id"],),
-        )
+        reject_row = await log_repo.latest_rejection(db, ticket["id"])
         if reject_row and reject_row.get("detail"):
             try:
                 det = json.loads(reject_row["detail"])
@@ -93,23 +92,13 @@ async def fetch_prior_insights(orch, db, ticket_title: str, project_id: str) -> 
 
     # FTS5 安全化：去掉特殊字符，整体用双引号包裹短语搜索
     clean = ticket_title.replace('"', ' ').strip()
-    import re as _re
     fts_query = f'"{clean}"' if _re.search(r'[.\-+*():!]', clean) else clean
 
     parts = []
 
     # --- 1. 知识库命中（含置信度标注）---
     try:
-        rows = await db.fetch_all("""
-                SELECT ki.filename, ki.confidence, ki.used_count,
-                       snippet(knowledge_fts, 0, '', '', '...', 40) AS snippet
-                FROM knowledge_fts
-                JOIN knowledge_index ki ON knowledge_fts.rowid = ki.id
-                WHERE knowledge_fts MATCH ?
-                  AND (ki.project_id = ? OR ki.project_id IS NULL)
-                ORDER BY rank
-                LIMIT 5
-            """, (fts_query, project_id))
+        rows = await knowledge_repo.related_documents(db, fts_query, project_id)
         if rows:
             high_conf, others = [], []
             for r in rows:
@@ -125,29 +114,13 @@ async def fetch_prior_insights(orch, db, ticket_title: str, project_id: str) -> 
             parts.append("## 相关知识库条目\n" + "\n".join(all_lines[:4]))
             # 更新 used_count
             for r in rows[:4]:
-                await db.execute(
-                    "UPDATE knowledge_index SET used_count = used_count + 1 WHERE id = ?",
-                    (r["id"],)
-                )
+                await knowledge_repo.increment_usage(db, r["id"])
     except Exception as e:
         logger.debug("prior_insights 知识库查询失败: %s", e)
 
     # --- 2. 历史工单 Reflexion 根因 ---
     try:
-        rows = await db.fetch_all("""
-                SELECT t.title,
-                       snippet(tickets_fts, 0, '', '', '...', 30) AS snippet,
-                       (SELECT tl.detail FROM ticket_logs tl
-                        WHERE tl.ticket_id = tf.ticket_id AND tl.action = 'reflection'
-                        ORDER BY tl.created_at DESC LIMIT 1) AS reflection_detail
-                FROM tickets_fts tf
-                JOIN tickets t ON tf.ticket_id = t.id
-                WHERE tickets_fts MATCH ?
-                  AND tf.project_id = ?
-                  AND t.status IN ('acceptance_passed','testing_done','deployed')
-                ORDER BY rank
-                LIMIT 3
-            """, (fts_query, project_id))
+        rows = await knowledge_repo.related_ticket_history(db, fts_query, project_id)
         if rows:
             lines = []
             for r in rows:
@@ -159,7 +132,7 @@ async def fetch_prior_insights(orch, db, ticket_title: str, project_id: str) -> 
                             entry += f"\n  曾经根因: {rd['root_cause']}"
                         if rd.get("strategy_change"):
                             entry += f"\n  修复策略: {rd['strategy_change']}"
-                    except Exception:
+                    except (TypeError, ValueError, AttributeError):
                         pass
                 lines.append(entry)
             parts.append("## 相关历史工单经验\n" + "\n".join(lines))
@@ -177,7 +150,6 @@ async def fetch_prior_insights(orch, db, ticket_title: str, project_id: str) -> 
 
 def load_knowledge_docs(orch, project_id: str, global_limit: int = 2000, project_limit: int = 3000) -> str:
     """读取全局知识库 + 项目知识库文档，返回拼接文本"""
-    from config import BASE_DIR
     parts = []
 
     def _read_docs(docs_dir: Path, label: str, char_limit: int):
@@ -196,13 +168,13 @@ def load_knowledge_docs(orch, project_id: str, global_limit: int = 2000, project
                     text = text[:remaining] + "\n...(truncated)"
                 section_parts.append(f"### {f.name}\n{text}")
                 total += len(text)
-            except Exception:
+            except OSError:
                 pass
         if section_parts:
             parts.append(f"## {label}\n" + "\n\n".join(section_parts))
 
-    _read_docs(BASE_DIR / "docs", "全局规范", global_limit)
-    _read_docs(BASE_DIR / "projects" / project_id / "docs", "项目文档", project_limit)
+    _read_docs(config.BASE_DIR / "docs", "全局规范", global_limit)
+    _read_docs(config.BASE_DIR / "projects" / project_id / "docs", "项目文档", project_limit)
 
     return "\n\n".join(parts)
 

@@ -20,6 +20,8 @@ asyncio 单线程事件循环下天然原子，无需 Lock —— 也避免了 L
 后在测试里跨 loop 复用的问题。
 """
 from __future__ import annotations
+import config
+from time_utils import wall_now
 
 import asyncio
 import logging
@@ -89,7 +91,7 @@ class CloudVideoQueue:
 
     # ── 时段判定 ────────────────────────────────────────────────────────────
     def _in_idle_window(self, now: Optional[datetime] = None) -> bool:
-        h = (now or datetime.now(self.tz)).hour
+        h = (now or wall_now(self.tz)).hour
         if self.idle_start <= self.idle_end:
             return self.idle_start <= h < self.idle_end
         # 跨午夜（如 22-6）
@@ -172,13 +174,12 @@ def build_queue_from_settings() -> "CloudVideoQueue":
     读 `settings.*` 而非 `os.getenv`：AI 配置面板保存时会热更新 `settings`，
     若这里仍读环境变量，重建队列就拿不到刚改的值（曾导致配置保存不生效）。
     """
-    from config import settings
     return CloudVideoQueue(
-        idle_limit=int(settings.MINIMAX_H3_QUEUE_IDLE_LIMIT),
-        idle_start_hour=int(settings.MINIMAX_H3_QUEUE_IDLE_START),
-        idle_end_hour=int(settings.MINIMAX_H3_QUEUE_IDLE_END),
-        tz_name=str(settings.MINIMAX_H3_QUEUE_TZ),
-        tz_offset_hours=float(settings.MINIMAX_H3_QUEUE_TZ_OFFSET),
-        wait_timeout=float(settings.MINIMAX_H3_QUEUE_WAIT_TIMEOUT),
-        enabled=bool(settings.MINIMAX_H3_QUEUE_ENABLED),
+        idle_limit=int(config.settings.MINIMAX_H3_QUEUE_IDLE_LIMIT),
+        idle_start_hour=int(config.settings.MINIMAX_H3_QUEUE_IDLE_START),
+        idle_end_hour=int(config.settings.MINIMAX_H3_QUEUE_IDLE_END),
+        tz_name=str(config.settings.MINIMAX_H3_QUEUE_TZ),
+        tz_offset_hours=float(config.settings.MINIMAX_H3_QUEUE_TZ_OFFSET),
+        wait_timeout=float(config.settings.MINIMAX_H3_QUEUE_WAIT_TIMEOUT),
+        enabled=bool(config.settings.MINIMAX_H3_QUEUE_ENABLED),
     )

@@ -8,6 +8,8 @@ from fastapi import APIRouter, HTTPException
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
+from database import db
+from repositories.chat_recording import session_in_scope
 from materials.registry import material_registry
 
 logger = logging.getLogger("api.session_materials")
@@ -39,15 +41,7 @@ class AttachBody(BaseModel):
 
 
 async def _ensure_session(session_id: str, project_id: Optional[str]) -> None:
-    from database import db
-    if project_id and project_id != "__global__":
-        row = await db.fetch_one(
-            "SELECT id FROM chat_sessions WHERE id=? AND (project_id=? OR project_id IS NULL)",
-            (session_id, project_id),
-        )
-    else:
-        row = await db.fetch_one("SELECT id FROM chat_sessions WHERE id=?", (session_id,))
-    if not row:
+    if not await session_in_scope(db, session_id, _pid(project_id)):
         raise HTTPException(404, "会话不存在")
 
 
@@ -63,14 +57,14 @@ async def _list_materials(session_id: str, project_id: Optional[str]):
         await material_registry.sync_inline_docs_from_session(session_id, _pid(project_id))
     except Exception as e:
         logger.debug("补登聊天附件到会话素材失败: %s", e)
-    items = await material_registry.list(session_id)
+    items = await material_registry.list(session_id, project_id=_pid(project_id))
     return {"materials": items, "count": len(items)}
 
 
 async def _pin_material(session_id: str, material_id: str, project_id: Optional[str], pinned: bool):
     await _ensure_session(session_id, project_id)
     rec = await material_registry.get(material_id)
-    if not rec or rec["session_id"] != session_id:
+    if not rec or rec["session_id"] != session_id or rec["project_id"] != _pid(project_id):
         raise HTTPException(404, "素材不存在")
     try:
         return await material_registry.pin(material_id, pinned)
@@ -81,7 +75,7 @@ async def _pin_material(session_id: str, material_id: str, project_id: Optional[
 async def _promote_material(session_id: str, material_id: str, project_id: Optional[str], body: PromoteBody):
     await _ensure_session(session_id, project_id)
     rec = await material_registry.get(material_id)
-    if not rec or rec["session_id"] != session_id:
+    if not rec or rec["session_id"] != session_id or rec["project_id"] != _pid(project_id):
         raise HTTPException(404, "素材不存在")
     if body.sink in {"art", "ticket", "repo"} and not _pid(project_id) and body.sink != "knowledge":
         if body.sink != "art" or body.scope != "global":
@@ -99,7 +93,7 @@ async def _promote_material(session_id: str, material_id: str, project_id: Optio
 async def _file(session_id: str, material_id: str, project_id: Optional[str]):
     await _ensure_session(session_id, project_id)
     rec = await material_registry.get(material_id)
-    if not rec or rec["session_id"] != session_id or rec["status"] == "deleted":
+    if not rec or rec["session_id"] != session_id or rec["project_id"] != _pid(project_id) or rec["status"] == "deleted":
         raise HTTPException(404, "素材不存在")
     path = material_registry.resolve_file(rec)
     if not path.is_file():

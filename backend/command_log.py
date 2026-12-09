@@ -24,6 +24,8 @@ POST_TOOL_USE 拿到的 `ctx.output` 是 adapter 拼好的 `result_text` **字�
 """
 from __future__ import annotations
 
+import events
+import json
 import logging
 import re
 from contextvars import ContextVar
@@ -179,7 +181,6 @@ async def record_traced_command(
         head = f"📟 {tool}"
     message = f"{head} · {command[:100]}"
 
-    import json
     detail = json.dumps({
         "message": message,
         "tool": tool,
@@ -220,8 +221,7 @@ async def record_traced_command(
 
     if project_id and log_ok:
         try:
-            from events import event_manager
-            await event_manager.publish_to_project(project_id, "log_added", {
+            await events.event_manager.publish_to_project(project_id, "log_added", {
                 "id": log_id,
                 "agent_type": agent_type or "System",
                 "action": "command_run",

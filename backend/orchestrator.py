@@ -2,13 +2,17 @@
 AI 自动开发系统 - Orchestrator 工单编排器
 核心调度引擎：管理工单在 Agent 之间的流转
 """
+import asyncio as _asyncio
 import asyncio
 import logging
+import json
 import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 from datetime import datetime, timedelta
 
+from repositories import requirements as requirement_repo
+from repositories import tickets as ticket_repo
 from database import db
 from models import (
     TicketStatus,
@@ -60,7 +64,7 @@ from orchestration.sop_rules import (  # noqa: F401
 logger = logging.getLogger("orchestrator")
 
 # Agent 注册中心（自动发现 + 自定义 Agent）
-from agent_registry import instantiate_agents
+from runtime_facade import instantiate_agents
 
 
 class TicketOrchestrator:
@@ -95,6 +99,7 @@ class TicketOrchestrator:
             TicketStatus.DEPLOYED.value,
             TicketStatus.DONE.value,
             "completed",
+            "trashed",
         }
 
         # Agent 实时状态追踪
@@ -382,10 +387,9 @@ class TicketOrchestrator:
                     f"需求处理异常: {str(e)}", "error"
                 )
                 # 将需求状态回退为已提交，允许用户重试
-                await db.update("requirements", {
-                    "status": RequirementStatus.SUBMITTED.value,
-                    "updated_at": now_iso(),
-                }, "id = ?", (requirement_id,))
+                await requirement_repo.set_workflow_status(
+                    db, RequirementStatus.SUBMITTED.value, now_iso(), requirement_id=requirement_id,
+                )
 
                 await event_manager.publish_to_project(
                     project_id,
@@ -473,22 +477,7 @@ class TicketOrchestrator:
             try:
                 leftover = self._pending_restart.pop(ticket_id, None)
                 if leftover:
-                    cur = await db.fetch_one(
-                        "SELECT status FROM tickets WHERE id = ?", (ticket_id,)
-                    )
-                    cur_status = (cur or {}).get("status") or ""
-                    if (
-                        cur_status
-                        and cur_status not in self._HARD_TERMINAL
-                        and not await self._is_forward_jump(
-                            project_id, cur_status, leftover["status"],
-                            (run.ticket or {}).get("type"),
-                        )
-                    ):
-                        await self._apply_status_rewind(
-                            ticket_id, project_id, cur_status,
-                            leftover["status"], leftover["reason"],
-                        )
+                    await rewind.apply_queued(self, db, project_id, ticket_id, run, leftover)
             except Exception as _pre:
                 logger.warning("应用排队的阶段回退失败: %s", _pre)
             try:
@@ -536,7 +525,7 @@ class TicketOrchestrator:
     ) -> bool:
         """返回 False 表示工单已删除或结果已过期，管线应跳过本轮收尾。"""
         requirement_id = ticket["requirement_id"]
-        current_ticket = await db.fetch_one("SELECT * FROM tickets WHERE id = ?", (ticket_id,))
+        current_ticket = await ticket_repo.get_by_id(db, ticket_id)
         if current_ticket is None:
             return False
         current_status = current_ticket["status"]
@@ -592,10 +581,19 @@ class TicketOrchestrator:
         result_json = result_flow.serialize_result(result)
 
         # === 通用：处理 Agent 返回的 files，写入 Git 仓库 ===
-        git_result = await self._handle_git_files(
-            project_id, ticket_id, requirement_id,
-            agent_name, action, result
-        )
+        from git_policy import DeliveryConflict
+        try:
+            git_result = await self._handle_git_files(
+                project_id, ticket_id, requirement_id, agent_name, action, result)
+        except DeliveryConflict as conflict:
+            # 保留候选文本供对照，不把二进制媒体塞进 JSON，也不向后推进阶段。
+            candidate = json.loads(result_json)
+            candidate.update(status="error", message=str(conflict))
+            await result_flow.block_agent_error(
+                self, db, project_id=project_id, ticket_id=ticket_id, requirement_id=requirement_id,
+                ticket_snapshot=ticket, agent_name=agent_name, action=action, result=candidate,
+                current_status=current_status, run_id=run_id)
+            return
 
         # 片段声明 closeout: status 的阶段在这里收尾并 return。
         # 不能落到后面的 develop 产物落库，否则测试生成会把状态写回 development_done。
@@ -639,7 +637,7 @@ class TicketOrchestrator:
 
         # 继续流转到下一个阶段
         await asyncio.sleep(0.5)
-        updated_ticket = await db.fetch_one("SELECT * FROM tickets WHERE id = ?", (ticket_id,))
+        updated_ticket = await ticket_repo.get_by_id(db, ticket_id)
         if updated_ticket:
             project_rules = await self._get_rules_for_project(project_id)
             if updated_ticket["status"] in project_rules:
@@ -858,10 +856,11 @@ class TicketOrchestrator:
         project_id: str,
         from_phase: str,
         reason: str,
+        *, snapshot=None,
     ) -> bool:
         """把 tickets.status 退回 from_phase 的入口状态并触发重新派单。"""
         return await rewind.rewind_ticket_status(
-            self, db, ticket_id, project_id, from_phase, reason,
+            self, db, ticket_id, project_id, from_phase, reason, snapshot=snapshot,
         )
 
     async def _apply_status_rewind(
@@ -871,10 +870,11 @@ class TicketOrchestrator:
         from_status: str,
         target_status: str,
         reason: str,
-    ) -> None:
+        *, expected_run=None,
+    ) -> bool:
         """写回退状态 + 记日志 + 发 ticket_ready 让 orchestrator 立刻重新派单。"""
         return await rewind.apply_status_rewind(
-            self, db, ticket_id, project_id, from_status, target_status, reason,
+            self, db, ticket_id, project_id, from_status, target_status, reason, expected_run=expected_run,
         )
 
     async def _maybe_openspec_verify(
@@ -1022,6 +1022,7 @@ orchestrator = TicketOrchestrator()
 # P2 拆主环：把自己注册到 L0 叶子门面。agents/actions 不再
 # `from orchestrator import orchestrator`，改从 runtime_facade 按名字取，
 # 消除 7 条反向回边；注册发生在模块加载末尾，运行时取用时序不变。
+from repositories import ticket_logs
 import runtime_facade as _runtime_facade
 _runtime_facade.register("orchestrator", orchestrator)
 
@@ -1037,16 +1038,10 @@ def _synthesize_blocked_diagnosis(**kwargs) -> Dict[str, Any]:
 
 def _fire_knowledge_distill(project_id: str, ticket_id: str):
     """验收通过后，后台尝试将修复经验蒸馏到知识库（fire-and-forget）"""
-    import asyncio as _asyncio
 
     async def _run():
         try:
-            cycle_count = await db.fetch_one(
-                "SELECT count(*) as n FROM ticket_logs "
-                "WHERE ticket_id = ? AND action IN ('reject', 'error', 'reflection')",
-                (ticket_id,),
-            )
-            if not cycle_count or cycle_count["n"] == 0:
+            if not await ticket_logs.had_repair_cycle(db, ticket_id):
                 return  # 无失败-修复循环，无需蒸馏
             distill_mod = _runtime_facade.actions_knowledge_distill()
             await distill_mod.KnowledgeDistillAction().run({"ticket_id": ticket_id, "project_id": project_id})

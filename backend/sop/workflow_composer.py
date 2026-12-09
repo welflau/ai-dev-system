@@ -25,7 +25,7 @@ import logging
 from collections import defaultdict
 from typing import Any, Dict, List, Optional, Set, Tuple
 
-from skills.executable_loader import WorkflowSkill
+from workflow_contracts import WorkflowSkill
 
 logger = logging.getLogger("sop.workflow_composer")
 

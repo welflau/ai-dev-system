@@ -12,8 +12,8 @@
 
 const fs = require('fs');
 
-const src = fs.readFileSync('../frontend/app.js', 'utf8');
-const css = fs.readFileSync('../frontend/styles.css', 'utf8');
+const src = require('../scripts/frontend/sources.cjs').readModuleSource();
+const css = require('../scripts/frontend/sources.cjs').readStyleSource();
 
 let pass = 0, fail = 0;
 function check(name, cond, detail = '') {
@@ -31,13 +31,13 @@ function body(name) {
 
 // ── 1. 会画圆点的多行条目：必须挂热区
 for (const name of ['renderLogItem', '_renderLayerLogItem']) {
-    check(`${name} 挂了 li-dot 热区`, body(name).includes('_logDotHotspot()'));
+    check(`${name} 挂了 li-dot 热区`, body(name).includes('_logDotHotspot(controls)'));
 }
 
 // ── 2. 单行条目：不挂热区，且圆点也收掉（不画不能点的点）
 for (const name of ['_renderReactToolItem', '_renderSkillStepItem']) {
     check(`${name} 不挂热区（单行摘要，折起来长度不变）`,
-        !body(name).includes('_logDotHotspot()'));
+        !body(name).includes('_logDotHotspot(controls)'));
 }
 check('单行条目的圆点已在 CSS 里收掉',
     /\.log-item\.log-react-tool::before[\s\S]{0,140}display:\s*none/.test(css)

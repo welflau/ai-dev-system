@@ -1,9 +1,10 @@
 """
 AI 自动开发系统 - 工具函数
 """
+from time_utils import parse_time, wall_now
 import uuid
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import timedelta
 
 
 def generate_id(prefix: str = "") -> str:
@@ -11,7 +12,7 @@ def generate_id(prefix: str = "") -> str:
     格式: {prefix}-{timestamp}-{short_uuid}
     例: REQ-20260324-a1b2c3
     """
-    ts = datetime.now().strftime("%Y%m%d")
+    ts = wall_now().strftime("%Y%m%d")
     short = uuid.uuid4().hex[:6]
     if prefix:
         return f"{prefix}-{ts}-{short}"
@@ -20,7 +21,7 @@ def generate_id(prefix: str = "") -> str:
 
 def now_iso() -> str:
     """返回当前时间的 ISO 格式字符串"""
-    return datetime.now().isoformat()
+    return wall_now().isoformat()
 
 
 def iso_before(ms: float, base_iso: str = "") -> str:
@@ -31,9 +32,9 @@ def iso_before(ms: float, base_iso: str = "") -> str:
     并行、哪一步卡了 40 秒，全看这个字段。
     """
     try:
-        base = datetime.fromisoformat(base_iso) if base_iso else datetime.now()
+        base = parse_time(base_iso) if base_iso else wall_now()
     except (ValueError, TypeError):
-        base = datetime.now()
+        base = wall_now()
     try:
         delta = max(float(ms or 0), 0.0)
     except (ValueError, TypeError):

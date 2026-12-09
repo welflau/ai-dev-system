@@ -22,6 +22,13 @@
 
 新增步骤时接到 `STEPS` 里，元组的顺序就是执行顺序。
 """
+from repositories import artifacts as artifacts_repo
+from repositories import subtasks as subtasks_repo
+from repositories import tickets as tickets_repo
+import re
+from time_utils import wall_now
+from repositories import projects as project_repo
+from llm.public_config import model_config
 import asyncio
 import json
 import logging
@@ -29,6 +36,7 @@ import time
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, List, Optional
 
+from repositories import requirements as requirement_repo
 from events import event_manager
 from git_manager import git_manager
 from llm_client import clear_llm_context, set_llm_context
@@ -71,6 +79,7 @@ class RequirementRun:
     existing_code: Optional[Dict[str, Any]] = None
     result: Any = None                      # ProductAgent 的回传
     prd_summary: str = ""
+    video_pipeline: bool = False
     tickets_data: Optional[List[Dict[str, Any]]] = None
     created_tickets: Optional[List[str]] = None     # 父工单号，按创建顺序
     idx_to_id: Optional[Dict[int, str]] = None      # 回传里的下标 → 工单号
@@ -83,9 +92,7 @@ async def load_requirement(run: RequirementRun) -> Optional[str]:
     db = run.db
     requirement_id = run.requirement_id
 
-    requirement = await db.fetch_one(
-        "SELECT * FROM requirements WHERE id = ?", (requirement_id,)
-    )
+    requirement = await requirement_repo.get_by_id(db, requirement_id)
     if not requirement:
         return "requirement_not_found"
 
@@ -106,14 +113,15 @@ async def announce_start(run: RequirementRun) -> Optional[str]:
     requirement = run.requirement
 
     agent = orch.agents["ProductAgent"]
-    llm_fmt = getattr(llm_client, "api_format", "") or "unknown"
+    view = model_config(llm_client)
+    llm_fmt = view.api_format or "unknown"
     llm_name = (
-        f"CLI {getattr(llm_client, 'cli_type', '') or getattr(llm_client, 'cli_model', '')}"
+        f"CLI {view.cli_type or view.cli_model or ''}"
         if llm_fmt == "cli"
-        else f"{llm_fmt} {getattr(llm_client, 'model', '')}"
+        else f"{llm_fmt} {view.model or ''}"
     ).strip()
     timeout_s = int(
-        getattr(llm_client, "cli_timeout", 0) or getattr(llm_client, "timeout", 0) or 1800
+        view.cli_timeout or view.timeout or 1800
     )
     current_step = {"name": "准备分析"}
 
@@ -222,12 +230,13 @@ async def run_analysis(run: RequirementRun) -> Optional[str]:
     try:
         project_traits: list = []
         try:
-            prow = await db.fetch_one("SELECT traits FROM projects WHERE id = ?", (project_id,))
+            prow = await project_repo.find_trait_column(db, project_id)
             if prow and prow.get("traits"):
                 raw = prow["traits"]
-                project_traits = json.loads(raw) if isinstance(raw, str) else list(raw)
+                project_traits = project_repo.decode_trait_json(raw) if isinstance(raw, str) else list(raw)
         except Exception:
             project_traits = []
+        run.video_pipeline = "pipeline:video" in project_traits or "category:video" in project_traits
         result = await agent.execute("analyze_and_decompose", {
             "title": requirement["title"],
             "description": requirement["description"],
@@ -273,10 +282,7 @@ async def check_analysis_result(run: RequirementRun) -> Optional[str]:
             f"需求分析失败: {result.get('message', '未知错误')}", "error"
         )
         # 回退状态允许重试
-        await db.update("requirements", {
-            "status": RequirementStatus.SUBMITTED.value,
-            "updated_at": now_iso(),
-        }, "id = ?", (requirement_id,))
+        await requirement_repo.set_workflow_status(db, RequirementStatus.SUBMITTED.value, now_iso(), requirement_id=requirement_id)
         return "analysis_failed"
 
     return CONTINUE
@@ -310,10 +316,7 @@ async def record_analysis(run: RequirementRun) -> Optional[str]:
             f"{' (judge fallback)' if vote.get('fallback') else ''} | {vote.get('reasoning', '')[:150]}",
             "info", detail_data={"consistency_vote": vote},
         )
-    await db.update("requirements", {
-        "prd_content": prd_summary,
-        "updated_at": now_iso(),
-    }, "id = ?", (requirement_id,))
+    await requirement_repo.save_prd(db, prd_summary, now_iso(), requirement_id=requirement_id)
 
     # === 写入 PRD 文件到 Git 仓库 ===
     prd_files = result.get("files", {})
@@ -344,9 +347,7 @@ async def create_tickets(run: RequirementRun) -> Optional[str]:
     # 需求级 AI 生图开关：拆出的工单统一继承
     req_use_aigc = 0
     try:
-        _req_row = await db.fetch_one(
-            "SELECT use_aigc FROM requirements WHERE id = ?", (requirement_id,)
-        )
+        _req_row = await requirement_repo.aigc_setting(db, requirement_id)
         req_use_aigc = int((_req_row or {}).get("use_aigc") or 0)
     except Exception:
         pass
@@ -362,7 +363,10 @@ async def create_tickets(run: RequirementRun) -> Optional[str]:
         ticket_count = len(result.get("tickets") or [])
         initial_status = TicketStatus.PENDING.value
 
-        if complexity == "simple" or ticket_count <= 1:
+        if run.video_pipeline:
+            # Director 的入口是 pending；architecture_done 在制片 SOP 中不存在。
+            initial_status = TicketStatus.PENDING.value
+        elif complexity == "simple" or ticket_count <= 1:
             # XS：改颜色/改文案/小 Bug 修复 → 跳过 Planner + Architect，直接开发
             initial_status = TicketStatus.ARCHITECTURE_DONE.value
             logger.info("规模 XS：跳过策划+架构阶段 → 直接开发 (%s)", (tk.get("title") or "")[:20])
@@ -396,7 +400,7 @@ async def create_tickets(run: RequirementRun) -> Optional[str]:
             "started_at": None,
             "completed_at": None,
         }
-        await db.insert("tickets", ticket)
+        await tickets_repo.add(db, ticket)
         created_tickets.append(ticket_id)
 
         # 创建子任务
@@ -409,7 +413,7 @@ async def create_tickets(run: RequirementRun) -> Optional[str]:
             else:
                 st_title = st.get("title", str(st))
                 st_desc = st.get("description", "")
-            await db.insert("subtasks", {
+            await subtasks_repo.add(db, {
                 "id": st_id,
                 "ticket_id": ticket_id,
                 "title": st_title,
@@ -452,7 +456,7 @@ async def create_tickets(run: RequirementRun) -> Optional[str]:
                 "started_at": None,
                 "completed_at": None,
             }
-            await db.insert("tickets", child_ticket)
+            await tickets_repo.add(db, child_ticket)
 
         # 日志
         dep_info = ""
@@ -495,12 +499,7 @@ async def backfill_dependencies(run: RequirementRun) -> Optional[str]:
                     if d != current_tk_id:  # 过滤自引用
                         dep_ids.append(d)
             if dep_ids:
-                await db.update(
-                    "tickets",
-                    {"dependencies": json.dumps(dep_ids), "updated_at": now_iso()},
-                    "id = ?",
-                    (current_tk_id,),
-                )
+                await tickets_repo.set_dependencies(db, json.dumps(dep_ids), now_iso(), ticket_id=current_tk_id)
 
     return CONTINUE
 
@@ -516,10 +515,7 @@ async def mark_decomposed(run: RequirementRun) -> Optional[str]:
     created_tickets = run.created_tickets
 
     # 更新需求状态为已拆单
-    await db.update("requirements", {
-        "status": RequirementStatus.DECOMPOSED.value,
-        "updated_at": now_iso(),
-    }, "id = ?", (requirement_id,))
+    await requirement_repo.set_workflow_status(db, RequirementStatus.DECOMPOSED.value, now_iso(), requirement_id=requirement_id)
 
     await orch._log(
         project_id, requirement_id, None, "ProductAgent",
@@ -538,7 +534,7 @@ async def mark_decomposed(run: RequirementRun) -> Optional[str]:
     )
 
     # 保存 PRD 产物
-    await db.insert("artifacts", {
+    await artifacts_repo.add(db, {
         "id": generate_id("ART"),
         "project_id": project_id,
         "requirement_id": requirement_id,
@@ -563,11 +559,11 @@ async def associate_milestone(run: RequirementRun) -> Optional[str]:
 
     # === 自动关联里程碑 + 修正 Roadmap ===
     try:
-        from api.milestones import auto_associate_requirement
+        from services.milestone_planning import auto_associate_requirement
         await auto_associate_requirement(
             project_id, requirement_id,
             requirement["title"], requirement["description"],
-            ticket_count=len(created_tickets),
+            ticket_count=len(created_tickets), store=run.db,
         )
     except Exception as ms_err:
         logger.warning("自动关联里程碑失败(非致命): %s", ms_err)
@@ -582,12 +578,14 @@ async def create_feature_branch(run: RequirementRun) -> Optional[str]:
     project_id = run.project_id
     requirement_id = run.requirement_id
 
+    from git_policy import project_policy
+    if not (await project_policy(db, project_id)).managed:
+        return CONTINUE
+
     # === 自动创建 Git 分支 ===
     branch_name = None
     try:
-        import re
-        from datetime import datetime
-        date_str = datetime.now().strftime("%Y%m%d")
+        date_str = wall_now().strftime("%Y%m%d")
         # 分支名只用英文数字：feat/{日期}-req-{需求短码}
         req_short = requirement_id[-6:]
         branch_name = f"feat/{date_str}-req-{req_short}"
@@ -602,10 +600,7 @@ async def create_feature_branch(run: RequirementRun) -> Optional[str]:
         ok = await git_manager.create_branch(project_id, branch_name)
         if ok:
             # 保存分支名到需求
-            await db.update("requirements", {
-                "branch_name": branch_name,
-                "updated_at": now_iso(),
-            }, "id = ?", (requirement_id,))
+            await requirement_repo.save_branch(db, branch_name, now_iso(), requirement_id=requirement_id)
 
             await orch._log(
                 project_id, requirement_id, None, "Orchestrator",
@@ -633,10 +628,7 @@ async def dispatch_tickets(run: RequirementRun) -> Optional[str]:
 
     # 自动启动所有工单的 Agent 流转
     # 更新需求状态为进行中
-    await db.update("requirements", {
-        "status": RequirementStatus.IN_PROGRESS.value,
-        "updated_at": now_iso(),
-    }, "id = ?", (requirement_id,))
+    await requirement_repo.set_workflow_status(db, RequirementStatus.IN_PROGRESS.value, now_iso(), requirement_id=requirement_id)
 
     for ticket_id in created_tickets:
         await orch.process_ticket(project_id, ticket_id)

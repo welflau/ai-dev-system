@@ -2,41 +2,11 @@
 from collections import defaultdict
 import json
 
+from repositories import session_trace as trace_repo
 from database import db
 
 _INFER_OWNER = object()
 
-# 调用表没有 session_id。带 project_id 的调用只需在本项目内唯一归属；
-# 不带 project_id 的历史调用（含全局聊天）则需要轮次在所有消息中唯一归属。
-# ?1 是消息项目标记，?2 是会话 ID；不把整个长会话展开成 IN 参数列表。
-_TURN_SCOPE = """
-    WITH turn_scope AS (
-        SELECT turn_id,
-               MAX(project_id IS NOT ?1 OR session_id IS NOT ?2) AS used_elsewhere,
-               MAX(project_id IS ?1 AND session_id IS NOT ?2) AS reused_in_project
-        FROM chat_messages
-        WHERE turn_id IN (
-            SELECT turn_id FROM chat_messages WHERE project_id = ?1 AND session_id = ?2 AND turn_id != ''
-        )
-        GROUP BY turn_id
-    )
-"""
-_CALL_FILTER = """
-    JOIN turn_scope AS s ON s.turn_id = c.turn_id
-    WHERE (c.project_id = ?1 AND s.reused_in_project = 0)
-       OR (c.project_id IS NULL AND s.used_elsewhere = 0)
-    ORDER BY COALESCE(c.started_at, c.created_at), c.id
-"""
-_LLMS = _TURN_SCOPE + """
-    SELECT c.id, agent_type, action, model, input_tokens, output_tokens, duration_ms,
-           cost_usd, status, tools_json, c.turn_id, started_at, created_at
-    FROM llm_conversations AS c
-""" + _CALL_FILTER
-_TOOLS = _TURN_SCOPE + """
-    SELECT c.id, tool_name, agent_type, duration_ms, success, input_summary, output_summary,
-           error_msg, c.turn_id, started_at, created_at
-    FROM tool_audit_log AS c
-""" + _CALL_FILTER
 
 
 def _json_or(raw, default):
@@ -88,19 +58,12 @@ def _turn(tid, messages, llms, tools):
 
 
 async def read_trace(session_id: str, *, owner=_INFER_OWNER):
-    sql = "SELECT title, project_id FROM chat_sessions WHERE id = ?"
-    if owner is _INFER_OWNER:
-        session = await db.fetch_one(sql, (session_id,))
-    else:
-        session = await db.fetch_one(sql + " AND project_id IS ?", (session_id, owner))
+    session = await trace_repo.session_row(db, session_id, owner=owner, infer_owner=owner is _INFER_OWNER)
     if session is None:
         return None
     project = session["project_id"]
     params = ("__global__" if project is None else project, session_id)
-    rows = await db.fetch_all(
-        """SELECT id, project_id, role, content, action_type, action_data, thinking_json,
-                  turn_id, api_format, cli_type, llm_model, created_at
-           FROM chat_messages WHERE project_id = ? AND session_id = ? ORDER BY created_at, id""", params)
+    rows = await trace_repo.messages(db, params)
     turns, orphans = defaultdict(list), []
     for row in rows:
         msg = _message(row)
@@ -108,8 +71,8 @@ async def read_trace(session_id: str, *, owner=_INFER_OWNER):
 
     timeline = []
     if turns:
-        llms = _by_turn(_llm(r) for r in await db.fetch_all(_LLMS, params))
-        tools = _by_turn(await db.fetch_all(_TOOLS, params))
+        llms = _by_turn(_llm(r) for r in await trace_repo.model_calls(db, params))
+        tools = _by_turn(await trace_repo.tool_calls(db, params))
         timeline = [_turn(tid, msgs, llms[tid], tools[tid]) for tid, msgs in turns.items()]
         timeline.sort(key=lambda t: (t["started_at"], t["turn_id"]))
     return {

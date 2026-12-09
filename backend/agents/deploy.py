@@ -2,14 +2,17 @@
 DeployAgent — 部署 Agent
 职责：按环境（dev/test/prod）启动隔离预览服务 + 生成部署配置
 """
+import database
+import git_manager
+import utils
 import json
 import asyncio
 import subprocess
 import shutil
+from repositories import projects as project_repo
 from pathlib import Path
 from typing import Any, Dict, Optional
 from agents.base import BaseAgent
-from llm_client import llm_client
 import logging
 
 logger = logging.getLogger("deploy_agent")
@@ -24,8 +27,8 @@ ENV_CONFIG = {
 _ENGINE_TRAIT_PREFIXES = ("engine:ue", "engine:unity", "engine:godot")
 
 
-def _builtin_preview_url(project_id: str, env: str, port: int) -> str:
-    return f"http://localhost:{port}/api/projects/{project_id}/preview/{env}/index.html"
+def _builtin_preview_url(project_id: str, env: str) -> str:
+    return f"/api/projects/{project_id}/preview/{env}/index.html"
 
 
 def preview_skip_kind(traits) -> Optional[str]:
@@ -43,6 +46,46 @@ def preview_skip_kind(traits) -> Optional[str]:
     if any(t.startswith(p) for t in cleaned for p in _ENGINE_TRAIT_PREFIXES):
         return "engine"
     return None
+
+
+async def _prepare_isolated_deploy(deploy_path, repo_path, branch, env_type):
+    deploy_dir = Path(deploy_path)
+    deploy_dir.mkdir(parents=True, exist_ok=True)
+
+    # 如果隔离目录没有 .git，用 git worktree 或 copy
+    git_dir = deploy_dir / ".git"
+    if not git_dir.exists():
+        # 使用 git clone --branch 从本地仓库 clone
+        rc, _, err = await git_manager.git_manager._run_git(
+            str(deploy_dir.parent),
+            "clone", "--branch", branch, "--single-branch",
+            repo_path, str(deploy_dir),
+        )
+        if rc != 0:
+            # clone 失败则直接复制文件
+            logger.warning("git clone 到 %s 失败: %s, 使用文件复制", env_type, err)
+            if deploy_dir.exists():
+                shutil.rmtree(deploy_dir, ignore_errors=True)
+            shutil.copytree(repo_path, str(deploy_dir),
+                           ignore=shutil.ignore_patterns('.git', '__pycache__', '*.pyc'))
+    else:
+        # 已有 .git，fetch + checkout
+        await git_manager.git_manager._run_git(str(deploy_dir), "fetch", "origin")
+        # 隔离部署目录（{repo}_{env}）的部署前清理，非用户源码目录，允许
+        await git_manager.git_manager._run_git(str(deploy_dir), "clean", "-fd", allow_destructive=True)
+        await git_manager.git_manager._run_git(str(deploy_dir), "checkout", branch)
+        await git_manager.git_manager._run_git(str(deploy_dir), "pull", "origin", branch)
+
+    # Vite/H5 项目构建产物在 dist/（通常未纳入 git），每次部署强制同步主仓库最新 dist/
+    src_dist = Path(repo_path) / "dist"
+    dst_dist = deploy_dir / "dist"
+    if (src_dist / "index.html").is_file():
+        try:
+            if dst_dist.exists():
+                shutil.rmtree(str(dst_dist), ignore_errors=True)
+            shutil.copytree(str(src_dist), str(dst_dist), dirs_exist_ok=True)
+        except Exception as _ce:
+            logger.debug("复制 dist 到 %s 失败（忽略）: %s", env_type, _ce)
 
 
 class DeployAgent(BaseAgent):
@@ -65,7 +108,7 @@ class DeployAgent(BaseAgent):
             if key in cls._preview_servers:
                 record = cls._preview_servers[key]
                 port = record["port"]
-                url = _builtin_preview_url(project_id, env, port) if record.get("builtin") else f"http://localhost:{port}"
+                url = _builtin_preview_url(project_id, env) if record.get("builtin") else f"http://localhost:{port}"
                 return {**record, "env": env, "preview_url": url}
         return None
 
@@ -109,9 +152,8 @@ class DeployAgent(BaseAgent):
         preview_url = None
         if project_id:
             try:
-                from git_manager import git_manager
                 skip_reason = await self._skip_preview_reason(
-                    project_id, "dev", str(git_manager._repo_path(project_id)),
+                    project_id, "dev", str(git_manager.git_manager._repo_path(project_id)),
                 )
                 if not skip_reason:
                     preview_url = await self.deploy_env(project_id, "dev")
@@ -141,9 +183,8 @@ class DeployAgent(BaseAgent):
         skip_reason = None
         deploy_kind = "web"
         if project_id:
-            from git_manager import git_manager
             skip_reason = await self._skip_preview_reason(
-                project_id, "dev", str(git_manager._repo_path(project_id)),
+                project_id, "dev", str(git_manager.git_manager._repo_path(project_id)),
             )
             if skip_reason:
                 if str(skip_reason).startswith("视频"):
@@ -196,7 +237,6 @@ class DeployAgent(BaseAgent):
             if not change_id:
                 return
 
-            import asyncio
             # OpenSpec archive 需要 change_id（短工单 id）+ -y 跳过确认
             proc = await asyncio.create_subprocess_shell(
                 f"{cli} archive {change_id} -y",
@@ -213,15 +253,13 @@ class DeployAgent(BaseAgent):
             except asyncio.TimeoutError:
                 proc.kill(); rc = -1
 
-            from database import db
-            from utils import now_iso
             # P2 拆主环：经 L0 叶子门面取单例，不再反向 import orchestrator。
             from runtime_facade import get_orchestrator
             orch = get_orchestrator()
             if rc == 0:
-                await db.execute(
+                await database.db.execute(
                     "UPDATE tickets SET openspec_stage='archived', updated_at=? WHERE id=?",
-                    (now_iso(), ticket_id),
+                    (utils.now_iso(), ticket_id),
                 )
                 await orch.post_milestone_comment(
                     ticket_id, project_id,
@@ -245,14 +283,10 @@ class DeployAgent(BaseAgent):
         例外：引擎项目里确实带 web 前端（根目录有 index.html）时照常部署。
         """
         try:
-            from database import db as _db
-            proj = await _db.fetch_one(
-                "SELECT traits FROM projects WHERE id = ?", (project_id,)
-            )
+            proj = await project_repo.find_trait_column(database.db, project_id)
             if not proj:
                 return None
-            import json as _j
-            traits = _j.loads(proj.get("traits") or "[]")
+            traits = project_repo.decode_trait_json(proj.get("traits") or "[]")
             if not isinstance(traits, list):
                 return None
             kind = preview_skip_kind(traits)
@@ -291,16 +325,13 @@ class DeployAgent(BaseAgent):
         Returns:
             预览 URL 或 None
         """
-        from git_manager import git_manager
-        from database import db
-        from utils import generate_id, now_iso
 
         if env_type not in ENV_CONFIG:
             logger.error("未知环境类型: %s", env_type)
             return None
 
         config = ENV_CONFIG[env_type]
-        repo_path = str(git_manager._repo_path(project_id))
+        repo_path = str(git_manager.git_manager._repo_path(project_id))
 
         # 游戏引擎项目跳过 HTTP 静态预览（dev 无入口文件 / test+prod clone 体积过大）
         skip_reason = await cls._skip_preview_reason(project_id, env_type, repo_path)
@@ -321,50 +352,14 @@ class DeployAgent(BaseAgent):
         # 确定分支
         if not branch:
             if env_type == "dev":
-                branch = await git_manager.get_current_branch(project_id)
+                branch = await git_manager.git_manager.get_current_branch(project_id)
             else:
                 branch = config.get("branch", "main")
 
         try:
             # 对 test/prod 环境：从仓库 checkout 到隔离目录
             if env_type != "dev":
-                deploy_dir = Path(deploy_path)
-                deploy_dir.mkdir(parents=True, exist_ok=True)
-
-                # 如果隔离目录没有 .git，用 git worktree 或 copy
-                git_dir = deploy_dir / ".git"
-                if not git_dir.exists():
-                    # 使用 git clone --branch 从本地仓库 clone
-                    rc, _, err = await git_manager._run_git(
-                        str(deploy_dir.parent),
-                        "clone", "--branch", branch, "--single-branch",
-                        repo_path, str(deploy_dir),
-                    )
-                    if rc != 0:
-                        # clone 失败则直接复制文件
-                        logger.warning("git clone 到 %s 失败: %s, 使用文件复制", env_type, err)
-                        if deploy_dir.exists():
-                            shutil.rmtree(deploy_dir, ignore_errors=True)
-                        shutil.copytree(repo_path, str(deploy_dir),
-                                       ignore=shutil.ignore_patterns('.git', '__pycache__', '*.pyc'))
-                else:
-                    # 已有 .git，fetch + checkout
-                    await git_manager._run_git(str(deploy_dir), "fetch", "origin")
-                    # 隔离部署目录（{repo}_{env}）的部署前清理，非用户源码目录，允许
-                    await git_manager._run_git(str(deploy_dir), "clean", "-fd", allow_destructive=True)
-                    await git_manager._run_git(str(deploy_dir), "checkout", branch)
-                    await git_manager._run_git(str(deploy_dir), "pull", "origin", branch)
-
-                # Vite/H5 项目构建产物在 dist/（通常未纳入 git），每次部署强制同步主仓库最新 dist/
-                src_dist = Path(repo_path) / "dist"
-                dst_dist = deploy_dir / "dist"
-                if (src_dist / "index.html").is_file():
-                    try:
-                        if dst_dist.exists():
-                            shutil.rmtree(str(dst_dist), ignore_errors=True)
-                        shutil.copytree(str(src_dist), str(dst_dist), dirs_exist_ok=True)
-                    except Exception as _ce:
-                        logger.debug("复制 dist 到 %s 失败（忽略）: %s", env_type, _ce)
+                await _prepare_isolated_deploy(deploy_path, repo_path, branch, env_type)
 
             # 停掉旧的预览服务进程（如有）
             key = (project_id, env_type)
@@ -373,7 +368,7 @@ class DeployAgent(BaseAgent):
                 try:
                     old["process"].terminate()
                     await asyncio.sleep(0.2)
-                except Exception:
+                except OSError:
                     pass
 
             # Vite/H5 打包项目优先服务 dist/ 目录（否则根 index.html 引用 /src/main.ts 浏览器无法直接跑）
@@ -386,7 +381,7 @@ class DeployAgent(BaseAgent):
             # 端口跟随后端实际配置（.env PORT 可改），不能硬编码
             from config import settings as _settings
             port = _settings.PORT
-            url = _builtin_preview_url(project_id, env_type, port)
+            url = _builtin_preview_url(project_id, env_type)
             cls._preview_servers[key] = {
                 "port": port,
                 "process": None,
@@ -396,13 +391,13 @@ class DeployAgent(BaseAgent):
             }
 
             # 获取当前 commit
-            rc, commit_hash, _ = await git_manager._run_git(
+            rc, commit_hash, _ = await git_manager.git_manager._run_git(
                 deploy_path if env_type != "dev" else repo_path,
                 "rev-parse", "--short", "HEAD",
             )
 
             # 更新数据库环境记录
-            existing = await db.fetch_one(
+            existing = await database.db.fetch_one(
                 "SELECT id FROM project_environments WHERE project_id = ? AND env_type = ?",
                 (project_id, env_type),
             )
@@ -413,19 +408,19 @@ class DeployAgent(BaseAgent):
                 "status": "running",
                 "url": url,
                 "last_commit": commit_hash if rc == 0 else None,
-                "last_deployed_at": now_iso(),
+                "last_deployed_at": utils.now_iso(),
             }
             if existing:
-                await db.update("project_environments", env_data,
+                await database.db.update("project_environments", env_data,
                                 "id = ?", (existing["id"],))
             else:
                 env_data.update({
-                    "id": generate_id("ENV"),
+                    "id": utils.generate_id("ENV"),
                     "project_id": project_id,
                     "env_type": env_type,
-                    "created_at": now_iso(),
+                    "created_at": utils.now_iso(),
                 })
-                await db.insert("project_environments", env_data)
+                await database.db.insert("project_environments", env_data)
 
             logger.info("🌐 [%s] %s 已部署: %s (port=%d, branch=%s, commit=%s)",
                         env_type, config["label"], url, port, branch,
@@ -439,7 +434,6 @@ class DeployAgent(BaseAgent):
     @classmethod
     async def stop_env(cls, project_id: str, env_type: str):
         """停止环境预览服务"""
-        from database import db
         from utils import now_iso
 
         key = (project_id, env_type)
@@ -447,10 +441,10 @@ class DeployAgent(BaseAgent):
         if old:
             try:
                 old["process"].terminate()
-            except Exception:
+            except OSError:
                 pass
 
-        await db.execute(
+        await database.db.execute(
             "UPDATE project_environments SET status = 'inactive' WHERE project_id = ? AND env_type = ?",
             (project_id, env_type),
         )

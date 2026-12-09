@@ -10,6 +10,10 @@ priority=100，高于 Web 的 50，让 UE 项目优先命中这里。
 """
 from __future__ import annotations
 
+from datetime import datetime
+from pathlib import Path
+from pathlib import Path as _P
+import asyncio
 import logging
 from typing import Any, Dict, List
 
@@ -20,7 +24,24 @@ from ci.strategies.base import (
     PipelineStage,
 )
 
+from ci.strategies.ue_output import BuildOutput, outcome
+from database import db
+from events import event_manager
+from git_manager import git_manager
+from models import CIBuildStatus
+from plugins.registry import require_action
+from repositories import ci_builds
+from runtime_facade import chat_api
+from utils import generate_id, now_iso
+
 logger = logging.getLogger("ci.strategies.ue")
+
+
+async def _emit(project_id, topic, payload):
+    try:
+        await event_manager.publish_to_project(project_id, topic, payload)
+    except Exception:
+        logger.warning("构建 %s 无法推送 %s", payload["build_id"], topic, exc_info=True)
 
 
 class UECIStrategy(CIStrategy):
@@ -112,10 +133,6 @@ class UECIStrategy(CIStrategy):
 
         为了让前端构建历史可查，也会往 ci_builds 表插一条记录。
         """
-        from models import CIBuildStatus
-        from database import db
-        from utils import generate_id, now_iso
-        from events import event_manager
 
         valid = {bt.id for bt in self.build_types()}
         if build_type not in valid:
@@ -124,7 +141,6 @@ class UECIStrategy(CIStrategy):
         # 写 ci_builds 行（让构建历史可见）
         # UE 构建编译磁盘上当前分支的代码——记录实际分支供用户参考
         try:
-            from git_manager import git_manager
             current_branch = await git_manager.get_current_branch(project_id) or ""
         except Exception:
             current_branch = ""
@@ -140,7 +156,7 @@ class UECIStrategy(CIStrategy):
             "created_at": now_iso(),
         })
 
-        await event_manager.publish_to_project(project_id, "ci_build_started", {
+        await _emit(project_id, "ci_build_started", {
             "build_id": build_id,
             "build_type": build_type,
             "trigger": trigger,
@@ -148,205 +164,66 @@ class UECIStrategy(CIStrategy):
         })
 
         # 异步跑
-        import asyncio
         asyncio.create_task(self._run_build(build_id, project_id, build_type, kwargs))
         return {"build_id": build_id, "status": "pending", "strategy": "ue"}
 
     async def _run_build(
         self, build_id: str, project_id: str, build_type: str, kwargs: Dict
     ):
-        """在后台异步跑构建 + 更新 ci_builds 状态"""
-        import time, json
-        from models import CIBuildStatus
-        from database import db
-        from utils import now_iso
-        from events import event_manager
-
-        await db.update("ci_builds", {
-            "status": CIBuildStatus.RUNNING.value,
-            "started_at": now_iso(),
-        }, "id = ?", (build_id,))
-
-        # 实时累积 stdout（让 "详情" 抽屉在构建运行中也能显示内容）
-        _live_lines: List[str] = []
-        _live_flush_count = [0]
-
-        async def _flush_live_lines():
-            """每 10 行或每条重要行写进 DB 的 raw_output_tail（限 8KB）"""
-            tail = "\n".join(_live_lines[-400:])[-8192:]
+        """认领先于执行。只有成功写入终态的调用能发布结果、通知和缺陷。"""
+        if not await ci_builds.claim(db, project_id, build_id):
+            return
+        with BuildOutput.buffer() as stream:
+            output = BuildOutput(stream, db, event_manager, project_id, build_id, build_type)
             try:
-                await db.update("ci_builds", {"raw_output_tail": tail}, "id = ?", (build_id,))
-            except Exception:
-                pass
-
-        async def _log_cb(line: str):
-            try:
-                # 事件类型按 build_type 分派，前端既有订阅器能接住
-                event_type = {
-                    "ubt_compile": "ue_compile_log",
-                    "playtest": "ue_playtest_log",
-                    "package_client": "ue_package_log",
-                    "package_server": "ue_package_log",
-                    "take_screenshot": "ue_screenshot_log",
-                }.get(build_type, "ci_build_log")
-                await event_manager.publish_to_project(project_id, event_type, {"line": line})
-                # 同时写 DB，让"详情"抽屉轮询时能看到实时内容
-                _live_lines.append(line)
-                _live_flush_count[0] += 1
-                if _live_flush_count[0] % 10 == 0 or any(k in line.lower() for k in ("[cmd]", "cmd:", "error", "warning", "result", "started", "[screenshot]", "[ubt]", "[playtest]")):
-                    await _flush_live_lines()
-            except Exception:
-                pass
-
-        data: Dict[str, Any] = {}
-        logs = []
-        try:
-            if build_type == "ubt_compile":
-                from plugins.registry import require_action
-                result = await require_action("ue_compile_check").run({
-                    "project_id": project_id,
-                    "log_callback": _log_cb,
-                    **kwargs,
+                result = await self._run_action(project_id, build_type, kwargs, output.line)
+                if not await ci_builds.running(db, project_id, build_id):
+                    return
+                fields = outcome(result, build_type, output)
+            except Exception as exc:
+                logger.exception("UE %s 构建失败", build_type)
+                error = f"{type(exc).__name__}: {exc}"
+                fields = {"status": "failed", "error_message": error[:500], "completed_at": now_iso(),
+                          "raw_output_tail": output.last_lines() or None}
+                if not await ci_builds.update_running(db, project_id, build_id, fields):
+                    return
+                await _emit(project_id, "ci_build_failed", {
+                    "build_id": build_id, "build_type": build_type, "error_message": error,
                 })
-                data = result.data or {}
-                logs.append({"step": "ubt_compile", "passed": data.get("status") == "success"})
+                await self._proactive_diagnose(project_id, build_type, {"status": "error", "message": error}, build_id)
+                return
 
-            elif build_type == "playtest":
-                from plugins.registry import require_action
-                result = await require_action("ue_playtest").run({
-                    "project_id": project_id,
-                    "log_callback": _log_cb,
-                    **kwargs,
-                })
-                data = result.data or {}
-                logs.append({"step": "playtest", "passed": data.get("status") == "success", "v": "v2"})
+        if not await ci_builds.update_running(db, project_id, build_id, fields):
+            return
+        data = result.data or {}
+        await _emit(project_id, "ci_build_completed", {
+            "build_id": build_id, "build_type": build_type, "status": fields["status"], "strategy": "ue",
+        })
+        if build_type == "take_screenshot" and data.get("screenshots"):
+            await self._save_screenshot_to_chat(project_id, data["screenshots"], build_id)
+        if fields["status"] == "failed":
+            await self._proactive_diagnose(project_id, build_type, data, build_id)
+            if build_type == "ubt_compile" and (data.get("errors") or data.get("status") == "error"):
+                await self._create_ci_compile_bug(project_id, build_id, data)
 
-            elif build_type == "take_screenshot":
-                from plugins.registry import require_action
-                result = await require_action("ue_screenshot").run({
-                    "project_id": project_id,
-                    "log_callback": _log_cb,
-                    **kwargs,
-                })
-                data = result.data or {}
-                shots = data.get("screenshots") or []
-                logs.append({
-                    "step": "take_screenshot",
-                    "passed": data.get("status") == "success",
-                    "screenshots": shots,
-                })
-                # 截图成功 → 把结果图持久化到项目聊天（让 AI 助手面板显示）
-                if shots:
-                    await self._save_screenshot_to_chat(project_id, shots, build_id)
-
-            elif build_type == "package_client":
-                from plugins.registry import require_action
-                result = await require_action("ue_package").run({
-                    "project_id": project_id,
-                    "log_callback": _log_cb,
-                    "platform": kwargs.get("platform", "Win64"),
-                    "configuration": kwargs.get("configuration", "Shipping"),
-                    **kwargs,
-                })
-                data = result.data or {}
-                logs.append({"step": "package_client", "passed": data.get("status") == "success"})
-
-            else:
-                raise RuntimeError(f"unsupported ue build_type: {build_type}")
-
-            status = (
-                CIBuildStatus.SUCCESS.value
-                if data.get("status") == "success"
-                else CIBuildStatus.FAILED.value
-            )
-            err_msgs = data.get("errors") or []
-            # 末尾 8KB stdout 存进 raw_output_tail，供前端"详情"弹窗显示
-            _tail_raw = (data.get("raw_tail") or data.get("partial_output") or "")[-8192:]
-            # 在行边界截断，避免显示时末行被切断
-            if len(_tail_raw) == 8192 and "\n" in _tail_raw:
-                _tail_raw = _tail_raw[_tail_raw.index("\n") + 1:]
-            raw_tail = _tail_raw
-            raw_head = (data.get("raw_head") or "")[:2048]
-            raw_output = (raw_head + "\n...\n" + raw_tail).strip() if raw_head and raw_tail else (raw_head or raw_tail)
-            # error_message：优先编译错误列表，fallback 到 action message（如"游戏模块未编译"）
-            if err_msgs:
-                saved_err_msg = "; ".join(
-                    f"{(e.get('file') or '?').split(chr(92))[-1]}:{e.get('line', '?')} {e.get('code', '')} {(e.get('msg') or '')[:80]}"
-                    for e in err_msgs[:3]
-                )[:500]
-            elif status == CIBuildStatus.FAILED.value:
-                try:
-                    _msg = result.message if hasattr(result, 'message') else ""
-                    _fb  = f"status={data.get('status')} exit={data.get('exit_code')}"
-                    saved_err_msg = (_msg or _fb)[:500]
-                except Exception as _se:
-                    saved_err_msg = f"SAVE_ERR:{type(_se).__name__}:{_se}"[:500]
-            else:
-                saved_err_msg = None
-            # 完整 stdout 写文件（供历史查询）
-            log_file_path = None
-            full_text = (data.get("raw_head") or "") + (data.get("raw_tail") or "")
-            if not full_text:
-                full_text = "\n".join(_live_lines)
-            if full_text:
-                try:
-                    from pathlib import Path as _Path
-                    log_dir = _Path(__file__).parent.parent.parent / "data" / "build_logs"
-                    log_dir.mkdir(parents=True, exist_ok=True)
-                    log_file = log_dir / f"{build_id}.log"
-                    log_file.write_text(full_text, encoding="utf-8", errors="replace")
-                    log_file_path = str(log_file)
-                except Exception as _le:
-                    logger.warning("写 build log 文件失败: %s", _le)
-
-            await db.update("ci_builds", {
-                "status": status,
-                "build_log": json.dumps(logs, ensure_ascii=False),
-                "error_message": saved_err_msg,
-                "raw_output_tail": raw_output[:10240] if raw_output else None,
-                "log_file_path": log_file_path,
-                "completed_at": now_iso(),
-            }, "id = ?", (build_id,))
-
-            await event_manager.publish_to_project(project_id, "ci_build_completed", {
-                "build_id": build_id,
-                "build_type": build_type,
-                "status": "success" if status == CIBuildStatus.SUCCESS.value else "failed",
-                "strategy": "ue",
-            })
-
-            # v0.19.x 主动诊断 + 自动创建 Bug
-            if status == CIBuildStatus.FAILED.value:
-                await self._proactive_diagnose(project_id, build_type, data, build_id)
-                # CI 触发的编译失败同样创建 Bug（走正式 Bug 流程）
-                if build_type == "ubt_compile" and (data.get("errors") or data.get("status") == "error"):
-                    await self._create_ci_compile_bug(project_id, build_id, data)
-
-        except Exception as e:
-            import traceback
-            tb = traceback.format_exc()
-            logger.error("UE %s build 异常: %s\n%s", build_type, repr(e), tb)
-            err_msg = f"{type(e).__name__}: {e}"
-            await db.update("ci_builds", {
-                "status": CIBuildStatus.FAILED.value,
-                "error_message": err_msg[:500],
-                "completed_at": now_iso(),
-            }, "id = ?", (build_id,))
-            await event_manager.publish_to_project(project_id, "ci_build_failed", {
-                "build_id": build_id,
-                "build_type": build_type,
-                "error_message": err_msg,
-            })
-            # 异常情况也主动通知
-            await self._proactive_diagnose(project_id, build_type, {"status": "error", "message": err_msg}, build_id)
+    async def _run_action(self, project_id, build_type, kwargs, log_callback):
+        actions = {"ubt_compile": "ue_compile_check", "playtest": "ue_playtest",
+                   "take_screenshot": "ue_screenshot", "package_client": "ue_package"}
+        if build_type not in actions:
+            raise ValueError(f"unsupported ue build_type: {build_type}")
+        params = dict(kwargs)
+        if build_type == "package_client":
+            params.setdefault("platform", "Win64")
+            params.setdefault("configuration", "Shipping")
+        return await require_action(actions[build_type]).run({
+            **params, "project_id": project_id, "log_callback": log_callback,
+        })
 
     async def _create_ci_compile_bug(
         self, project_id: str, build_id: str, data: Dict[str, Any]
     ):
         """CI 手动触发编译失败时自动创建 Bug（与 SOP 路径统一）"""
         try:
-            from database import db
-            from utils import generate_id, now_iso
 
             errors = data.get("errors") or []
             err_brief = "; ".join(
@@ -388,8 +265,6 @@ class UECIStrategy(CIStrategy):
     ):
         """截图成功后把结果图写到项目 AI 助手聊天，刷新后可见"""
         try:
-            from api.chat import _save_chat_message
-            from pathlib import Path as _P
 
             img_urls = []
             for p in shot_paths[:3]:
@@ -404,7 +279,7 @@ class UECIStrategy(CIStrategy):
                 "project_id": project_id,
                 "build_id": build_id,
             }
-            await _save_chat_message(
+            await chat_api()._save_chat_message(
                 project_id=project_id,
                 role="assistant",
                 content=content,
@@ -423,7 +298,6 @@ class UECIStrategy(CIStrategy):
         聊天消息类型 ci_build_diagnosis，前端渲染为 AI 消息 + "创建修复工单" 按钮。
         """
         try:
-            from api.chat import _save_chat_message
 
             errors = data.get("errors") or []
             warnings = data.get("warnings") or []
@@ -476,7 +350,7 @@ class UECIStrategy(CIStrategy):
                 "has_errors": len(errors) > 0,
             }
 
-            await _save_chat_message(
+            await chat_api()._save_chat_message(
                 project_id=project_id,
                 role="assistant",
                 content=content,
@@ -516,14 +390,11 @@ class UECIStrategy(CIStrategy):
         self, project_id: str, env_name: str
     ) -> Dict[str, Any]:
         """UE 环境状态查询"""
-        from pathlib import Path
         from database import db
 
         if env_name == "editor_live":
             # v0.20 UCP：探测 9876 端口 + 检查游戏模块 DLL 是否存在
             from actions.ue_editor_control import probe_ucp
-            from git_manager import git_manager
-            from pathlib import Path as _P
 
             connected = await probe_ucp(timeout=2.0)
 
@@ -550,7 +421,6 @@ class UECIStrategy(CIStrategy):
 
         if env_name in ("packaged_win64", "dedicated_server"):
             # 看 <uproject_dir>/Packaged/<platform>-<config> 目录
-            from git_manager import git_manager
             repo_path = git_manager._repo_path(project_id)
             status: Dict[str, Any] = {"status": "inactive"}
             if repo_path and Path(repo_path).is_dir():
@@ -562,7 +432,6 @@ class UECIStrategy(CIStrategy):
                         (p.stat().st_size for p in archive_dir.rglob("*") if p.is_file()),
                         start=0,
                     )
-                    from datetime import datetime
                     mtime = archive_dir.stat().st_mtime
                     status = {
                         "status": "built",

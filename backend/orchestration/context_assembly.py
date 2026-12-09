@@ -15,25 +15,59 @@ UCP 探测仍检查 project_traits；本次只迁移实现，不改变该键与 
 - 状态都放在 `orch` 上，这个模块自己不存状态。
 - 函数内的延迟导入保持原样，测试的打桩打在这些源模块上。
 """
+from repositories import artifacts as artifacts_repo
+from repositories import bugs as bugs_repo
+import git_manager
 import json
 import logging
+from repositories import projects as project_repo
 from pathlib import Path
 from typing import Dict
+from repositories import requirements as requirement_repo
 
 logger = logging.getLogger("orchestrator")
 
 
+async def _add_project_settings(db, project_id, context):
+    # v0.18 Phase B：注入项目级 UE 配置（引擎/uproject/target 等），供
+    # UECompileCheckAction / InstantiateUETemplateAction 等 UE 相关 action 透传使用。
+    # 这样 DevAgent.run_engine_compile 不再需要每次从前端卡片 context 里取。
+    #
+    # v0.19.x A 方案：同时注入 traits，让 SelfTestAction 按 trait 分 UE / web 分支
+    try:
+        traits_row = await project_repo.find_trait_column(db, project_id)
+        raw = (traits_row or {}).get("traits") or "[]"
+        try:
+            traits_list = project_repo.decode_trait_json(raw) if isinstance(raw, str) else list(raw)
+        except Exception:
+            traits_list = []
+        if isinstance(traits_list, list):
+            context["traits"] = [str(t) for t in traits_list if t]
+    except Exception as e:
+        logger.debug("读 traits 失败（忽略）: %s", e)
+
+    try:
+        proj_row = await project_repo.ue_build_settings(db, project_id)
+        if proj_row:
+            for k, v in proj_row.items():
+                if v is not None and v != "":
+                    context[k] = v
+            # uproject_path 若是相对路径，拼成绝对
+            up = context.get("uproject_path")
+            if up and not Path(up).is_absolute():
+                rp = git_manager.git_manager._repo_path(project_id)
+                if rp:
+                    context["uproject_path"] = str(Path(rp) / up)
+    except Exception as e:
+        logger.warning("读取项目 UE 配置失败（非致命）: %s", e)
+
+
 async def build_context(orch, db, ticket: Dict, agent_name: str = "") -> Dict:
     """构建 Agent 执行上下文"""
-    requirement = await db.fetch_one(
-        "SELECT * FROM requirements WHERE id = ?", (ticket["requirement_id"],)
-    )
+    requirement = await requirement_repo.get_by_id(db, ticket["requirement_id"])
 
     # 获取之前的执行结果
-    prev_results = await db.fetch_all(
-        "SELECT * FROM artifacts WHERE ticket_id = ? ORDER BY created_at",
-        (ticket["id"],),
-    )
+    prev_results = await artifacts_repo.chronological_for_ticket(db, ticket["id"])
 
     project_id = ticket.get("project_id", "")
     req_short = (ticket["requirement_id"] or "standalone")[-6:]
@@ -66,14 +100,20 @@ async def build_context(orch, db, ticket: Dict, agent_name: str = "") -> Dict:
         "_ticket_progress_cb": orch._make_ticket_progress_callback(project_id, ticket["id"]),
     }
 
+    if agent_name == "DevAgent" and ticket.get("result"):
+        try:
+            prior = json.loads(ticket["result"]) if isinstance(ticket["result"], str) else ticket["result"]
+            if isinstance(prior, dict) and prior.get("status") == "development_failed" and prior.get("self_test"):
+                context["_rejected_candidate"] = prior
+        except (TypeError, ValueError):
+            pass
+
     # 返工失败信号（rejection_reason / test_issues）注入，供反思 Action 读取
     await orch._inject_rejection_context(context, ticket)
 
     # 若为 BUG ticket，附加 BUG 原始信息
     if ticket.get("type") == "bug":
-        bug = await db.fetch_one(
-            "SELECT * FROM bugs WHERE ticket_id = ?", (ticket["id"],)
-        )
+        bug = await bugs_repo.for_ticket(db, ticket["id"])
         if bug:
             context["bug_id"] = bug["id"]
             context["bug_priority"] = bug.get("priority", "medium")
@@ -98,45 +138,7 @@ async def build_context(orch, db, ticket: Dict, agent_name: str = "") -> Dict:
             except json.JSONDecodeError:
                 context["test_result"] = {}
 
-    # v0.18 Phase B：注入项目级 UE 配置（引擎/uproject/target 等），供
-    # UECompileCheckAction / InstantiateUETemplateAction 等 UE 相关 action 透传使用。
-    # 这样 DevAgent.run_engine_compile 不再需要每次从前端卡片 context 里取。
-    #
-    # v0.19.x A 方案：同时注入 traits，让 SelfTestAction 按 trait 分 UE / web 分支
-    try:
-        traits_row = await db.fetch_one(
-            "SELECT traits FROM projects WHERE id = ?", (project_id,),
-        )
-        raw = (traits_row or {}).get("traits") or "[]"
-        try:
-            traits_list = json.loads(raw) if isinstance(raw, str) else list(raw)
-        except Exception:
-            traits_list = []
-        if isinstance(traits_list, list):
-            context["traits"] = [str(t) for t in traits_list if t]
-    except Exception as e:
-        logger.debug("读 traits 失败（忽略）: %s", e)
-
-    try:
-        proj_row = await db.fetch_one(
-            """SELECT ue_engine_path, ue_engine_version, ue_engine_type,
-                          uproject_path, ue_target_name, ue_target_platform, ue_target_config
-                   FROM projects WHERE id = ?""",
-            (project_id,),
-        )
-        if proj_row:
-            for k, v in proj_row.items():
-                if v is not None and v != "":
-                    context[k] = v
-            # uproject_path 若是相对路径，拼成绝对
-            up = context.get("uproject_path")
-            if up and not Path(up).is_absolute():
-                from git_manager import git_manager
-                rp = git_manager._repo_path(project_id)
-                if rp:
-                    context["uproject_path"] = str(Path(rp) / up)
-    except Exception as e:
-        logger.warning("读取项目 UE 配置失败（非致命）: %s", e)
+    await _add_project_settings(db, project_id, context)
 
     # === 增量开发上下文：读取仓库中已有文件 ===
     try:

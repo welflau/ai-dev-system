@@ -23,6 +23,7 @@ import logging
 import os
 import re
 import sqlite3
+from contextlib import closing
 import urllib.parse
 from datetime import datetime, timezone
 from pathlib import Path
@@ -33,6 +34,7 @@ from .base import (
     ExternalSessionDetail,
     ExternalSessionSummary,
     contains_query,
+    json_object,
     match_snippet,
 )
 
@@ -61,7 +63,7 @@ def _ro_connect(path: Path) -> sqlite3.Connection:
     - mode=ro：不建 journal/wal
     - immutable=1：声明文件不会变，SQLite 直接跳过锁协商（Cursor 独占锁打开的 db 才能被我们读）
     """
-    uri = f"file:{path.as_posix()}?mode=ro&immutable=1"
+    uri = f"{path.resolve().as_uri()}?mode=ro&immutable=1"
     return sqlite3.connect(uri, uri=True)
 
 
@@ -225,7 +227,7 @@ class CursorProvider:
         placeholders = ",".join("?" * len(hashes))
         q = (query or "").strip()
         try:
-            with _ro_connect(db_path) as conn:
+            with closing(_ro_connect(db_path)) as conn:
                 conn.row_factory = sqlite3.Row
                 rows = conn.execute(
                     f"SELECT composerId, workspaceId, createdAt, lastUpdatedAt, value "
@@ -263,20 +265,21 @@ class CursorProvider:
             kept.append(summary)
         return kept
 
-    def get_session(self, composer_id: str) -> Optional[ExternalSessionDetail]:
+    def get_session(self, composer_id: str, candidate_roots: Optional[List[str]] = None) -> Optional[ExternalSessionDetail]:
         if not self.available:
             return None
         assert self.user_dir is not None
+        allowed = set(self._match_workspaces(candidate_roots)) if candidate_roots is not None else None
         db_path = self.user_dir / "globalStorage" / "state.vscdb"
         try:
-            with _ro_connect(db_path) as conn:
+            with closing(_ro_connect(db_path)) as conn:
                 conn.row_factory = sqlite3.Row
                 head = conn.execute(
                     "SELECT composerId, workspaceId, createdAt, lastUpdatedAt, value "
                     "FROM composerHeaders WHERE composerId = ?",
                     (composer_id,),
                 ).fetchone()
-                if not head:
+                if not head or (allowed is not None and head["workspaceId"] not in allowed):
                     return None
                 summary = _row_to_summary(head)
                 if not summary:
@@ -304,9 +307,8 @@ class CursorProvider:
                     ).fetchone()
                     if not bubble_row:
                         continue
-                    try:
-                        bubble = json.loads(bubble_row["value"])
-                    except Exception:
+                    bubble = json_object(bubble_row["value"])
+                    if bubble is None:
                         continue
                     msg = _bubble_to_msg(bubble_id, bubble, entry.get("type"))
                     # Cursor 自己会写一些彻底没内容的占位 bubble（text/thinking/toolFormerData/images
@@ -350,7 +352,7 @@ class CursorProvider:
         assert self.user_dir is not None
         db_path = self.user_dir / "globalStorage" / "state.vscdb"
         try:
-            with _ro_connect(db_path) as conn:
+            with closing(_ro_connect(db_path)) as conn:
                 conn.row_factory = sqlite3.Row
                 row = conn.execute(
                     "SELECT workspaceId FROM composerHeaders WHERE composerId = ?",
@@ -371,7 +373,7 @@ class CursorProvider:
         assert self.user_dir is not None
         db_path = self.user_dir / "globalStorage" / "state.vscdb"
         try:
-            with _ro_connect(db_path) as conn:
+            with closing(_ro_connect(db_path)) as conn:
                 conn.row_factory = sqlite3.Row
                 data_row = conn.execute(
                     "SELECT value FROM cursorDiskKV WHERE key = ?",
@@ -394,9 +396,8 @@ class CursorProvider:
                     ).fetchone()
                     if not bubble_row:
                         continue
-                    try:
-                        bubble = json.loads(bubble_row["value"])
-                    except Exception:
+                    bubble = json_object(bubble_row["value"])
+                    if bubble is None:
                         continue
                     sel = ((bubble.get("context") or {}).get("selectedImages")) or []
                     for img in sel:
@@ -429,7 +430,7 @@ def _conversation_order(conn: sqlite3.Connection, composer_id: str, data_json: O
     if isinstance(data_json, dict):
         raw_inline = data_json.get("fullConversationHeadersOnly") or []
         if isinstance(raw_inline, list):
-            inline = raw_inline
+            inline = [item for item in raw_inline if isinstance(item, dict)]
     chunked = _load_header_chunks(
         conn, composer_id, data_json.get("headerLog") if isinstance(data_json, dict) else None
     )
@@ -471,7 +472,7 @@ def _load_header_chunks(conn: sqlite3.Connection, composer_id: str, header_log) 
             raw = raw.decode("utf-8", "replace")
         try:
             chunk = json.loads(raw)
-        except Exception:
+        except (ValueError, TypeError, RecursionError):
             continue
         if isinstance(chunk, list):
             merged.extend(item for item in chunk if isinstance(item, dict))
@@ -499,7 +500,7 @@ def _order_from_bubbles(conn: sqlite3.Connection, composer_id: str) -> List[dict
             raw = raw.decode("utf-8", "replace")
         try:
             bubble = json.loads(raw)
-        except Exception:
+        except (ValueError, TypeError, RecursionError):
             continue
         if not isinstance(bubble, dict):
             continue
@@ -547,7 +548,7 @@ def _bubble_search_blob(bubble: dict) -> str:
             elif val is not None:
                 try:
                     parts.append(json.dumps(val, ensure_ascii=False))
-                except Exception:
+                except (ValueError, TypeError, RecursionError):
                     pass
     return "\n".join(parts)
 
@@ -591,10 +592,7 @@ def _content_snippets(conn: sqlite3.Connection, composer_ids: List[str], query: 
 
 def _row_to_summary(row) -> Optional[ExternalSessionSummary]:
     """composerHeaders 一行 → Summary。空 draft 过滤掉。"""
-    try:
-        value = json.loads(row["value"])
-    except Exception:
-        value = {}
+    value = json_object(row["value"]) or {}
     # 空 draft（isDraft=True + isArchived=True）是"新建会话但没发出一句话"的 UI 占位，不列出
     if value.get("isDraft") and value.get("isArchived"):
         return None
@@ -827,18 +825,14 @@ def _attach_files_changed(blob_fetch, messages: List[ExternalMessage]) -> List[E
                     continue
                 if data.get("status") != "completed":
                     continue
-                try:
-                    params = json.loads(data.get("params") or "{}")
-                    result = json.loads(data.get("result") or "{}")
-                except Exception:
+                params = json_object(data.get("params") or "{}")
+                result = json_object(data.get("result") or "{}")
+                if params is None or result is None:
                     continue
                 path = params.get("relativeWorkspacePath") or ""
                 if not path:
-                    try:
-                        path = json.loads(data.get("rawArgs") or "{}").get("path") or ""
-                    except Exception:
-                        path = ""
-                if not path:
+                    path = (json_object(data.get("rawArgs")) or {}).get("path")
+                if not isinstance(path, str) or not path:
                     continue
                 turn_has_edit = True
                 ch = turn_chains.get(path)

@@ -8,7 +8,6 @@ from typing import Any, Dict, List
 from pydantic import BaseModel, Field
 from actions.base import ActionBase, ActionResult
 from actions.action_node import ActionNode
-from llm_client import llm_client
 
 logger = logging.getLogger("action.summarize_code")
 
@@ -64,7 +63,7 @@ class SummarizeCodeAction(ActionBase):
             expected_type=ProjectSummary,
             instruction="分析项目代码，输出项目理解报告。",
         )
-        await node.fill(req=req_context, llm=llm_client, max_tokens=2000)
+        await node.fill(req=req_context, llm=self.model_client, max_tokens=2000)
 
         summary = node.instruct_content
         if summary:

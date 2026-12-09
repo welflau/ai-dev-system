@@ -21,13 +21,14 @@
 这个模块多出的一处改动：`seq_index` 原来读 `TicketOrchestrator._STATUS_SUFFIXES`，
 这里不能导入 `orchestrator`，改成读本模块的 `STATUS_SUFFIXES`。类上的同名属性指向同一个对象。
 """
-import json
 import logging
 from typing import List, Optional
 
+from repositories import projects as project_repo
 from events import event_manager
 from models import TicketStatus
-from utils import now_iso
+from repositories import phase_rewind, tickets as ticket_repo, ticket_state
+from orchestration import ticket_log
 
 logger = logging.getLogger("orchestrator")
 
@@ -72,10 +73,7 @@ async def resolve_phase_entry_status(
     }.get(from_phase, (from_phase,))
 
     try:
-        row = await db.fetch_one(
-            "SELECT traits FROM projects WHERE id = ?", (project_id,)
-        )
-        traits = json.loads((row or {}).get("traits") or "[]")
+        traits = await project_repo.get_traits(db, project_id)
         if isinstance(traits, list) and traits:
             from sop.loader import compose_sop
             stages = compose_sop(traits=traits, ticket_type=ticket_type).get("stages", [])
@@ -111,22 +109,12 @@ async def reset_phases(
         return False
 
     phases_to_reset = orch.PHASE_ORDER[idx:]
-    ts = now_iso()
-
-    # 检查重置次数（取 from_phase 的 reset_count）
-    row = await db.fetch_one(
-        "SELECT reset_count FROM ticket_phase_status WHERE ticket_id=? AND phase=?",
-        (ticket_id, from_phase),
-    )
-    current_count = (row or {}).get("reset_count", 0)
-    new_count = current_count + 1
-
+    result = await phase_rewind.reset(db, project_id, ticket_id, phases_to_reset, reason,
+                                      orch.MAX_RESET_COUNT, orch._HARD_TERMINAL)
+    if result is None:
+        return False
+    new_count, snapshot = result
     if new_count > orch.MAX_RESET_COUNT:
-        # 超过阈值 → blocked，等待人工
-        await db.execute(
-            "UPDATE tickets SET status='blocked', updated_at=? WHERE id=?",
-            (ts, ticket_id),
-        )
         orch._pending_restart.pop(ticket_id, None)
         await orch.post_milestone_comment(
             ticket_id, project_id,
@@ -137,45 +125,7 @@ async def reset_phases(
         logger.warning("reset_phases: ticket %s 超过重置上限，自动 blocked", ticket_id)
         return False
 
-    # 更新/插入阶段状态
-    for phase in phases_to_reset:
-        existing = await db.fetch_one(
-            "SELECT reset_count FROM ticket_phase_status WHERE ticket_id=? AND phase=?",
-            (ticket_id, phase),
-        )
-        if existing:
-            await db.execute(
-                """UPDATE ticket_phase_status
-                       SET status='pending', reset_count=reset_count+1,
-                           last_reset_reason=?, last_reset_at=?, completed_at=NULL
-                       WHERE ticket_id=? AND phase=?""",
-                (reason, ts, ticket_id, phase),
-            )
-        else:
-            await db.insert("ticket_phase_status", {
-                "ticket_id": ticket_id, "phase": phase,
-                "status": "pending", "reset_count": 1,
-                "last_reset_reason": reason, "last_reset_at": ts,
-            })
-
-    # 写时间轴日志
-    await orch._add_layer_log(
-        ticket_id, project_id,
-        action="phase_reset", layer="harness",
-        detail={
-            "from_phase": from_phase,
-            "phases": phases_to_reset,
-            "reason": reason,
-            "reset_count": new_count,
-        },
-    )
-
-    # === 真正把工单退回去重跑 ===
-    # ticket_phase_status 只是审计记录，orchestrator 派单看的是 tickets.status，
-    # 光写上面那张表工单会原地不动（用户却看到「已重置」）。
-    restarted = await orch._rewind_ticket_status(
-        ticket_id, project_id, from_phase, reason,
-    )
+    restarted = await orch._rewind_ticket_status(ticket_id, project_id, from_phase, reason, snapshot=snapshot)
 
     logger.info(
         "reset_phases: ticket %s from=%s reason=%s restarted=%s",
@@ -202,10 +152,7 @@ async def sop_status_sequence(
     try:
         from sop.loader import _statuses_for_sop_stage, _TERMINAL_STATUSES
 
-        row = await db.fetch_one(
-            "SELECT traits FROM projects WHERE id = ?", (project_id,)
-        )
-        traits = json.loads((row or {}).get("traits") or "[]")
+        traits = await project_repo.get_traits(db, project_id)
         if isinstance(traits, list) and traits:
             from sop.loader import compose_sop
             stages = compose_sop(traits=traits, ticket_type=ticket_type).get("stages", [])
@@ -279,15 +226,14 @@ async def rewind_ticket_status(
     project_id: str,
     from_phase: str,
     reason: str,
+    *, snapshot=None,
 ) -> bool:
     """把 tickets.status 退回 from_phase 的入口状态并触发重新派单。
 
     工单正在执行时不能直接改 —— 在途 Agent 收尾会用旧上下文覆盖 status。
     这种情况登记 `_pending_restart`，由 process_ticket 的 finally 收口时应用。
     """
-    ticket = await db.fetch_one(
-        "SELECT status, type FROM tickets WHERE id = ?", (ticket_id,)
-    )
+    ticket = snapshot or await ticket_repo.get_for_project(db, ticket_id=ticket_id, project_id=project_id)
     if not ticket:
         return False
 
@@ -310,6 +256,8 @@ async def rewind_ticket_status(
         return False
 
     if target == current_status:
+        if not await ticket_repo.matches_execution(db, project_id, ticket_id, current_status, ticket.get("active_run_id")):
+            return False
         # 已经站在入口状态上（如刚被打回），无需改写，直接催一脚重跑
         await orch._publish_ticket_ready(project_id, ticket_id)
         return True
@@ -325,9 +273,12 @@ async def rewind_ticket_status(
         return False
 
     # 在途执行：延后应用，避免被 Agent 结果覆盖
+    if not await ticket_repo.matches_execution(db, project_id, ticket_id, current_status, ticket.get("active_run_id")):
+        return False
     if ticket_id in orch._processing:
         orch._pending_restart[ticket_id] = {
             "status": target,
+            "run_id": ticket.get("active_run_id"),
             "reason": reason,
             "from_phase": from_phase,
         }
@@ -337,8 +288,8 @@ async def rewind_ticket_status(
         )
         return True
 
-    await orch._apply_status_rewind(ticket_id, project_id, current_status, target, reason)
-    return True
+    return await orch._apply_status_rewind(ticket_id, project_id, current_status, target, reason,
+                                           expected_run=ticket.get("active_run_id"))
 
 
 async def apply_status_rewind(
@@ -348,31 +299,43 @@ async def apply_status_rewind(
     from_status: str,
     target_status: str,
     reason: str,
-) -> None:
+    *, expected_run=None,
+) -> bool:
     """写回退状态 + 记日志 + 发 ticket_ready 让 orchestrator 立刻重新派单。"""
-    await db.update("tickets", {
-        "status": target_status,
-        "updated_at": now_iso(),
-    }, "id = ?", (ticket_id,))
-
-    requirement_id = None
-    try:
-        row = await db.fetch_one(
-            "SELECT requirement_id FROM tickets WHERE id = ?", (ticket_id,)
-        )
-        requirement_id = (row or {}).get("requirement_id")
-    except Exception:
-        pass
-
-    await orch._log(
-        project_id, requirement_id, ticket_id, "Orchestrator",
-        "phase_rewind", from_status, target_status,
-        f"阶段重置：工单退回 {target_status} 重新执行 | {reason}"[:500],
-        detail_data={"reason": reason},
-    )
-    await event_manager.publish_to_project(project_id, "ticket_status_changed", {
-        "ticket_id": ticket_id,
-        "from_status": from_status,
-        "to_status": target_status,
-    })
+    if from_status in orch._HARD_TERMINAL:
+        return False
+    message = f"阶段重置：工单退回 {target_status} 重新执行 | {reason}"[:500]
+    detail = {"message": message, "reason": reason}
+    # 相同状态只需催派，不制造一次虚假的状态变化。
+    if from_status == target_status:
+        if not await ticket_repo.matches_execution(db, project_id, ticket_id, from_status, expected_run):
+            return False
+    else:
+        log = await ticket_state.commit_transition(db, project_id=project_id, ticket_id=ticket_id, expected=from_status,
+            target=target_status, expected_run=expected_run, action="phase_rewind", agent="Orchestrator", detail=detail)
+        if log is None:
+            return False
+        await ticket_state.publish_log(project_id, log)
+        await ticket_log.mirror_log(log["requirement_id"], ticket_id, "Orchestrator", "phase_rewind",
+                                    from_status, target_status, message, {"reason": reason})
+        await event_manager.publish_to_project(project_id, "ticket_status_changed", {
+            "ticket_id": ticket_id, "from_status": from_status, "to_status": target_status,
+        })
     await orch._publish_ticket_ready(project_id, ticket_id)
+    return True
+
+
+async def apply_queued(orch, db, project_id, ticket_id, run, pending, *, release=False):
+    """排队时的 run 可以已正常收尾并清空；另一个 run 接手后不可抢回。"""
+    row = await ticket_repo.get_for_project(db, project_id=project_id, ticket_id=ticket_id)
+    if not row or row["status"] in orch._HARD_TERMINAL:
+        return False
+    if any(token and token != run.run_id for token in (row.get("active_run_id"), pending.get("run_id"))):
+        return False
+    target = pending["status"]
+    if await orch._is_forward_jump(project_id, row["status"], target, row.get("type")):
+        return False
+    if release:
+        orch._release_ticket(ticket_id)
+    return await orch._apply_status_rewind(ticket_id, project_id, row["status"], target, pending["reason"],
+                                           expected_run=row.get("active_run_id"))

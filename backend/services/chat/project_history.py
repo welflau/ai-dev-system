@@ -1,6 +1,8 @@
 """项目聊天面板的历史回退：跨会话取最近消息，按时间正序显示。"""
+from repositories import chat_history as chat_history_repo
 import json
 
+from repositories import projects as project_repo
 from database import db
 from .message_fields import decode_message
 
@@ -27,10 +29,7 @@ def _history_message(row):
 
 async def read_project_history(project_id: str, limit: int) -> list[dict] | None:
     """不存在的项目返回 None；存在但没有历史时返回空列表。"""
-    if not await db.fetch_one("SELECT id FROM projects WHERE id = ?", (project_id,)):
+    if not await project_repo.project_exists(db, project_id):
         return None
-    rows = await db.fetch_all(
-        """SELECT * FROM chat_messages WHERE project_id = ?
-           ORDER BY created_at DESC, id DESC LIMIT ?""", (project_id, limit),
-    )
+    rows = await chat_history_repo.recent_project(db, project_id, limit)
     return [_history_message(row) for row in reversed(rows)]

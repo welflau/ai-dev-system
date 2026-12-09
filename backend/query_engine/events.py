@@ -59,6 +59,7 @@ class ToolErrorEvent:
     tool: str
     error: str
     duration_ms: float
+    tool_use_id: str = ""
 
 
 @dataclass

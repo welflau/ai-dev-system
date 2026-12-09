@@ -1,6 +1,7 @@
 """
 GetBugsAction — 查询项目 Bug 列表
 """
+import database
 import logging
 from typing import Any, Dict
 
@@ -72,7 +73,6 @@ class GetBugsAction(ActionBase):
         limit = min(int(context.get("limit") or 20), 50)
 
         try:
-            from database import db
 
             conditions = ["b.project_id = ?"]
             params: list = [project_id]
@@ -88,7 +88,7 @@ class GetBugsAction(ActionBase):
                 params.extend([f"%{query}%", f"%{query}%"])
 
             where = " AND ".join(conditions)
-            rows = await db.fetch_all(
+            rows = await database.db.fetch_all(
                 f"""SELECT b.id, b.title, b.priority, b.status,
                            b.fix_notes, b.created_at, b.fixed_at,
                            t.title as ticket_title

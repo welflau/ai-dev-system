@@ -8,12 +8,15 @@ GetRequirementPipelineAction — 返回指定需求的 Pipeline 视图精简版
 - 当前正在跑的工单 + 上次活动时间（LLM 据此判断是否真卡住）
 - 最近一条 ticket_logs（便于分析失败原因）
 """
+from time_utils import minutes_since
 import logging
-from datetime import datetime
 from typing import Any, Dict, List
 
+from repositories import requirements as requirement_repo
 from actions.base import ActionBase, ActionResult
 from database import db
+from pipeline_view import build_pipeline_stages
+from runtime_facade import get_orchestrator
 
 logger = logging.getLogger("actions.chat.get_requirement_pipeline")
 
@@ -27,9 +30,7 @@ def _get_pipeline_cfg():
     """懒加载 SOP 派生的 pipeline 配置（stage defs + past/pre 映射）"""
     global _pipeline_cfg_cache
     if _pipeline_cfg_cache is None:
-        from sop.loader import build_pipeline_stages
         # P2 拆主环：经 L0 叶子门面取单例，不再反向 import orchestrator。
-        from runtime_facade import get_orchestrator
         _orch = get_orchestrator()
         _pipeline_cfg_cache = build_pipeline_stages(
             (_orch._sop_config if _orch is not None else None) or {}
@@ -45,16 +46,7 @@ _RUNNING_TICKET_STATUSES = {
 }
 
 
-def _calc_minutes_since(iso_str: str) -> int:
-    """返回距某个 ISO 时间的分钟数；解析失败返回 -1"""
-    if not iso_str:
-        return -1
-    try:
-        dt = datetime.fromisoformat(iso_str.replace("Z", "+00:00"))
-        now = datetime.now(dt.tzinfo) if dt.tzinfo else datetime.now()
-        return max(0, int((now - dt).total_seconds() / 60))
-    except Exception:
-        return -1
+_calc_minutes_since = minutes_since
 
 
 class GetRequirementPipelineAction(ActionBase):
@@ -99,10 +91,7 @@ class GetRequirementPipelineAction(ActionBase):
             return ActionResult(success=False, data={"type": "error", "message": "需求 ID/关键词不能为空"})
 
         # 定位需求：先精确，再模糊
-        req = await db.fetch_one(
-            "SELECT * FROM requirements WHERE id = ? AND project_id = ?",
-            (requirement_id, project_id),
-        )
+        req = await requirement_repo.get_for_project(db, requirement_id=requirement_id, project_id=project_id)
         if not req:
             req = await db.fetch_one(
                 "SELECT * FROM requirements WHERE project_id = ? AND title LIKE ? ORDER BY created_at DESC LIMIT 1",

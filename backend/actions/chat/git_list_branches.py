@@ -1,6 +1,7 @@
 """
 GitListBranchesAction — 查看分支列表（含当前分支）
 """
+import git_manager
 import logging
 from typing import Any, Dict
 
@@ -33,7 +34,6 @@ class GitListBranchesAction(ActionBase):
         }
 
     async def run(self, context: Dict[str, Any]) -> ActionResult:
-        from git_manager import git_manager
 
         project_id = context.get("project_id")
         if not project_id:
@@ -44,8 +44,8 @@ class GitListBranchesAction(ActionBase):
             return err
 
         try:
-            branches = await git_manager.list_branches(project_id)
-            current = await git_manager.get_current_branch(project_id)
+            branches = await git_manager.git_manager.list_branches(project_id)
+            current = await git_manager.git_manager.get_current_branch(project_id)
         except Exception as e:
             logger.error("git_list_branches 失败: %s", e)
             return ActionResult(

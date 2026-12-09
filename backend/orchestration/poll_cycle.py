@@ -5,8 +5,7 @@
 可流转工单通过依赖检查才入队；普通工单的 source 是 poll，子工单是 poll-sub。
 等待子工单的父工单在没有子项或子项全部完成时恢复。
 
-保留函数内对 contracts、datetime 和 llm_client.abort_ticket_cli 的导入。
-check_subtasks_complete 中原有的 WAITING_SUBTASKS_STATUS 导入未使用，搬移时保留。
+恢复时复查心跳、执行批次与需求状态。
 
 约定（`orchestration` 包里按职责拆出的模块都一样）：
 
@@ -19,11 +18,14 @@ check_subtasks_complete 中原有的 WAITING_SUBTASKS_STATUS 导入未使用，�
 - 状态都放在 `orch` 上，这个模块自己不存状态。
 - 函数内的延迟导入保持原样，测试的打桩打在这些源模块上。
 """
+from repositories import tickets as tickets_repo
+from time_utils import elapsed_seconds
 import json
 import logging
 
 from models import TicketStatus
-from utils import now_iso
+from orchestration.poll_recovery import recover
+from contracts import WAITING_SUBTASKS_STATUS
 
 logger = logging.getLogger("orchestrator")
 
@@ -37,29 +39,10 @@ async def poll_once(orch, db):
     #    硬编码软件阶段会漏掉 director_visual_in_progress，重启后轮询看不见，
     #    界面一直「正在干什么」其实进程已经死了。用 GLOB 扫全部 *_in_progress。
     # 3. Phase 4: 也扫 waiting_subtasks，用于检测子 Ticket 是否全部完成
-    from contracts import WAITING_SUBTASKS_STATUS
     waiting_statuses = [WAITING_SUBTASKS_STATUS]
 
     all_statuses = list(set(actionable_statuses + waiting_statuses))
-    if all_statuses:
-        placeholders = ",".join(["?"] * len(all_statuses))
-        where = (
-            f"t.status IN ({placeholders}) "
-            f"OR t.status GLOB '*_in_progress' "
-            f"OR t.status = 'deploying'"
-        )
-        params = tuple(all_statuses)
-    else:
-        where = "t.status GLOB '*_in_progress' OR t.status = 'deploying'"
-        params = ()
-    sql = f"""
-            SELECT t.*, r.status as req_status
-            FROM tickets t
-            LEFT JOIN requirements r ON t.requirement_id = r.id
-            WHERE {where}
-            ORDER BY t.priority ASC, t.sort_order ASC
-        """
-    tickets = await db.fetch_all(sql, params)
+    tickets = await tickets_repo.poll_candidates(db, all_statuses)
 
     for t in tickets:
         ticket_id = t["id"]
@@ -85,17 +68,8 @@ async def poll_once(orch, db):
         # → 才是僵尸（进程重启 / Agent 崩溃）。活任务等首包也会 89s 无 log，
         # 不能在这里打回 pending，否则同一轮 poll 立刻再派，assign→zombie 循环。
         if orch._status_is_executing(status):
-            from datetime import datetime
             try:
-                updated_str = t["updated_at"] or ""
-                # 去掉时区信息统一比较
-                if "+" in updated_str:
-                    updated_str = updated_str.split("+")[0]
-                if "Z" in updated_str:
-                    updated_str = updated_str.replace("Z", "")
-                updated = datetime.fromisoformat(updated_str)
-                now_dt = datetime.now()
-                age = (now_dt - updated).total_seconds()
+                age = elapsed_seconds(t["updated_at"] or "")
                 # 等模型首包 78–90s 无 log 是正常的，60s 会误杀活 write_prd。
                 if age < 300:
                     continue  # 还在正常处理中，跳过
@@ -113,24 +87,14 @@ async def poll_once(orch, db):
             # 正确语义是**回退重跑**：退回该阶段的触发态，让 SOP 重新派单。
             reset_to = await orch._zombie_rewind_status(ticket_id, status)
             if reset_to and reset_to != status:
-                try:
-                    from llm_client import abort_ticket_cli
-                    await abort_ticket_cli(ticket_id)
-                except Exception:
-                    pass
-                await db.update("tickets", {
-                    "status": reset_to, "updated_at": now_iso()
-                }, "id = ?", (ticket_id,))
-                await orch._log(
-                    project_id, t.get("requirement_id"), ticket_id, "Orchestrator",
-                    "zombie_reset", status, reset_to,
-                    f"工单在「{status}」卡死 {age:.0f}s（进程重启/Agent 崩溃），"
-                    f"回退到「{reset_to}」重跑该阶段。"
-                    f"注意：不再直接标记为完成——半路死掉的阶段没有产出可言。",
-                    "warning",
-                    detail_data={"stale_seconds": int(age), "from": status, "to": reset_to},
-                )
-                logger.info("🔧 僵尸工单已回退重跑: %s → %s", status, reset_to)
+                message = (f"工单在「{status}」卡死 {age:.0f}s（进程重启/Agent 崩溃），"
+                           f"回退到「{reset_to}」重跑该阶段。"
+                           "注意：不再直接标记为完成——半路死掉的阶段没有产出可言。")
+                if not orch._ticket_held_by_this_process(ticket_id) and await recover(
+                    db, t, reset_to, "zombie_reset", message,
+                    {"stale_seconds": int(age), "from": status, "to": reset_to}, stop_cli=True,
+                ):
+                    logger.info("🔧 僵尸工单已回退重跑: %s → %s", status, reset_to)
                 # 本轮不再立刻派单：否则 rewind→pending 后同一拍 assign，
                 # 界面上就是 assign → thought_start → zombie_reset 循环。
                 continue
@@ -152,7 +116,7 @@ async def poll_once(orch, db):
                 DONE_STATUSES = {TicketStatus.TESTING_DONE.value, TicketStatus.DEPLOYED.value}
                 all_deps_done = True
                 for dep_id in dep_ids:
-                    dep = await db.fetch_one("SELECT status FROM tickets WHERE id = ?", (dep_id,))
+                    dep = await tickets_repo.status_row(db, dep_id)
                     if not dep or dep["status"] not in DONE_STATUSES:
                         all_deps_done = False
                         break
@@ -176,13 +140,9 @@ async def check_subtasks_complete(orch, db, parent_ticket_id: str, project_id: s
     """Phase 4：检查父 Ticket 的所有子 Ticket 是否全部完成。
     全部完成 → 父 Ticket 恢复到 PENDING（让轮询器继续执行下一阶段）。
     """
-    from contracts import WAITING_SUBTASKS_STATUS
     DONE_STATUSES = {TicketStatus.TESTING_DONE.value, TicketStatus.DEPLOYED.value}
 
-    sub_tickets = await db.fetch_all(
-        "SELECT id, title, status FROM tickets WHERE parent_ticket_id = ?",
-        (parent_ticket_id,),
-    )
+    sub_tickets = await tickets_repo.child_progress(db, parent_ticket_id)
     if not sub_tickets:
         # 没有子 Ticket（可能被删除），直接恢复
         logger.warning("父 Ticket %s 无子任务记录，自动恢复到 pending", parent_ticket_id[:12])

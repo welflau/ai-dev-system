@@ -6,7 +6,7 @@ const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 
-const app = fs.readFileSync(path.join(__dirname, '../frontend/app.js'), 'utf8').replace(/\r\n/g, '\n');
+const app = require('../scripts/frontend/sources.cjs').readModuleSource().replace(/\r\n/g, '\n');
 
 let pass = 0, fail = 0;
 function check(name, cond, detail = '') {
@@ -27,13 +27,12 @@ function extract(sig) {
 
 check('发送气泡仍写 📎 文件名', app.includes("docs.map(d => `📎 ${d.filename}`)"));
 check('formatChatContent 先把【附件】折叠成 📎', app.includes('content = _collapseInlineAttachments(content)'));
-check('_renderMarkdownText 把 📎 行收成芯片', app.includes('_chatBubbleDocChipHtml(attachMatch[1].trim())'));
-check('芯片点开走 _openChatBubbleAttachment', app.includes('_openChatBubbleAttachment(this.dataset.attachName)'));
+check('_renderMarkdownText 把 📎 行收成芯片', app.includes('_chatBubbleDocChipHtml(controls, attachMatch[1].trim())'));
 check('CSS 用户气泡里的芯片可点', app.includes('.chat-msg.user .chat-bubble-doc-chip') ||
-    fs.readFileSync(path.join(__dirname, '../frontend/styles.css'), 'utf8').includes('.chat-msg.user .chat-bubble-doc-chip'));
+    require('../scripts/frontend/sources.cjs').readStyleSource().includes('.chat-msg.user .chat-bubble-doc-chip'));
 
 const sandbox = {
-    chatHistory: [],
+    chatState: {chatHistory: []},
     escapeHtml(s) {
         return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
     },
@@ -42,7 +41,7 @@ const sandbox = {
 const src = [
     'function _docChipIconText(filename)',
     'function _collapseInlineAttachments(text)',
-    'function _chatBubbleDocChipHtml(filename)',
+    'function _chatBubbleDocChipHtml(controls, filename)',
     'function _extractAttachedDocFromHistory(name)',
 ].map(extract).join('\n\n');
 vm.createContext(sandbox);
@@ -55,12 +54,15 @@ check('折叠【附件】只留 📎 文件名，不把小说全文铺进气泡'
     collapsed.includes('📎 26021001_古墓丽影：劳拉传奇.md') && !collapsed.includes('# 正文'),
     collapsed.replace(/\n/g, '\\n'));
 
-const chip = sandbox._chatBubbleDocChipHtml('26021001_古墓丽影：劳拉传奇.md');
+let click, opened;
+sandbox._openChatBubbleAttachment = name => { opened = name; };
+const chip = sandbox._chatBubbleDocChipHtml({click(fn){ click = fn; return 'data-bound'; }}, '26021001_古墓丽影：劳拉传奇.md');
 check('芯片带 data-attach-name', chip.includes('data-attach-name="26021001_古墓丽影：劳拉传奇.md"'));
-check('芯片 onclick 点开附件', chip.includes('_openChatBubbleAttachment(this.dataset.attachName)'));
+click({preventDefault(){}, stopPropagation(){}}, {dataset:{attachName:"A's & B.md"}});
+check('点击附件保留原名', chip.includes('data-bound') && opened === "A's & B.md");
 check('中文文件名原样进芯片', chip.includes('古墓丽影：劳拉传奇.md'));
 
-sandbox.chatHistory = [{
+sandbox.chatState.chatHistory = [{
     role: 'user',
     content: '问一句\n\n【附件：26021001_古墓丽影：劳拉传奇.md】\n第一章\n劳拉走进墓穴',
 }];

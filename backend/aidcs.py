@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-aidcs — AI Dev System CLI
+aidcs — Arda Develop System CLI
 
 常用命令：
   aidcs start              启动后台服务
@@ -15,6 +15,7 @@ aidcs — AI Dev System CLI
   aidcs competitor <url>   触发竞品反拆分析
   aidcs logs <project_id>  查看最近操作日志
 """
+import subprocess
 import argparse
 import io
 import json
@@ -187,9 +188,8 @@ def cmd_logs(args):
 
 def cmd_start(_):
     """启动后台服务"""
-    import subprocess, os
     backend = os.path.join(os.path.dirname(__file__))
-    print("🚀 启动 AI Dev System 后台...")
+    print("🚀 启动 Arda Develop System 后台...")
     subprocess.Popen(
         [sys.executable, os.path.join(backend, "main.py")],
         cwd=backend,
@@ -207,7 +207,7 @@ def main():
 
     parser = argparse.ArgumentParser(
         prog="aidcs",
-        description="AI Dev System CLI",
+        description="Arda Develop System CLI",
     )
     sub = parser.add_subparsers(dest="cmd")
 

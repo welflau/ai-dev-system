@@ -4,6 +4,8 @@ spec_version_manager.py — OpenSpec specs 版本管理
 负责在 partial 变更时对 specs.md 做版本化备份，
 生成 spec delta，并更新 ticket_spec_versions 表。
 """
+import database
+import utils
 import json
 import logging
 from pathlib import Path
@@ -81,20 +83,18 @@ class SpecVersionManager:
     ) -> None:
         """持久化版本快照到 ticket_spec_versions 表。"""
         try:
-            from database import db
-            from utils import generate_id, now_iso
-            await db.insert("ticket_spec_versions", {
-                "id": generate_id("SPV"),
+            await database.db.insert("ticket_spec_versions", {
+                "id": utils.generate_id("SPV"),
                 "ticket_id": self.ticket_id,
                 "version": self.current_version,
                 "content": content,
                 "change_summary": change_summary,
                 "triggered_by": comment_id or "",
-                "created_at": now_iso(),
+                "created_at": utils.now_iso(),
             })
-            await db.execute(
+            await database.db.execute(
                 "UPDATE tickets SET spec_version=?, updated_at=? WHERE id=?",
-                (self.current_version, now_iso(), self.ticket_id),
+                (self.current_version, utils.now_iso(), self.ticket_id),
             )
         except Exception as e:
             logger.debug("save_version_to_db 失败（忽略）: %s", e)

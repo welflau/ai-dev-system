@@ -13,9 +13,8 @@
 **不返回 ActionResult、不写时间轴、不判 env_missing** —— 那些是 Action/Plugin 层职责
 （docs/20261023_01_插件套件准入规范与五道约束.md:90-109）。
 
-⚠️ 当前唯一 provider 是第三方「鼠鼠工具」卡密中转（runlive.top，X-Card-Key），
-承载 MiniMax H3 模型，**不是 MiniMax 官方 API**（无 Bearer / 无 GroupID）。
-官方 key 需另接 provider，不能复用本实现。
+当前 provider 有 LightAI（Kling / 即梦）和 minimax_h3。
+后者是第三方「鼠鼠工具」卡密中转（X-Card-Key），不是 MiniMax 官方 API。
 """
 from cloud_video.errors import CloudVideoError, CloudVideoUnavailable
 from cloud_video.client import (

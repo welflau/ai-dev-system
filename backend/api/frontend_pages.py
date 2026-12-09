@@ -3,8 +3,10 @@ from pathlib import Path
 
 from fastapi import APIRouter
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
+from starlette.concurrency import run_in_threadpool
 
 from config import settings
+from services.frontend_assets import versioned_index
 
 router = APIRouter()
 frontend_dir = Path(settings.FRONTEND_DIR)
@@ -22,16 +24,13 @@ async def serve_frontend(path: str = ""):
     index_file = frontend_dir / "index.html"
     if not index_file.is_file():
         return JSONResponse({"message": INDEX_MISSING}, status_code=404)
-    return FileResponse(index_file, media_type="text/html",
+    return FileResponse(await run_in_threadpool(versioned_index, index_file), media_type="text/html",
                         headers={"Cache-Control": "no-cache, no-store, must-revalidate"})
 
 
 @router.get("/favicon.ico", include_in_schema=False)
 async def favicon():
-    svg = (
-        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">'
-        '<rect width="32" height="32" rx="6" fill="#7c6af7"/>'
-        '<text x="16" y="23" font-size="20" text-anchor="middle" fill="white">🤖</text>'
-        '</svg>'
-    )
-    return Response(content=svg, media_type="image/svg+xml")
+    icon = frontend_dir / "assets" / "arda-logo.ico"
+    if not icon.is_file():
+        return Response(status_code=404)
+    return FileResponse(icon, media_type="image/x-icon")

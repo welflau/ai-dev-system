@@ -3,11 +3,11 @@
 // 光看代码没法确认 49 行日志最后真的变成 49 个 .cto-line。
 //
 //   cd backend && node _test_task_output_render.js
-// （需要 _fixture_ci_output.json，由 _dump_ci_output.py 从真实库导出）
+// （需要 _fixture_ci_output.json，由 python -m scripts.dev._dump_ci_output 从真实库导出）
 
 const fs = require('fs');
 const norm = s => s.replace(/\r\n/g, '\n');
-const src = norm(fs.readFileSync('../frontend/app.js', 'utf8'));
+const src = norm(require('../scripts/frontend/sources.cjs').readModuleSource());
 
 let pass = 0, fail = 0;
 function check(name, cond, detail = '') {
@@ -26,14 +26,22 @@ function body(name) {
 
 // 把渲染链路搬进沙箱：_renderTaskOutput → _formatCliLines → _colorLine → _escHtmlSafe
 const env = new Function(`
+    const callbacks = [];
+    let expanded;
+    const _cliOutputShowAll = id => { expanded = id; };
+    function createRenderActions() {
+        return {click(fn) { callbacks.push(fn); return 'data-action-id="' + (callbacks.length - 1) + '"'; },
+                mount(el, html) { el.innerHTML = html; }};
+    }
     let _taskOutputShown = { taskId: '', text: '', foldJson: true };
     const _CLI_TASKS_MEM = {};
-    const _URL_RE = ${/https?:\/\/[^\s"'<>)]+/g.toString()};
+    ${src.match(/^const _URL_RE = .+;$/m)[0]}
+    ${src.match(/^const _ANSI_RE = .+;$/m)[0]}
     ${body('_renderTaskOutput')}
     ${body('_formatCliLines')}
     ${body('_colorLine')}
     ${body('_escHtmlSafe')}
-    return { render: _renderTaskOutput, shown: () => _taskOutputShown };
+    return { render: _renderTaskOutput, shown: () => _taskOutputShown, click: i => callbacks[i](), expanded: () => expanded };
 `)();
 
 /** 假 DOM 元素，只要一个可写的 innerHTML */
@@ -65,7 +73,9 @@ for (const b of fx) {
     if (lines.length > 25) {
         check(`${b.id} 超长输出折起了前 ${lines.length - 25} 行`,
             html.includes(`隐藏了前 ${lines.length - 25} 行`));
-        check(`${b.id} 有「显示全部」入口`, html.includes('_cliOutputShowAll'));
+        const action = /<button data-action-id="(\d+)">显示全部<\/button>/.exec(html);
+        if (action) env.click(Number(action[1]));
+        check(`${b.id} 的「显示全部」打开当前任务`, !!action && env.expanded() === b.id);
     }
     // UE 日志里有 warning CS0618 这类行，要着色。
     // 只能看**可见的那 25 行** —— 被折起来的头部本来就没渲染

@@ -7,7 +7,11 @@ PermissionGate — 高风险操作的异步人工审批通道
   3. 协程挂起，等待 future.set_result()（approve/deny）或超时
   4. approve → 正常继续；deny/timeout → 抛 PermissionDeniedError
 """
+import events
 import asyncio
+import json
+import database
+from repositories import permission_requests
 import logging
 import re
 import uuid
@@ -48,7 +52,6 @@ _HIGH_RISK_RULES: list[Tuple[str, Optional[re.Pattern], str]] = [
 
 def _build_input_str(tool_name: str, tool_input: dict) -> str:
     """把 tool_input 转成便于正则匹配的字符串"""
-    import json
     try:
         return json.dumps(tool_input, ensure_ascii=False)
     except Exception:
@@ -103,31 +106,24 @@ class PermissionGate:
             request_id[:8], tool_name, risk_label, project_id, ticket_id,
         )
 
-        # 1. 写 permission_requests 表
-        await self._persist_request(
-            request_id, tool_name, tool_input, risk_label,
-            project_id, ticket_id, agent_type,
-        )
-
-        # 2. 推 SSE 通知前端（publish_global + 项目频道）
-        await self._notify_frontend(request_id, tool_name, risk_label, project_id)
-
-        # 3. 挂起协程等待审批
-        loop = asyncio.get_event_loop()
-        future: asyncio.Future = loop.create_future()
+        # 在待审记录可见前登记等待者，避免前端立即回应时找不到任务。
+        future = asyncio.get_running_loop().create_future()
         self._pending[request_id] = future
-
         try:
-            approved = await asyncio.wait_for(
-                asyncio.shield(future),
-                timeout=APPROVAL_TIMEOUT_SECONDS,
-            )
-        except asyncio.TimeoutError:
-            approved = False
-            logger.warning("🔒 审批超时，自动拒绝 [%s]", request_id[:8])
-            await self._update_status(request_id, "timeout")
+            await self._persist_request(request_id, tool_name, tool_input, risk_label, project_id, ticket_id, agent_type)
+            await self._notify_frontend(request_id, tool_name, risk_label, project_id)
+            try:
+                approved = await asyncio.wait_for(asyncio.shield(future), timeout=APPROVAL_TIMEOUT_SECONDS)
+            except asyncio.TimeoutError:
+                # 判定超时与人工决定时，只接受最先提交的决定。
+                approved = await self._update_status(request_id, "timeout") == "approved"
+        except asyncio.CancelledError:
+            await self._update_status(request_id, "denied")
+            raise
         finally:
             self._pending.pop(request_id, None)
+            if not future.done():
+                future.cancel()
 
         if not approved:
             raise PermissionDeniedError(
@@ -157,39 +153,18 @@ class PermissionGate:
         ticket_id: Optional[str],
         agent_type: Optional[str],
     ) -> None:
-        import json
-        from utils import now_iso
         try:
-            from database import db
-            await db.execute(
-                "INSERT INTO permission_requests "
-                "(id, tool_name, tool_input_json, risk_label, "
-                " project_id, ticket_id, agent_type, status, created_at) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?)",
-                (
-                    request_id,
-                    tool_name,
-                    json.dumps(tool_input, ensure_ascii=False),
-                    risk_label,
-                    project_id,
-                    ticket_id,
-                    agent_type,
-                    now_iso(),
-                ),
-            )
-        except Exception as e:
-            logger.warning("permission_gate 写库失败: %s", e)
+            await permission_requests.add(database.db, request_id, tool_name, tool_input, risk_label, project_id, ticket_id, agent_type)
+        except Exception as exc:
+            raise PermissionDeniedError("无法保存审批请求，操作未执行") from exc
 
-    async def _update_status(self, request_id: str, status: str) -> None:
-        from utils import now_iso
+    async def _update_status(self, request_id: str, status: str):
         try:
-            from database import db
-            await db.execute(
-                "UPDATE permission_requests SET status=?, resolved_at=? WHERE id=?",
-                (status, now_iso(), request_id),
-            )
-        except Exception as e:
-            logger.warning("permission_gate 更新状态失败: %s", e)
+            _, current = await permission_requests.decide(database.db, request_id, status)
+            return current
+        except Exception as exc:
+            logger.warning("permission_gate 更新状态失败: %s", exc)
+            return None
 
     async def _notify_frontend(
         self,
@@ -204,11 +179,10 @@ class PermissionGate:
             "risk_label": risk_label,
         }
         try:
-            from events import event_manager
             # 全局频道 + 项目频道，确保前端能收到
-            await event_manager.publish("global", "permission_request", payload)
+            await events.event_manager.publish("global", "permission_request", payload)
             if project_id:
-                await event_manager.publish_to_project(project_id, "permission_request", payload)
+                await events.event_manager.publish_to_project(project_id, "permission_request", payload)
         except Exception as e:
             logger.warning("permission_gate 推 SSE 失败: %s", e)
 

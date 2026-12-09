@@ -2,6 +2,7 @@
 AI 自动开发系统 - 主入口
 FastAPI 应用启动
 """
+import uuid
 import asyncio
 import logging
 import os
@@ -77,7 +78,7 @@ def lifespan(app: FastAPI):
 
 
 app = FastAPI(
-    title="AI 自动开发系统",
+    title="Arda Develop System",
     version=APP_VERSION,
     description="工单驱动的 AI 自动开发管理平台 + Git 仓库集成 + AI 聊天面板 + 智能 Roadmap",
     lifespan=lifespan,
@@ -111,7 +112,6 @@ async def global_exception_handler(request, exc):
     - 其他来源只拿到通用提示 + error_id，凭 error_id 到 server.log 里查详情。
     注意：前面若挂了同机反向代理，所有请求的来源都会是回环地址。
     """
-    import uuid
     error_id = uuid.uuid4().hex[:12]
     logging.getLogger("main").error(
         "Unhandled exception [error_id=%s]: %s %s -> %s",
@@ -316,6 +316,8 @@ else:
 
 
 import mimetypes as _mimetypes
+_mimetypes.add_type("application/javascript", ".mjs")
+_mimetypes.add_type("application/javascript", ".js")
 _mimetypes.add_type("model/gltf-binary", ".glb")
 _mimetypes.add_type("model/gltf+json", ".gltf")
 _mimetypes.add_type("image/webp", ".webp")

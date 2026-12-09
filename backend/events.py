@@ -2,12 +2,12 @@
 AI 自动开发系统 - SSE 事件管理器
 服务端推送，前端实时更新
 """
+from time_utils import wall_now
 import asyncio
 import json
 import logging
 import time
 from typing import Any, AsyncGenerator, Dict, Set, Tuple
-from datetime import datetime
 
 logger = logging.getLogger("events")
 
@@ -82,7 +82,7 @@ class EventManager:
         message = {
             "event": event_type,
             "data": data,
-            "timestamp": datetime.now().isoformat(),
+            "timestamp": wall_now().isoformat(),
         }
         subs = self._subscribers.get(channel) or set()
         if not subs:

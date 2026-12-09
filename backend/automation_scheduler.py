@@ -2,20 +2,23 @@
 自动化任务调度器
 asyncio 循环，每分钟 tick 一次，到期任务直接调 LLM，结果通过 SSE 推送
 """
+from time_utils import utc_now
 import asyncio
 import logging
 import time
-from datetime import datetime, timezone
+from datetime import datetime
 from typing import Optional
 
 from database import db
+from repositories import automation as tasks_repo
+from events import event_manager
 from utils import generate_id, now_iso
 
 logger = logging.getLogger("automation")
 
 
 def _now_utc() -> datetime:
-    return datetime.now(timezone.utc).replace(tzinfo=None)
+    return utc_now().replace(tzinfo=None)
 
 
 def _compute_next_run(cron_expr: str, after: Optional[datetime] = None) -> Optional[str]:
@@ -31,7 +34,11 @@ def _compute_next_run(cron_expr: str, after: Optional[datetime] = None) -> Optio
         return None
 
 
-async def _run_task(task: dict) -> None:
+async def _run_task(task):
+    await run_task(db, task, triggered_by="auto")
+
+
+async def run_task(store, task, *, triggered_by):
     """执行单个自动化任务：调 LLM → 存结果 → 推 SSE"""
     task_id = task["id"]
     project_id = task["project_id"]
@@ -39,27 +46,17 @@ async def _run_task(task: dict) -> None:
     started_at = now_iso()
     start_ts = time.monotonic()
 
-    # 写 running 记录
-    await db.insert("automation_runs", {
-        "id": run_id,
-        "task_id": task_id,
-        "status": "running",
-        "triggered_by": "auto",
-        "started_at": started_at,
-        "created_at": started_at,
-    })
-    await db.update("automation_tasks", {"last_run_status": "running"}, "id = ?", (task_id,))
+    await tasks_repo.start_run(store, task_id, run_id, triggered_by, started_at)
 
     # SSE: 开始
     try:
-        from events import event_manager
         await event_manager.publish_to_project(project_id, "automation_task_started", {
             "task_id": task_id,
             "task_name": task["name"],
             "run_id": run_id,
         })
     except Exception:
-        pass
+        logger.warning("自动化任务事件推送失败: %s", task_id, exc_info=True)
 
     status = "failed"
     result_msg: Optional[str] = None
@@ -86,23 +83,10 @@ async def _run_task(task: dict) -> None:
     finished_at = now_iso()
     duration_ms = int((time.monotonic() - start_ts) * 1000)
 
-    await db.update("automation_runs", {
-        "status": status,
-        "finished_at": finished_at,
-        "duration_ms": duration_ms,
-        "result_msg": result_msg,
-        "error_msg": error_msg,
-    }, "id = ?", (run_id,))
-
-    await db.update("automation_tasks", {
-        "last_run_at": finished_at,
-        "last_run_status": status,
-        "updated_at": finished_at,
-    }, "id = ?", (task_id,))
+    await tasks_repo.finish_run(store, task_id, run_id, status, finished_at, duration_ms, result_msg, error_msg)
 
     # SSE: 完成
     try:
-        from events import event_manager
         await event_manager.publish_to_project(project_id, "automation_task_finished", {
             "task_id": task_id,
             "task_name": task["name"],
@@ -112,24 +96,17 @@ async def _run_task(task: dict) -> None:
             "duration_ms": duration_ms,
         })
     except Exception:
-        pass
+        logger.warning("自动化任务事件推送失败: %s", task_id, exc_info=True)
 
     logger.info("自动化任务完成 task=%s status=%s duration=%dms", task_id[:12], status, duration_ms)
 
 
 async def _tick() -> None:
     """单次轮询：找到期任务并派发"""
-    now_str = _now_utc().strftime("%Y-%m-%dT%H:%M:%S")
-    today_str = _now_utc().strftime("%Y-%m-%d")
-
+    now = _now_utc()
+    now_str, today_str = now.strftime("%Y-%m-%dT%H:%M:%S"), now.date().isoformat()
     try:
-        tasks = await db.fetch_all(
-            """SELECT * FROM automation_tasks
-               WHERE enabled = 1
-                 AND next_run_at IS NOT NULL
-                 AND next_run_at <= ?""",
-            (now_str,),
-        )
+        tasks = await tasks_repo.due(db, now_str)
     except Exception as e:
         logger.error("自动化轮询 DB 查询失败: %s", e)
         return
@@ -138,40 +115,22 @@ async def _tick() -> None:
         # 检查有效日期范围
         valid_from = task.get("valid_from")
         valid_until = task.get("valid_until")
-        if valid_from and today_str < valid_from:
+        if valid_from and today_str < valid_from[:10]:
             continue
-        if valid_until and today_str > valid_until:
-            # 超出有效期，禁用任务
-            await db.update("automation_tasks", {
-                "enabled": 0,
-                "updated_at": now_iso(),
-            }, "id = ?", (task["id"],))
+        if valid_until and today_str > valid_until[:10]:
+            await tasks_repo.advance(db, task, enabled=0, next_run=task["next_run_at"])
             continue
-
-        schedule_type = task.get("schedule_type", "daily")
-
-        # 计算下次触发时间
-        if schedule_type == "once":
-            # 单次任务：执行后禁用
-            await db.update("automation_tasks", {
-                "enabled": 0,
-                "next_run_at": None,
-                "updated_at": now_iso(),
-            }, "id = ?", (task["id"],))
+        if task.get("schedule_type") == "once":
+            enabled, next_run = 0, None
         else:
             cron_expr = task.get("cron_expr")
-            if cron_expr:
-                next_run = _compute_next_run(cron_expr)
-                await db.update("automation_tasks", {
-                    "next_run_at": next_run,
-                    "updated_at": now_iso(),
-                }, "id = ?", (task["id"],))
-            else:
-                # cron 表达式缺失，跳过并禁用
-                logger.warning("自动化任务 %s 缺少 cron_expr，已禁用", task["id"][:12])
-                await db.update("automation_tasks", {"enabled": 0}, "id = ?", (task["id"],))
+            next_run = _compute_next_run(cron_expr, now) if cron_expr else None
+            if not next_run:
+                await tasks_repo.advance(db, task, enabled=0, next_run=None)
                 continue
-
+            enabled = 1
+        if not await tasks_repo.advance(db, task, enabled=enabled, next_run=next_run):
+            continue
         asyncio.create_task(_run_task(dict(task)))
         logger.info("自动化任务触发 task=%s '%s'", task["id"][:12], task.get("name", ""))
 

@@ -8,6 +8,10 @@
 """
 from __future__ import annotations
 
+import database
+from fastapi import HTTPException
+from environment_state import project_environments
+from runtime_facade import trigger_ci_build
 import logging
 from typing import Any, Dict, List
 
@@ -25,6 +29,17 @@ class WebCIStrategy(CIStrategy):
     name = "web"
     required_traits = {"any_of": ["platform:web", "category:app"]}
     priority = 50
+
+    def workspace_definition(self):
+        data = self.to_definition()
+        data["stages"] = [s for s in data["stages"] if s["id"] in {"syntax_check", "smoke_test"}]
+        data["stages"].append(PipelineStage("tests", "运行项目测试", description="直接验证当前工作区，包括未提交文件").to_dict())
+        data["build_types"] = [
+            BuildTypeSpec("develop_build", "检查当前工作区", "不切分支、不合并").to_dict(),
+            BuildTypeSpec("deploy", "启动工作区预览", "验证后打开本地开发预览").to_dict(),
+        ]
+        data["environments"] = [e for e in data["environments"] if e["name"] == "dev"]
+        return data
 
     # ========== 元数据 ==========
 
@@ -94,13 +109,12 @@ class WebCIStrategy(CIStrategy):
     async def trigger_build(
         self, project_id: str, build_type: str, trigger: str = "manual", **kwargs
     ) -> Dict[str, Any]:
-        from ci_pipeline import ci_pipeline
         valid = {"develop_build", "master_build", "deploy"}
         if build_type not in valid:
             return {
                 "error": f"Web 策略不支持构建类型 {build_type}；可选: {sorted(valid)}",
             }
-        return await ci_pipeline.trigger_build(project_id, build_type, trigger=trigger)
+        return await trigger_ci_build(project_id, build_type, trigger=trigger)
 
     async def deploy_environment(
         self, project_id: str, env_name: str, **kwargs
@@ -133,10 +147,11 @@ class WebCIStrategy(CIStrategy):
         return {"status": "not_found", "name": env_name}
 
     async def get_all_environments(self, project_id: str) -> List[Dict[str, Any]]:
-        """直接调 api/projects.py 里的 get_project_environments 复用所有一致性逻辑"""
-        from api.projects import get_project_environments
-        resp = await get_project_environments(project_id)
-        envs = resp.get("environments", []) if isinstance(resp, dict) else []
+        """读取共享环境状态，并加上当前策略的环境卡片字段。"""
+        from agents.deploy import DeployAgent
+        envs = await project_environments(database.db, project_id, DeployAgent._preview_servers)
+        if envs is None:
+            raise HTTPException(404, "项目不存在")
         # 把 spec.name / spec.display_name / icon 附加上（环境卡片前端要）
         spec_map = {s.name: s for s in self.environment_specs()}
         out = []

@@ -7,6 +7,8 @@ ExternalMessage.raw / ExternalSessionSummary.extra，前端有需要再按 provi
 """
 from __future__ import annotations
 
+import json
+from collections.abc import Iterable, Iterator
 from typing import ClassVar, List, Literal, Optional, Protocol
 
 from pydantic import BaseModel, Field
@@ -40,6 +42,24 @@ class ExternalSessionSummary(BaseModel):
 
 class ExternalSessionDetail(ExternalSessionSummary):
     messages: List[ExternalMessage] = Field(default_factory=list)
+
+
+def json_object(raw: str | bytes | None) -> dict | None:
+    """Read one vendor record; scalar, array and damaged records are not messages."""
+    if not isinstance(raw, (str, bytes)):
+        return None
+    try:
+        value = json.loads(raw)
+    except (ValueError, RecursionError):
+        return None
+    return value if isinstance(value, dict) else None
+
+
+def iter_records(lines: Iterable[bytes]) -> Iterator[dict]:
+    for line in lines:
+        record = json_object(line)
+        if record is not None:
+            yield record
 
 
 def contains_query(hay: Optional[str], query: str) -> bool:
@@ -80,6 +100,6 @@ class SessionProvider(Protocol):
         """
         ...
 
-    def get_session(self, session_id: str) -> Optional[ExternalSessionDetail]:
+    def get_session(self, session_id: str, candidate_roots: Optional[List[str]] = None) -> Optional[ExternalSessionDetail]:
         """按 session_id 返回完整详情（含消息），拿不到返回 None。"""
         ...

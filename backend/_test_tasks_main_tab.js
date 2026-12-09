@@ -16,9 +16,9 @@ const fs = require('fs');
 // 否则 '\n    }\n' 这种哨兵永远匹配不上（实际是 '\r\n    }\r\n'），
 // 函数体会一路截到文件末尾 —— 断言照样"通过/失败"，但测的根本不是那个函数。
 const norm = s => s.replace(/\r\n/g, '\n');
-const src = norm(fs.readFileSync('../frontend/app.js', 'utf8'));
+const src = norm(require('../scripts/frontend/sources.cjs').readModuleSource());
 const html = norm(fs.readFileSync('../frontend/index.html', 'utf8'));
-const css = norm(fs.readFileSync('../frontend/styles.css', 'utf8'));
+const css = norm(require('../scripts/frontend/sources.cjs').readStyleSource());
 
 let pass = 0, fail = 0;
 function check(name, cond, detail = '') {
@@ -95,7 +95,7 @@ check('工单版入口同样分发（不再硬写侧栏）',
     /_tasksHostMode\(\) === 'main'/.test(body('_openTicketTasksPanel')));
 check('✕ 两种形态都能关', /tasks-in-main-ws/.test(body('_closeTasksSplitPane')));
 check('提供了宿主切换入口', /function _toggleTasksHost/.test(src)
-    && /onclick="_toggleTasksHost\(\)"/.test(html));
+    && /id="tasksHostToggleBtn"[^>]*data-ui-action="_toggleTasksHost"/.test(html));
 // ⇄ 是双向箭头，看不出"按下去会去哪"；两个宿主各自挂载后都要刷一次文案
 check('切换钮文案随宿主更新', /function _syncTasksHostBtn/.test(src)
     && /_syncTasksHostBtn\(\)/.test(body('_mountTasksPane'))

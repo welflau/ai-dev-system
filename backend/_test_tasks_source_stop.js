@@ -9,8 +9,8 @@
 
 const fs = require('fs');
 const norm = s => s.replace(/\r\n/g, '\n');
-const src = norm(fs.readFileSync('../frontend/app.js', 'utf8'));
-const css = norm(fs.readFileSync('../frontend/styles.css', 'utf8'));
+const src = norm(require('../scripts/frontend/sources.cjs').readModuleSource());
+const css = norm(require('../scripts/frontend/sources.cjs').readStyleSource());
 const html = norm(fs.readFileSync('../frontend/index.html', 'utf8'));
 
 let pass = 0, fail = 0;
@@ -49,9 +49,9 @@ check('条目有停止按钮', /tpi-stop/.test(inner) && /_stopBackgroundTask/.t
 check('条目上来源 chip 打开项目', /tpi-source/.test(inner) && /_openTaskSource/.test(inner));
 check('点选不把整份任务 JSON 塞进 onclick（CI log_tail 会撑爆属性）',
     ! /JSON\.stringify\(t\)/.test(inner)
-    && /_selectTaskItem\(_taskFromRow\(this\)\)/.test(inner));
+    && /_selectTaskItem\(_taskFromRow\(node\)\)/.test(inner));
 check('停止按钮把 this 交给回查，不依赖可能被清空的内存表',
-    /_stopBackgroundTask\(this\)/.test(inner));
+    /_stopBackgroundTask\(node\)/.test(inner));
 
 const srcFn = body('_openTaskSource');
 check('工单来源进入项目并打开工单抽屉',
@@ -86,8 +86,8 @@ check('全部停止确认文案说明不回滚',
 check('输出区 header 接收来源/停止 HTML',
     /sourceHtml/.test(body('_renderTaskOutput')) && /actionsHtml/.test(body('_renderTaskOutput')));
 check('工单详情分支带上来源和停止',
-    /sourceHtml: _taskSourceHtml\(task\)/.test(body('_selectTaskItem'))
-    && /actionsHtml: _taskStopHtml\(task\)/.test(body('_selectTaskItem')));
+    /task:\s*task/.test(body('_selectTaskItem')) && /_taskSourceHtml\(controls, task\)/.test(body('_renderTaskOutput'))
+    && /_taskStopHtml\(controls, task\)/.test(body('_renderTaskOutput')));
 
 check('CSS 有来源/停止按钮样式',
     /\.tpi-stop/.test(css) && /\.tpi-source/.test(css)

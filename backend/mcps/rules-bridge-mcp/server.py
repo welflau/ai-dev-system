@@ -171,7 +171,6 @@ def _handle_request(req: dict) -> dict:
 
 def run_stdio():
     """stdio 模式：逐行读取 JSON-RPC 请求，写出响应。"""
-    import sys
     for line in sys.stdin:
         line = line.strip()
         if not line:

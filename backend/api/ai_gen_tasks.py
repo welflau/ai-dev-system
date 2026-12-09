@@ -21,12 +21,7 @@ async def list_tasks(limit: int = 50):
     """
     c = await counts()
     return {
-        "counts": {
-            "waiting": c["waiting"],
-            "running": c["running"],
-            "done": c["done"],
-            "failed": c["failed"],
-        },
+        "counts": c,
         "total": sum(c.values()),
         "active": c["waiting"] + c["running"],
         "tasks": await recent(limit),
@@ -39,8 +34,5 @@ async def summary():
     c = await counts()
     return {
         "total": sum(c.values()),
-        "waiting": c["waiting"],
-        "running": c["running"],
-        "done": c["done"],
-        "failed": c["failed"],
+        **c,
     }

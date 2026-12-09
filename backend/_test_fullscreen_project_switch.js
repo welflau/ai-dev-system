@@ -18,7 +18,7 @@ const path = require('path');
 
 const ROOT = path.join(__dirname, '..');
 const norm = s => s.replace(/\r\n/g, '\n');
-const app = norm(fs.readFileSync(path.join(ROOT, 'frontend/app.js'), 'utf8'));
+const app = norm(require('../scripts/frontend/sources.cjs').readModuleSource());
 
 let pass = 0, fail = 0;
 function check(name, cond, detail = '') {
@@ -50,11 +50,11 @@ check('切项目时载入新项目日志历史', switchFn.includes('loadLogPanel
 for (const [label, body] of [['切项目', switchFn], ['切全局', globalFn]]) {
     check(`${label}兜底：延迟检查存在`, body.includes('setTimeout'));
     check(`${label}兜底：仅全屏下生效（退出后交给 openRight）`,
-        body.includes('if (!_chatFullscreen) return;'));
+        body.includes('if (!chatState.chatFullscreen) return;'));
     check(`${label}兜底：空白判定覆盖欢迎页/加载中/消息卡`,
         /\.chat-msg, \.chat-confirm-card, \.chat-action-card, \.chat-welcome, \.chat-typing, \.chat-job-hint/.test(body));
     check(`${label}兜底：流式发送中不补载（避免冲掉正在输出的气泡）`,
-        body.includes('!chatSending && !_streamAbortController'));
+        body.includes('!chatState.chatSending && !chatState.streamAbortController'));
     check(`${label}兜底：用 _reloadChatForCurrentMode 按模式补载`,
         body.includes('_reloadChatForCurrentMode()'));
 }
@@ -82,13 +82,13 @@ check('_sessionDisplayTitle 把磁盘路径当无效标题',
 check('切 context 时立刻清掉会话小字（不等异步加载）',
     ctxFn.includes('_clearChatPanelSessionTitle()'));
 check('切到全局不再因已经是全局而直接 return（否则路径小字清不掉）',
-    !/if\s*\(\s*!currentProjectId\s*\)\s*return\s*;/.test(globalCode));
+    !/if\s*\(\s*!projectState\.currentProjectId\s*\)\s*return\s*;/.test(globalCode));
 check('已在全局时仍会 _applyChatPanelTitle',
     globalCode.includes('_applyChatPanelTitle()'));
 check('切到全局会 disconnectSSE（不要还挂着上一个项目）',
     globalCode.includes('disconnectSSE()'));
 check('项目切换下拉在全局时把「全局 AI 助手」标成当前',
-    app.includes("ps-global${currentProjectId ? '' : ' active'}"));
+    app.includes("ps-global${projectState.currentProjectId ? '' : ' active'}"));
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

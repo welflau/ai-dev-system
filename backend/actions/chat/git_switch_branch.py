@@ -1,6 +1,7 @@
 """
 GitSwitchBranchAction — 切换到指定分支
 """
+import git_manager
 import logging
 from typing import Any, Dict
 
@@ -38,7 +39,6 @@ class GitSwitchBranchAction(ActionBase):
         }
 
     async def run(self, context: Dict[str, Any]) -> ActionResult:
-        from git_manager import git_manager
 
         project_id = context.get("project_id")
         if not project_id:
@@ -53,7 +53,7 @@ class GitSwitchBranchAction(ActionBase):
             return err
 
         try:
-            ok = await git_manager.switch_branch(project_id, branch)
+            ok = await git_manager.git_manager.switch_branch(project_id, branch)
         except Exception as e:
             logger.error("git_switch_branch 失败: %s", e)
             return ActionResult(

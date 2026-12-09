@@ -1,4 +1,5 @@
 """GetMilestonesAction — 查询项目里程碑"""
+import database
 import logging
 from typing import Any, Dict
 from actions.base import ActionBase, ActionResult
@@ -46,14 +47,13 @@ class GetMilestonesAction(ActionBase):
 
         status = context.get("status", "all")
         try:
-            from database import db
             conditions = ["project_id = ?"]
             params: list = [project_id]
             if status and status != "all":
                 conditions.append("status = ?")
                 params.append(status)
 
-            rows = await db.fetch_all(
+            rows = await database.db.fetch_all(
                 f"""SELECT title, description, status, progress,
                            planned_start, planned_end, actual_end, sort_order
                     FROM milestones WHERE {' AND '.join(conditions)}

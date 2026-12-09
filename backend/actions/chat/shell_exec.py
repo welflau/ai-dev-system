@@ -8,6 +8,7 @@ ShellAction — 在项目目录内执行 Shell 命令
 - 输出截断 5000 字符
 - 属于 Tier 1（需用户确认）工具，tool_schema 中标记
 """
+import database
 import asyncio
 import logging
 import re
@@ -16,6 +17,7 @@ import time
 from pathlib import Path
 from typing import Any, Dict
 
+from repositories import projects as project_repo
 from actions.base import ActionBase, ActionResult
 
 logger = logging.getLogger("actions.chat.shell_exec")
@@ -68,8 +70,7 @@ async def _get_project_base(project_id: str) -> Path | None:
     if not project_id:
         return None
     try:
-        from database import db
-        row = await db.fetch_one("SELECT git_repo_path FROM projects WHERE id=?", (project_id,))
+        row = await project_repo.find_repo_location(database.db, project_id)
         if row and row.get("git_repo_path"):
             p = Path(row["git_repo_path"])
             if p.exists():

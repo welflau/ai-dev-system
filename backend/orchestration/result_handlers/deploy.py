@@ -1,16 +1,12 @@
-"""DeployAgent 的结果处理器。
-
-从 `TicketOrchestrator._handle_agent_result` 原样搬出（重构方案 R2 第 1 步），逻辑未改。
-和原文的差别只有三处：`self` 写成 `orch`；共享的局部变量从 `ctx` 取；
-`return` 写成 `return HANDLED`，落到函数尾部的路径写成 `return new_status`。
-"""
+"""部署与打包结果：提交当前批次后才触发下游操作。"""
 import json
 import logging
 from typing import Optional
 
 from models import TicketStatus
 from orchestration.result_handlers.context import HANDLED, ResultContext
-from utils import generate_id, now_iso
+from orchestration.result_handlers.content_stage import finish
+from repositories.artifacts import StageArtifact
 
 # 沿用拆分前的 logger 名，现有的日志过滤和采集规则不受影响。
 logger = logging.getLogger("orchestrator")
@@ -27,11 +23,9 @@ async def handle_deploy(ctx: ResultContext) -> Optional[str]:
     project_id = ctx.project_id
     ticket_id = ctx.ticket_id
     ticket = ctx.ticket
-    agent_name = ctx.agent_name
     action = ctx.action
     result = ctx.result
     result_json = ctx.result_json
-    current_status = ctx.current_status
     requirement_id = ctx.requirement_id
     git_result = ctx.git_result
 
@@ -45,18 +39,12 @@ async def handle_deploy(ctx: ResultContext) -> Optional[str]:
             ticket_type=ticket.get("type"),
         )
         if new_status != TicketStatus.DEPLOYED.value:
-            await db.update("tickets", {
-                "status": new_status,
-                "result": result_json,
-                "updated_at": now_iso(),
-            }, "id = ?", (ticket_id,))
             deploy_info = result.get("deploy_result", {}) or {}
-            await orch._log(
-                project_id, requirement_id, ticket_id, agent_name,
-                "complete", current_status, new_status,
-                f"打包已触发（strategy={deploy_info.get('strategy')}，"
+            await finish(
+                ctx, new_status, f"打包已触发（strategy={deploy_info.get('strategy')}，"
                 f"build_type={deploy_info.get('build_type')}）",
-                detail_data={
+                action="complete",
+                detail={
                     "strategy": deploy_info.get("strategy"),
                     "build_type": deploy_info.get("build_type"),
                     "build_id": deploy_info.get("build_id"),
@@ -70,50 +58,31 @@ async def handle_deploy(ctx: ResultContext) -> Optional[str]:
     # 部署完成
     new_status = TicketStatus.DEPLOYED.value
 
-    await db.update("tickets", {
-        "status": new_status,
-        "result": result_json,
-        "completed_at": now_iso(),
-        "updated_at": now_iso(),
-    }, "id = ?", (ticket_id,))
-
     preview_url = result.get("deploy_result", {}).get("preview_url")
     deploy_msg = "部署完成"
     if preview_url:
         deploy_msg = f"部署完成，预览地址: {preview_url}"
 
-    await orch._log(
-        project_id, requirement_id, ticket_id, agent_name,
-        "complete", current_status, new_status,
-        deploy_msg,
-        detail_data={
+    await finish(
+        ctx, new_status, deploy_msg,
+        action="complete",
+        detail={
             "git_commit": git_result.get("commit_hash") if git_result else None,
             "git_files": git_result.get("files", []) if git_result else [],
             "preview_url": preview_url,
         },
+        completed=True,
+        artifact=StageArtifact("deploy_config", f"部署配置 - {ticket['title']}", result_json,
+                           json.dumps({"git": git_result}) if git_result else None),
     )
-
-    # 保存部署产物
-    await db.insert("artifacts", {
-        "id": generate_id("ART"),
-        "project_id": project_id,
-        "requirement_id": requirement_id,
-        "ticket_id": ticket_id,
-        "type": "deploy_config",
-        "name": f"部署配置 - {ticket['title']}",
-        "path": None,
-        "content": result_json,
-        "metadata": json.dumps({"git": git_result}) if git_result else None,
-        "created_at": now_iso(),
-    })
 
     # 检查需求下所有工单是否都已完成
     await orch._check_requirement_completion(project_id, requirement_id)
 
     # 刷新里程碑进度
     try:
-        from api.milestones import refresh_all_milestones
-        await refresh_all_milestones(project_id)
+        from services.milestone_planning import refresh_all_milestones
+        await refresh_all_milestones(project_id, store=db)
     except Exception as ms_err:
         logger.warning("刷新里程碑进度失败(非致命): %s", ms_err)
 

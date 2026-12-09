@@ -1,9 +1,11 @@
 """顶栏监控：高频摘要只计数，展开明细时才读取任务栈。"""
+from repositories import health as health_repo
+from repositories import model_usage as model_usage_repo
+from time_utils import utc_now
 import asyncio
 import os
 import time
 from collections import Counter
-from datetime import datetime, timezone
 
 from config import BASE_DIR
 
@@ -57,7 +59,7 @@ def _memory_mb():
                 for line in f:
                     if line.startswith("VmRSS:"):
                         return int(line.split()[1]) // 1024
-        except Exception:
+        except (OSError, ValueError, IndexError):
             pass
         return 0
 
@@ -81,16 +83,13 @@ async def system_metrics(db):
         llm_pending = 0
     try:
         t0 = time.monotonic()
-        await db.fetch_one("SELECT 1")
+        await health_repo.probe(db)
         db_ms = round((time.monotonic() - t0) * 1000, 1)
     except Exception:
         db_ms = 0
     try:
-        today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
-        row = await db.fetch_one(
-            "SELECT COALESCE(SUM(cost_usd), 0) as total FROM llm_conversations "
-            "WHERE created_at >= ?", (today + "T00:00:00",)
-        )
+        today = utc_now().strftime("%Y-%m-%d")
+        row = await model_usage_repo.cost_since(db, today + "T00:00:00")
         cost_today = round(row["total"] if row else 0.0, 4)
     except Exception:
         cost_today = 0.0

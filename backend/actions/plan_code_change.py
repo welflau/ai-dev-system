@@ -5,13 +5,57 @@ Action: 规划代码变更（移植自 MetaGPT WriteCodePlanAndChange 思想）
 """
 import json
 import logging
+import posixpath
+import re
+from pathlib import Path
 from typing import Any, Dict, List
 from pydantic import BaseModel, Field, field_validator
 from actions.base import ActionBase, ActionResult
 from actions.action_node import ActionNode
-from llm_client import llm_client
+from actions.candidate_tree import candidate_path
+from content_sanitizer import find_content_defects, strip_code_fences
 
 logger = logging.getLogger("action.plan_code_change")
+
+
+def _peer_interfaces(path, source, candidates, repo_path):
+    """Supply actual public TS/JS declarations for relative imports in edited files."""
+    if not path.endswith((".ts", ".tsx", ".js", ".jsx", ".mjs")):
+        return ""
+    refs = dict.fromkeys(re.findall(r"""\b(?:from\s*|import\s*)['"](\.[^'"]+)['"]""", source))
+    blocks = []
+    for ref in list(refs)[:12]:
+        rel = posixpath.normpath(posixpath.join(posixpath.dirname(path), ref))
+        try:
+            rel = candidate_path(rel)
+        except ValueError:
+            continue
+        for key in ([rel] if Path(rel).suffix else [rel + s for s in (".ts", ".tsx", ".js", "/index.ts", "/index.js")]):
+            body = candidates.get(key)
+            if body is None and repo_path:
+                src = Path(repo_path).resolve() / key
+                if src == src.resolve() and src.is_file() and src.stat().st_size <= 200_000:
+                    body = src.read_text(encoding="utf-8", errors="replace")
+            if body is None:
+                continue
+            # Keep nested interface fields (e.g. Race.car.x). Omit function bodies.
+            declarations = []
+            lines = iter(body.splitlines())
+            for line in lines:
+                if not line.startswith("export "):
+                    continue
+                declarations.append(line)
+                if line.startswith("export interface ") and line.rstrip().endswith("{"):
+                    for field in lines:
+                        declarations.append(field)
+                        if field.startswith("}"):
+                            break
+            if declarations:
+                blocks.append(key + ":\n" + "\n".join(declarations)[:4500])
+            break
+    if not blocks:
+        return ""
+    return "\n\n实际依赖模块的公开声明（只使用这些导出、字段和调用签名；不需要调用文件工具）：\n" + "\n".join(blocks)[:7000]
 
 
 def _coerce_file_entries(v: Any, detail_key: str) -> Any:
@@ -104,7 +148,6 @@ class PlanCodeChangeAction(ActionBase):
         ticket_title = context.get("ticket_title", "")
         ticket_description = context.get("ticket_description", "")
         architecture = context.get("architecture", {})
-        module = context.get("module", "other")
         existing_files = context.get("existing_files", [])
         existing_code = context.get("existing_code", {})
 
@@ -116,6 +159,59 @@ class PlanCodeChangeAction(ActionBase):
         # Insight 主动注入：历史经验
         prior_insights = context.get("prior_insights", "")
 
+        direct = await self._repair_compiler_errors(context, existing_code, existing_files, reflection_block)
+        if direct is not None:
+            return direct
+
+        # --- Phase 1: 规划变更 ---
+        plan = await self._plan(ticket_title, ticket_description, architecture,
+                                existing_files, existing_code, reflection_block,
+                                prior_insights)
+
+        if not plan or (not plan.files_to_create and not plan.files_to_modify):
+            if plan and plan.files_unchanged and existing_code:
+                reason = "开发计划没有代码变更；仓库已有文件不能算作本次开发产物"
+                return ActionResult(success=False, message=reason, error=reason)
+            # 规划失败，回退到普通写代码
+            logger.warning("变更规划为空，回退到全文件生成")
+            from actions.write_code import WriteCodeAction
+            return await self.with_model(WriteCodeAction()).run(context)
+
+        logger.info("📋 变更规划: 新建 %d, 修改 %d, 不变 %d",
+                     len(plan.files_to_create), len(plan.files_to_modify), len(plan.files_unchanged))
+
+        try:
+            all_files = await self._apply_plan(context, plan, existing_code, reflection)
+        except ValueError as exc:
+            return ActionResult(success=False, message=str(exc), error=str(exc))
+
+        if not all_files:
+            if context.get("compile_errors"):
+                logger.error("❌ 编译错误直达快通道未能产出有效修改，拒绝回退到 WriteCodeAction 全仓重写！")
+                return ActionResult(
+                    success=False,
+                    data={"dev_result": {"files": {}, "notes": "编译错误自动修复未产出有效变更"}},
+                    files={},
+                    error="编译错误自动修复未产出有效变更",
+                )
+            reason = "规划执行后没有文件变更；未生成可交付的代码"
+            return ActionResult(success=False, message=reason, error=reason)
+
+        return ActionResult(
+            success=True,
+            data={
+                "dev_result": {
+                    "files": all_files,
+                    "notes": f"[PlanAndChange] {plan.summary}",
+                    "plan": plan.model_dump(),
+                },
+                "estimated_hours": 4,
+            },
+            files=all_files,
+        )
+
+    async def _repair_compiler_errors(self, context, existing_code, existing_files, reflection_block):
+        ticket_title = context.get("ticket_title", "")
         # --- Phase 0: 插件级确定性自愈 + 编译错误直达快通道 ---
         repo_path = context.get("repo_path") or ""
         failure_type = context.get("failure_type") or ""
@@ -178,17 +274,16 @@ class PlanCodeChangeAction(ActionBase):
             for fp, err_lines in error_by_file.items():
                 if fp in all_files:
                     continue
-                real_path = self._resolve_path(fp, existing_code) or fp
+                real_path = self._resolve_path(fp, (*existing_files, *existing_code)) or fp
                 # 优先从仓库磁盘读取完整未截断文件（existing_code 对 >15000 字符的文件被 memory.py 截断过）
                 orig = None
                 if repo_path:
-                    from pathlib import Path as _P
-                    cand = _P(repo_path) / real_path
+                    cand = Path(repo_path) / real_path
                     if cand.is_file():
                         try:
                             orig = cand.read_text(encoding="utf-8", errors="replace")
-                        except Exception:
-                            pass
+                        except OSError:
+                            logger.debug("读取完整源码失败: %s", cand, exc_info=True)
                 if orig is None:
                     orig = existing_code.get(real_path)
                 if orig is None:
@@ -204,6 +299,7 @@ class PlanCodeChangeAction(ActionBase):
                 )
                 if reflection_block:
                     specific_instructions += "\n" + reflection_block
+                specific_instructions += _peer_interfaces(real_path, orig, {**existing_code, **all_files}, repo_path)
                 modified = await self._modify_file(real_path, orig, specific_instructions, ticket_title)
                 if modified and modified.strip() != orig.strip():
                     all_files[real_path] = modified
@@ -222,37 +318,13 @@ class PlanCodeChangeAction(ActionBase):
                     },
                     files=all_files,
                 )
+        return None
 
-        # --- Phase 1: 规划变更 ---
-        plan = await self._plan(ticket_title, ticket_description, architecture,
-                                existing_files, existing_code, reflection_block,
-                                prior_insights)
-
-        if not plan or (not plan.files_to_create and not plan.files_to_modify):
-            if plan and plan.files_unchanged and existing_code:
-                logger.info("📋 变更规划结论：仓库现有 %d 个文件已满足要求，无需额外修改", len(plan.files_unchanged))
-                kept = {k: v for k, v in existing_code.items() if not k.endswith("dev-notes.md")}
-                if kept:
-                    return ActionResult(
-                        success=True,
-                        data={
-                            "dev_result": {
-                                "files": kept,
-                                "notes": f"[PlanAndChange] {plan.summary or '现有文件已满足需求'}",
-                                "plan": plan.model_dump(),
-                            },
-                            "estimated_hours": 2,
-                        },
-                        files=kept,
-                    )
-            # 规划失败，回退到普通写代码
-            logger.warning("变更规划为空，回退到全文件生成")
-            from actions.write_code import WriteCodeAction
-            return await WriteCodeAction().run(context)
-
-        logger.info("📋 变更规划: 新建 %d, 修改 %d, 不变 %d",
-                     len(plan.files_to_create), len(plan.files_to_modify), len(plan.files_unchanged))
-
+    async def _apply_plan(self, context, plan, existing_code, reflection):
+        ticket_title = context.get("ticket_title", "")
+        ticket_description = context.get("ticket_description", "")
+        ticket_description += "\n同一交付内的文件约定（必须使用这些路径和调用接口）：\n" + json.dumps(
+            plan.model_dump(), ensure_ascii=False)[:5500]
         # --- Phase 2: 逐文件执行 ---
         all_files = {}
         repo_path = context.get("repo_path") or ""
@@ -265,14 +337,12 @@ class PlanCodeChangeAction(ActionBase):
                 path = f.get("path", "") if isinstance(f, dict) else str(f)
                 raw_purp = f.get("purpose", "") if isinstance(f, dict) else ""
                 purpose = "; ".join(str(x) for x in raw_purp) if isinstance(raw_purp, list) else str(raw_purp or "")
-            norm_create = path.replace("\\", "/").lstrip("./") if path else ""
-            if norm_create.startswith(("test/", "tests/")) or norm_create.endswith((".spec.ts", ".test.ts")):
-                logger.info("⏭ 跳过测试脚本新建（由插件门禁自动验证）: %s", norm_create)
-                continue
             if path:
-                content = await self._generate_file(path, purpose, ticket_title, ticket_description, existing_code)
-                if content:
-                    all_files[path] = content
+                path = candidate_path(path.removeprefix("./"))
+                content = await self._generate_file(path, purpose, ticket_title, ticket_description, {**existing_code, **all_files})
+                if not content:
+                    raise ValueError(f"规划的新文件未生成：{path}")
+                all_files[path] = content
 
         # 修改已有文件
         skipped_modify = []
@@ -293,70 +363,46 @@ class PlanCodeChangeAction(ActionBase):
                 changes = "; ".join(str(x) for x in raw_chg) if isinstance(raw_chg, list) else str(raw_chg or "")
             if not path:
                 continue
-            norm_check = path.replace("\\", "/").lstrip("./")
-            # 跳过重型 e2e 测试脚本的修改：门禁由插件 h5_typecheck + h5_playtest 执行，无需 LLM 反复重写几百行的 spec.ts（常耗费 6-8 分钟）
-            if norm_check.startswith(("test/", "tests/")) or norm_check.endswith((".spec.ts", ".test.ts")):
-                logger.info("⏭ 跳过测试脚本修改（由插件门禁自动验证）: %s", norm_check)
-                continue
+            path = candidate_path(path.removeprefix("./"))
             if not changes.strip():
                 changes = fallback_instructions or f"完成任务「{ticket_title}」对该文件的增量要求"
-            real_path = self._resolve_path(path, existing_code) or path.replace("\\", "/").lstrip("./")
+            real_path = self._resolve_path(path, (*(context.get("existing_files") or ()), *existing_code)) or path
             orig_content = None
             if repo_path and real_path:
-                from pathlib import Path as _P
-                cand = _P(repo_path) / real_path
+                cand = Path(repo_path).resolve() / candidate_path(real_path)
+                if cand.resolve() != cand:
+                    raise ValueError(f"拒绝读取重定向的仓库路径：{real_path}")
                 if cand.is_file():
                     try:
                         orig_content = cand.read_text(encoding="utf-8", errors="replace")
-                    except Exception:
-                        pass
+                    except OSError:
+                        logger.debug("读取完整源码失败: %s", cand, exc_info=True)
             if orig_content is None and real_path:
                 orig_content = existing_code.get(real_path)
             if orig_content is not None and real_path:
-                modified = await self._modify_file(real_path, orig_content, changes, ticket_title)
-                if modified:
+                peer_info = _peer_interfaces(real_path, orig_content, {**existing_code, **all_files}, repo_path)
+                modified = await self._modify_file(real_path, orig_content, changes +
+                    "\n\n工单范围与文件接口约定：\n" + ticket_description[:8500] + peer_info, ticket_title)
+                if not modified:
+                    skipped_modify.append(path)
+                elif modified != orig_content:
                     all_files[real_path] = modified
             else:
                 # 仓库磁盘上也没有 → LLM 把待新建文件误放进了 files_to_modify，按新建生成
                 norm_p = path.replace("\\", "/").lstrip("./")
-                generated = await self._generate_file(norm_p, changes, ticket_title, ticket_description, existing_code)
+                generated = await self._generate_file(norm_p, changes, ticket_title, ticket_description, {**existing_code, **all_files})
                 if generated:
                     all_files[norm_p] = generated
                 else:
                     skipped_modify.append(path)
 
         if skipped_modify:
-            logger.warning("⚠️ 变更计划里 %d 个待改文件在仓库中找不到，已跳过: %s",
-                           len(skipped_modify), ", ".join(skipped_modify[:5]))
+            raise ValueError("规划的文件未生成：" + "、".join(skipped_modify[:5]))
 
-        if not all_files:
-            if compile_errors:
-                logger.error("❌ 编译错误直达快通道未能产出有效修改，拒绝回退到 WriteCodeAction 全仓重写！")
-                return ActionResult(
-                    success=False,
-                    data={"dev_result": {"files": {}, "notes": "编译错误自动修复未产出有效变更"}},
-                    files={},
-                    error="编译错误自动修复未产出有效变更",
-                )
-            logger.warning("规划执行后无文件产出，回退")
-            from actions.write_code import WriteCodeAction
-            return await WriteCodeAction().run(context)
-
-        return ActionResult(
-            success=True,
-            data={
-                "dev_result": {
-                    "files": all_files,
-                    "notes": f"[PlanAndChange] {plan.summary}",
-                    "plan": plan.model_dump(),
-                },
-                "estimated_hours": 4,
-            },
-            files=all_files,
-        )
+        return all_files
 
     @staticmethod
-    def _resolve_path(path: str, existing_code: Dict) -> str:
+    def _resolve_path(path: str, existing_code) -> str:
         """把 LLM 给的路径对到仓库里真实存在的文件；对不上返回 ""。
 
         依次尝试：原样 → 归一化斜杠 → 忽略大小写 → 按文件名唯一匹配。
@@ -373,7 +419,10 @@ class PlanCodeChangeAction(ActionBase):
         lower = {k.lower(): v for k, v in table.items()}
         if norm.lower() in lower:
             return lower[norm.lower()]
-        base = norm.rsplit("/", 1)[-1].lower()
+        # A fully specified path must never silently refer to a different directory.
+        if "/" in norm:
+            return ""
+        base = norm.lower()
         hits = [orig for k, orig in table.items() if k.rsplit("/", 1)[-1].lower() == base]
         return hits[0] if len(hits) == 1 else ""
 
@@ -399,51 +448,36 @@ class PlanCodeChangeAction(ActionBase):
 ## 项目已有文件
 {chr(10).join(f'  - {f}' for f in code_files[:20]) or '  (空项目)'}
 
-根据任务需求，规划代码变更方案：哪些文件要新建、哪些要修改、哪些不动。"""
+根据任务需求，规划代码变更方案：哪些文件要新建、哪些要修改、哪些不动。
+先列共享核心，再列平台入口和测试。按可独立实现的小模块规划，在 purpose 中写明跨文件引用的准确路径、导出名、函数参数和启动方式。
+目标是覆盖需求的最小可运行版本。不要增加无关依赖、调试后台或大型框架；单个模块过长时按职责拆开。
+以提供的清单为准，不要检查命令行工具的当前目录。"""
 
         node = ActionNode(
             key="plan_code_change",
             expected_type=CodeChangePlan,
             instruction="规划代码变更，列出需要新建和修改的文件。只输出和任务相关的文件变更。",
         )
-        await node.fill(req=req_context, llm=llm_client, max_tokens=2000)
+        await node.fill(req=req_context, llm=self.model_client, max_tokens=2000)
         return node.instruct_content
 
     async def _generate_file(self, path: str, purpose: str, title: str, description: str, existing_code: Dict) -> str:
         """Phase 2a: 生成新文件"""
         # 如果是 HTML 且已有 index.html，提供已有代码参考
         ref = ""
-        if "index.html" in existing_code:
-            ref_code = existing_code["index.html"]
-            ref_snippet = ref_code if len(ref_code) <= 8000 else ref_code[:8000] + "\n... [已截断] ..."
-            ref = f"\n## 已有 index.html（保持风格一致）\n```\n{ref_snippet}\n```"
+        for fp, code in reversed(existing_code.items()):
+            if fp.endswith((".js", ".ts", ".mjs", ".html")) and len(ref) < 5000:
+                ref += f"\n## 已有文件 {fp}（保持接口一致）\n" + (
+                    code if len(code) <= 2200 else code[:1000] + "\n…\n" + code[-1200:])
 
         prompt = f"""生成文件 `{path}`。
 用途: {purpose}
-任务: {title} — {description[:200]}
+任务: {title} — {description[:8500]}
 {ref}
 
 请用单个 ``` 代码块包裹输出该文件的完整源码，禁止在代码块外附加任何解释、总结或前言后语。"""
 
-        try:
-            content = await llm_client.chat(
-                [{"role": "user", "content": prompt}],
-                temperature=0.3, max_tokens=8000,
-            )
-            if content and not content.startswith("[LLM_UNAVAILABLE]"):
-                # 清理 markdown 代码块（含「散文 + 围栏」或「无围栏散文 + 代码」的混合回复）
-                from content_sanitizer import find_content_defects, strip_code_fences
-                content, note = strip_code_fences(content, path)
-                if note:
-                    logger.warning("生成 %s 净化: %s", path, note)
-                defects = find_content_defects(content, path)
-                if defects:
-                    logger.warning("生成 %s 净化后仍存在内容缺陷，已拒绝写入: %s", path, defects)
-                    return ""
-                return content
-        except Exception as e:
-            logger.warning("生成文件 %s 失败: %s", path, e)
-        return ""
+        return await self._request_source(path, prompt)
 
     async def _modify_file(self, path: str, original: str, changes: str, title: str) -> str:
         """Phase 2b: 修改已有文件
@@ -468,34 +502,38 @@ class PlanCodeChangeAction(ActionBase):
 ## 任务背景
 {title}
 
-## 原文件完整内容（保留所有原有功能，只做增量改动）
+## 原文件内容（按工单范围修改）
 ```
 {original_block}
 ```
 
 请用单个 ``` 代码块包裹输出修改后的完整文件内容，禁止在代码块外输出任何解释、总结或前言后语。
 ⚠️ **硬要求**：
-- 必须保留原文件里所有已实现的功能，不能删减
-- 只在原基础上叠加本次需要的改动
-- 不要"重新设计"页面结构、不要添加未要求的模板化内容（如示例卡片、占位文字等）"""
+- 未要求替换的功能和结构应保留；工单明确要求替换的旧入口或界面请按新需求实现。
+- 不要添加未要求的示例、模板或占位内容。提供的文件内容就是输入，不需要调用工具。"""
 
-        try:
-            content = await llm_client.chat(
-                [{"role": "user", "content": prompt}],
-                temperature=0.3, max_tokens=8000,
-            )
-            if content and not content.startswith("[LLM_UNAVAILABLE]"):
-                from content_sanitizer import find_content_defects, strip_code_fences
-                content, note = strip_code_fences(content, path)
-                if note:
-                    logger.warning("修改 %s 净化: %s", path, note)
-                defects = find_content_defects(content, path)
-                if defects:
-                    logger.warning("修改 %s 净化后仍存在内容缺陷，已拒绝覆盖: %s", path, defects)
-                    return ""
+        return await self._request_source(path, prompt)
+
+    async def _request_source(self, path, prompt):
+        for attempt in range(2):
+            try:
+                raw = await self.model_client.chat([{"role": "user", "content": prompt}],
+                                                   temperature=0.3, max_tokens=8000)
+            except Exception as exc:
+                logger.warning("生成文件 %s 失败: %s", path, exc)
+                return ""
+            if not raw or raw.startswith(("[LLM_UNAVAILABLE]", "[CLI错误]", "[已停止]")):
+                return ""
+            content, note = strip_code_fences(raw, path)
+            if note:
+                logger.warning("%s 净化: %s", path, note)
+            defects = find_content_defects(content, path)
+            if not defects:
                 return content
-        except Exception as e:
-            logger.warning("修改文件 %s 失败: %s", path, e)
+            logger.warning("%s 拒收: %s", path, defects)
+            if attempt or "模型返回了工具协议而不是源文件" not in defects:
+                return ""
+            prompt += "\n上次返回的是工具调用，未得到文件。无需访问文件系统，请直接返回此文件的完整源码。"
         return ""
 
 

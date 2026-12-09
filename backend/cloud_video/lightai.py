@@ -22,7 +22,7 @@ import uuid
 import urllib.error
 import urllib.request
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Awaitable, Callable, Dict, List, Optional, Sequence, Tuple
 
 from config import settings
 from cloud_video.errors import CloudVideoError
@@ -45,7 +45,7 @@ def _as_list(val: Any) -> List[str]:
                 parsed = json.loads(s)
                 if isinstance(parsed, list):
                     return [str(x).strip() for x in parsed if str(x).strip()]
-            except Exception:
+            except (TypeError, ValueError):
                 pass
         return [s] if s else []
     return []
@@ -195,9 +195,10 @@ def _build_payload(req: Dict[str, Any]) -> Dict[str, Any]:
             task_json.pop("prompt", None)
     elif len(refs) >= 1:
         api_name = "image_to_video"
-        if len(refs) == 1 and not last:
-            task_json["image"] = refs[0]
-        else:
+        # Kling image_to_video requires a primary image even when other
+        # references are supplied. A list alone is rejected as “图片不能为空”.
+        task_json["image"] = refs[0]
+        if len(refs) > 1:
             task_json["image_list"] = list(refs[:4])
     if audio:
         task_json["sound"] = "on"
@@ -247,7 +248,7 @@ async def _create_task(payload: Dict[str, Any]) -> Tuple[Optional[str], str]:
             body = ""
             try:
                 body = e.read().decode("utf-8", errors="replace")[:200]
-            except Exception:
+            except (OSError, UnicodeError):
                 pass
             return None, f"LightAI 创建视频任务失败: HTTP {e.code} {body}"
         except Exception as e:
@@ -274,6 +275,10 @@ async def _poll_task(task_id: str, *, interval: int = 15, max_wait: int = 600) -
                 return None, "任务成功但响应里没有视频 URL，禁止写空文件"
             if status is not None and (status < 0 or status >= 3):
                 return None, str(result.get("message") or f"LightAI 任务失败 status={status}")
+        except urllib.error.HTTPError as e:
+            if e.code in (401,403):
+                return None, f"LightAI 状态查询中断（HTTP {e.code}），保留原任务号。"
+            logger.warning("LightAI 视频轮询异常: HTTP %s", e.code)
         except Exception as e:
             logger.warning("LightAI 视频轮询异常: %s", e)
         await asyncio.sleep(interval)
@@ -310,7 +315,7 @@ async def download_url(url: str, dest: Path) -> Tuple[bool, str]:
         return False, f"下载视频失败: {e}"
 
 
-async def create_and_poll_video(req: Dict[str, Any]) -> Tuple[Optional[str], Optional[str], str]:
+async def create_and_poll_video(req: Dict[str, Any], *, on_submitted: Optional[Callable[[str], Awaitable[None]]] = None) -> Tuple[Optional[str], Optional[str], str]:
     """返回 (task_id, video_url, error)。整段占用 LightAI 信号量。"""
     from image_processor import _lightai_sem
 
@@ -319,6 +324,8 @@ async def create_and_poll_video(req: Dict[str, Any]) -> Tuple[Optional[str], Opt
         task_id, err = await _create_task(payload)
         if not task_id:
             return None, None, err or "创建任务失败"
+        if on_submitted is not None:
+            await on_submitted(task_id)
         url, err = await _poll_task(task_id)
         if not url:
             return task_id, None, err or "轮询未拿到视频 URL"

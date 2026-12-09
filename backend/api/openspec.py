@@ -13,7 +13,9 @@ from fastapi import APIRouter, HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
+from repositories import projects as project_repo
 from database import db
+from services import openspec_views
 
 logger = logging.getLogger("api.openspec")
 
@@ -48,9 +50,7 @@ def _check_openspec_initialized(repo_path: str) -> bool:
 
 
 async def _get_project_repo_path(project_id: str) -> str:
-    row = await db.fetch_one(
-        "SELECT git_repo_path FROM projects WHERE id = ?", (project_id,)
-    )
+    row = await project_repo.find_repo_location(db, project_id)
     if not row:
         raise HTTPException(404, "项目不存在")
     return row.get("git_repo_path") or ""
@@ -126,48 +126,7 @@ async def get_ticket_openspec(project_id: str, ticket_id: str):
     以及 openspec_stage（来自 tickets 表）供前端判断验证状态。
     """
     repo_path = await _get_project_repo_path(project_id)
-    if not repo_path:
-        raise HTTPException(404, "项目无本地路径")
-
-    # 用工单短 id 匹配 change 目录（与写入侧 capability_check._short_ticket_id 一致：带 c- 前缀）
-    from capability_check import _short_ticket_id
-    change_id = _short_ticket_id(ticket_id)
-    spec_dir = Path(repo_path) / "openspec" / "changes" / change_id
-    if not spec_dir.exists():
-        return {
-            "initialized": False,
-            "ticket_id": ticket_id,
-            "files": {},
-            "openspec_stage": None,
-        }
-
-    # 读取 .md 文件
-    files: dict = {}
-    for md_file in sorted(spec_dir.rglob("*.md")):
-        try:
-            rel = md_file.relative_to(spec_dir).as_posix()
-            content = md_file.read_text(encoding="utf-8", errors="replace")
-            # 按文件名简化 key（proposal/specs/design/tasks/changelog）
-            key = md_file.stem.lower()
-            if "/" in rel:
-                key = rel.replace("/", "_").replace(".md", "")
-            files[key] = {"path": rel, "content": content}
-        except Exception:
-            pass
-
-    # 也读 openspec_stage
-    ticket_row = await db.fetch_one(
-        "SELECT openspec_stage FROM tickets WHERE id = ? AND project_id = ?",
-        (ticket_id, project_id),
-    )
-    openspec_stage = (ticket_row or {}).get("openspec_stage")
-
-    return {
-        "initialized": True,
-        "ticket_id": ticket_id,
-        "files": files,
-        "openspec_stage": openspec_stage,
-    }
+    return await openspec_views.spec(store=db, project_id=project_id, ticket_id=ticket_id, repo=repo_path)
 
 
 async def _commit_openspec_dir(cwd: str) -> None:
@@ -230,7 +189,7 @@ async def _stream_command(
                 proc.stdin.write(stdin_input)
                 await proc.stdin.drain()
                 proc.stdin.close()
-            except Exception:
+            except (OSError, RuntimeError):
                 pass
 
         async for raw_line in proc.stdout:
@@ -256,113 +215,10 @@ async def get_ticket_spec_versions(project_id: str, ticket_id: str):
     """返回工单的 specs 版本历史（ticket_spec_versions 表 + 文件系统备份）。"""
     repo_path = await _get_project_repo_path(project_id)
 
-    # 从 DB 读版本记录
-    rows = await db.fetch_all(
-        """SELECT id, version, change_summary, triggered_by, created_at
-           FROM ticket_spec_versions WHERE ticket_id = ?
-           ORDER BY version ASC""",
-        (ticket_id,),
-    )
-
-    # 从文件系统读备份文件内容
-    file_versions: dict = {}
-    if repo_path:
-        from capability_check import _short_ticket_id
-        change_id = _short_ticket_id(ticket_id)
-        changes_dir = Path(repo_path) / "openspec" / "changes" / change_id
-        if changes_dir.exists():
-            for vf in sorted(changes_dir.glob("specs.v*.md")):
-                try:
-                    num = int(vf.stem.replace("specs.v", ""))
-                    file_versions[num] = vf.read_text(encoding="utf-8", errors="replace")
-                except (ValueError, Exception):
-                    pass
-
-    versions = []
-    for row in rows:
-        ver = row["version"]
-        versions.append({
-            "version": ver,
-            "change_summary": row["change_summary"] or "",
-            "created_at": row["created_at"],
-            "content": row.get("content") or file_versions.get(ver, ""),
-        })
-
-    # 补充文件系统里有但 DB 无记录的版本（兼容旧数据）
-    db_vers = {r["version"] for r in rows}
-    for ver, content in file_versions.items():
-        if ver not in db_vers:
-            versions.append({
-                "version": ver,
-                "change_summary": f"v{ver}（文件备份）",
-                "created_at": "",
-                "content": content,
-            })
-    versions.sort(key=lambda x: x["version"])
-
-    return {"ticket_id": ticket_id, "versions": versions}
+    return await openspec_views.versions(db, project_id, ticket_id, repo_path)
 
 
 @router.get("/project-stats")
 async def get_project_openspec_stats(project_id: str):
     """返回项目三层覆盖率统计，供仪表盘展示。"""
-    # 工单总数
-    total_row = await db.fetch_one(
-        "SELECT COUNT(*) as cnt FROM tickets WHERE project_id=? AND status NOT IN ('cancelled')",
-        (project_id,),
-    )
-    total = (total_row or {}).get("cnt", 0)
-    if total == 0:
-        return {"total": 0, "openspec": {}, "superpowers": {}, "harness": {}}
-
-    # OpenSpec 各阶段覆盖数
-    os_rows = await db.fetch_all(
-        """SELECT openspec_stage, COUNT(*) as cnt FROM tickets
-           WHERE project_id=? AND openspec_stage IS NOT NULL AND status NOT IN ('cancelled')
-           GROUP BY openspec_stage""",
-        (project_id,),
-    )
-    os_counts = {r["openspec_stage"]: r["cnt"] for r in os_rows}
-
-    # Superpowers 激活过的工单数（ticket_logs 有 superpowers_skill action）
-    sp_row = await db.fetch_one(
-        """SELECT COUNT(DISTINCT ticket_id) as cnt FROM ticket_logs
-           WHERE project_id=? AND action='superpowers_skill'""",
-        (project_id,),
-    )
-    sp_count = (sp_row or {}).get("cnt", 0)
-
-    # 已完成工单数
-    done_row = await db.fetch_one(
-        "SELECT COUNT(*) as cnt FROM tickets WHERE project_id=? AND status='done'",
-        (project_id,),
-    )
-    done_count = (done_row or {}).get("cnt", 0)
-
-    # 有变更记录的工单数
-    changed_row = await db.fetch_one(
-        "SELECT COUNT(*) as cnt FROM tickets WHERE project_id=? AND change_count > 0",
-        (project_id,),
-    )
-    changed_count = (changed_row or {}).get("cnt", 0)
-
-    def pct(n): return round(n / total * 100) if total else 0
-
-    return {
-        "total": total,
-        "openspec": {
-            "proposed": os_counts.get("proposed", 0),
-            "verified": os_counts.get("verified", 0),
-            "archived": os_counts.get("archived", 0),
-            "coverage_pct": pct(sum(os_counts.values())),
-        },
-        "superpowers": {
-            "activated": sp_count,
-            "coverage_pct": pct(sp_count),
-        },
-        "harness": {
-            "done": done_count,
-            "changed": changed_count,
-            "done_pct": pct(done_count),
-        },
-    }
+    return await openspec_views.stats(db, project_id)

@@ -103,5 +103,7 @@ def select_handler(agent_name: str, action: str, result: Any) -> Optional[Result
 
 
 def requires_assigned_status(agent_name: str, action: str, result: Any) -> bool:
-    """原生开发结果须仍处于本次派单状态；以开发角色运行的 skill 有独立处理流程。"""
-    return select_handler(agent_name, action, result) in (handle_dev, handle_html_prototype)
+    """原生开发和内容结果须仍处于本次派单状态；skill 有独立收尾流程。"""
+    return select_handler(agent_name, action, result) in (
+        handle_architect, handle_dev, handle_html_prototype, handle_artist, handle_art, handle_ux, handle_planner, handle_ue_editor,
+    )

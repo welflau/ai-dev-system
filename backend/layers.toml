@@ -18,9 +18,9 @@ exclude_dirs = [
   ".venv",
   "node_modules",
   "tests",
-  "artifacts",
-  "projects",
+  "/projects",  # 仅运行时项目目录；api/projects 是自有路由包。
   "config_packs",
+  "scripts/dev",
   "skills/marketplace",
   "skills/packs",
   "skills/use_skills",
@@ -34,15 +34,29 @@ exclude_dirs = [
 # P2 新增三个 L0 叶子：runtime_facade 是运行时契约门面，
 # skills.frontmatter / sop.matching 是抽出的纯函数模块。它们零项目内 import，
 # 显式列在 L0 可避免被 L3 的 "skills" / L1 的 "sop..." 前缀误归层。
-L0 = ["actions.base", "plugins.registry", "contracts", "models.dto",
-      "runtime_facade", "skills.frontmatter", "sop.matching"]
+L0 = ["actions.base", "actions.public_tools", "actions.host_operations", "actions.legacy_chat", "plugins.registry", "contracts", "models", "llm.protocol", "llm.calls", "llm.json_values", "llm.public_config",
+        "runtime_facade", "pipeline_view", "workflow_contracts", "chat_tool_labels", "skill_compat", "project_traits", "time_utils", "optional_effects", "ticket_stages", "skills.frontmatter", "sop.matching",
+      "hooks.types", "query_engine.events", "aicr.scene", "ci.strategies.base"]
 # orchestration：从 orchestrator.py 拆出的编排子模块（结果处理器等），与 orchestrator 同层。
 L1 = ["orchestrator", "orchestration", "sop.loader", "sop.workflow_composer",
-      "llm_client", "api", "services", "app_runtime"]
-L2 = ["config", "database", "utils", "events", "event_bus", "session_logger",
-      "git_manager", "memory", "tool_catalog"]
-L3 = ["actions", "agents", "plugins", "skills", "config_packs", "pack_installer"]
-# L4 / L5 不在 backend 依赖图内（独立进程），由分界律保证。
+      "llm_client", "llm", "api", "services", "app_runtime", "main",
+      "automation_scheduler", "change_impact", "sop", "ticket_classifier",
+      "spec_version_manager", "query_engine", "hooks.builtin",
+      "scripts.sync_art_assets", "scripts.sync_design_knowledge", "ci_pipeline"]
+# 共享存储和传输适配器。memory_mcp 是独立的记忆服务，也在这里检查内部环；
+# 不把整个 tools/ 排除。L0 的事件和 DTO 由更长的前缀匹配。
+L2 = ["artifacts", "config", "database", "utils", "events", "event_bus", "session_logger",
+      "git_manager", "github_repos", "memory", "tool_catalog", "tools.memory_mcp",
+      "checkpoint", "command_log", "content_sanitizer", "engines", "external_sessions",
+      "cloud_video", "ai_gen_tasks", "art_asset_searcher", "cli_file_memory",
+      "capability_check", "permissions", "failure_library", "p4_manager", "vcs_detector",
+      "knowledge_loader", "plugin_scanner", "scripts.gen_wiki_index", "hooks",
+      "ue_ucp_deploy", "repositories", "db_migrations", "mcp_client", "project_launch", "project_detection", "project_icebreak", "project_draft", "session_flags", "services.project_scan", "requirement_submission",
+      "materials", "knowledge_documents", "knowledge_search", "query_engine.executor", "environment_state", "image_processor", "image_block_markers", "work_package", "video_clip_plan"]
+L3 = ["actions", "agents", "agent_registry", "plugins", "skills", "config_packs", "pack_installer",
+      "mcps", "openspec_mcp_server", "ads_data_mcp_server", "templates", "ci", "scripts.skill_audit", "aicr", "ue_mcp_server"]
+# aidcs 虽然位于 backend/，仅通过 HTTP 或子进程工作；分界律禁止它与运行时互相导入。
+L4 = ["aidcs"]
 
 [rules.can_import]
 L0 = ["L0"]
@@ -52,7 +66,7 @@ L3 = ["L0", "L2", "L3"]
 
 [boundaries]
 # 分界律：分发层模块不得出现在 backend 依赖图内（方案 §3.2 #4）
-distribution_modules = ["desktop", "start_server", "ads_cli", "ads_ui"]
+distribution_modules = ["desktop", "start_server", "ads_cli", "ads_ui", "aidcs"]
 
 [exceptions]
 phase = "P2"

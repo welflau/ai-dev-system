@@ -6,7 +6,7 @@ const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 
-const app = fs.readFileSync(path.join(__dirname, '../frontend/app.js'), 'utf8').replace(/\r\n/g, '\n');
+const app = require('../scripts/frontend/sources.cjs').readModuleSource().replace(/\r\n/g, '\n');
 
 let pass = 0, fail = 0;
 function check(name, cond, detail = '') {
@@ -26,9 +26,8 @@ function extract(sig) {
 }
 
 const sandbox = {
-    currentProjectId: null,
-    currentProject: null,
-    chatMode: 'global',
+    projectState: {currentProjectId: null, currentProject: null},
+    chatState: {chatMode: 'global'},
     document: {
         getElementById(id) {
             return sandbox._els[id] || null;
@@ -71,15 +70,15 @@ const okTitle = sandbox._sessionDisplayTitle({
 });
 check('正常中文标题原样保留', okTitle === '能新建视频项目？', okTitle);
 
-sandbox.currentProjectId = null;
-sandbox.currentProject = null;
+sandbox.projectState.currentProjectId = null;
+sandbox.projectState.currentProject = null;
 sandbox._applyChatPanelTitle();
 check('无项目时标题是「AI 助手 · 全局」',
     sandbox._els.chatPanelTitle.textContent === 'AI 助手 · 全局',
     sandbox._els.chatPanelTitle.textContent);
 
-sandbox.currentProjectId = 'PRJ-1';
-sandbox.currentProject = { name: 'jizhang' };
+sandbox.projectState.currentProjectId = 'PRJ-1';
+sandbox.projectState.currentProject = { name: 'jizhang' };
 sandbox._applyChatPanelTitle();
 check('项目内标题带项目名',
     sandbox._els.chatPanelTitle.textContent === 'AI 助手 · jizhang');

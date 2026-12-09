@@ -39,7 +39,7 @@ import logging
 from typing import Any, Dict, List
 
 from actions.base import ActionBase, ActionResult
-from llm_client import llm_client
+from llm.json_values import extract_json_value
 
 logger = logging.getLogger("actions.reflection")
 
@@ -113,10 +113,9 @@ def _format_previous_code(previous_code: Dict[str, str], max_files: int = 5,
 
 
 def _parse_json_lenient(raw: str) -> Dict[str, Any]:
-    """容错 JSON 解析：优先复用 LLMClient._extract_json_value（支持前置散文 + 围栏 + raw_decode）"""
+    """容错 JSON 解析：优先复用 extract_json_value（支持前置散文 + 围栏 + raw_decode）"""
     try:
-        from llm_client import LLMClient
-        obj, _ = LLMClient._extract_json_value(raw or "")
+        obj, _ = extract_json_value(raw or "")
         if isinstance(obj, dict):
             return obj
     except Exception:
@@ -127,7 +126,7 @@ def _parse_json_lenient(raw: str) -> Dict[str, Any]:
         s = "\n".join(lines).strip()
     try:
         return json.loads(s)
-    except Exception:
+    except (TypeError, ValueError):
         pass
     start = s.find("{")
     end = s.rfind("}")
@@ -263,7 +262,7 @@ class ReflectionAction(ActionBase):
         ]
 
         try:
-            raw = await llm_client.chat(messages, temperature=0.3, max_tokens=2000)
+            raw = await self.model_client.chat(messages, temperature=0.3, max_tokens=2000)
             reflection = _parse_json_lenient(raw)
             # 字段兜底（LLM 可能漏字段）
             reflection.setdefault("root_cause", "")

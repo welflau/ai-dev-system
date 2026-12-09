@@ -5,11 +5,18 @@
   - failure_library_hook  : 工具报错写 ticket_logs（TOOL_ERROR，用于工单流程追踪）
   - command_record_hook   : 真实 CLI/shell 命令写 ticket_command_log + 时间轴（可重放）
 """
+from optional_effects import best_effort
+import database
+import events
+import utils
+import json
+import uuid
 import logging
 import time
 from datetime import datetime, timedelta
 from collections import defaultdict, deque
 
+from knowledge_search import compact_knowledge_hits, lookup_error_playbook
 from hooks.types import HookEvent, ToolHookContext
 
 logger = logging.getLogger("hooks.builtin")
@@ -90,11 +97,8 @@ async def audit_log_hook(ctx: ToolHookContext) -> None:
         await _handle_session_end(ctx)
         return
     try:
-        from database import db
-        from utils import now_iso
-        import json
 
-        now = now_iso()
+        now = utils.now_iso()
         duration_ms = round(ctx.duration_ms or 0, 2)
         success = 0 if ctx.event == HookEvent.TOOL_ERROR else 1
 
@@ -111,7 +115,7 @@ async def audit_log_hook(ctx: ToolHookContext) -> None:
         except Exception:
             turn_id = None
 
-        await db.execute(
+        await database.db.execute(
             "INSERT INTO tool_audit_log "
             "(tool_name, project_id, ticket_id, agent_type, duration_ms, success, "
             " input_summary, output_summary, error_msg, created_at, turn_id, started_at) "
@@ -128,7 +132,6 @@ async def audit_log_hook(ctx: ToolHookContext) -> None:
         # 实时推送到操作日志面板（仅有 project_id 时推）
         if ctx.project_id:
             try:
-                from events import event_manager
                 # 构建可读的详情：工具名 + 耗时 + 主参数 + 结果摘要
                 parts = [f"{ctx.tool_name} ({int(duration_ms)}ms)"]
                 if input_summary:
@@ -155,12 +158,12 @@ async def audit_log_hook(ctx: ToolHookContext) -> None:
                 }
                 if ctx.project_id:
                     # 項目聊天：推到項目 SSE 頻道
-                    await event_manager.publish_to_project(
+                    await events.event_manager.publish_to_project(
                         ctx.project_id, "log_added", log_entry
                     )
                 else:
                     # 全局聊天（project_id=None）：推到 global 頻道
-                    await event_manager.publish("global", "log_added", log_entry)
+                    await events.event_manager.publish("global", "log_added", log_entry)
             except Exception as sse_err:
                 logger.debug("audit_log_hook SSE 推送失败（非致命）: %s", sse_err)
 
@@ -219,9 +222,6 @@ async def shell_rate_limit_hook(ctx: ToolHookContext) -> None:
 async def _handle_session_end(ctx: ToolHookContext) -> None:
     """SESSION_END：记录 QueryEngine 运行统计到 tool_audit_log"""
     try:
-        from database import db
-        from utils import now_iso
-        import json
 
         inp    = ctx.input or {}
         rounds = inp.get("rounds", 0)
@@ -231,7 +231,7 @@ async def _handle_session_end(ctx: ToolHookContext) -> None:
         max_tokens = inp.get("max_tokens", 0)
 
         token_pct = round(tokens / max_tokens * 100, 1) if max_tokens else 0
-        now = now_iso()
+        now = utils.now_iso()
 
         input_summary  = f"rounds:{rounds} tokens:{tokens}({token_pct}%) elapsed:{elapsed_s}s"
         output_summary = f"reason:{reason}"
@@ -242,7 +242,7 @@ async def _handle_session_end(ctx: ToolHookContext) -> None:
         except Exception:
             turn_id = None
 
-        await db.execute(
+        await database.db.execute(
             "INSERT INTO tool_audit_log "
             "(tool_name, project_id, ticket_id, agent_type, duration_ms, success, "
             " input_summary, output_summary, error_msg, created_at, turn_id, started_at) "
@@ -258,8 +258,7 @@ async def _handle_session_end(ctx: ToolHookContext) -> None:
         )
 
         # SSE 推送到日志面板（项目聊天推项目频道，全局聊天推 global 频道）
-        try:
-            from events import event_manager
+        with best_effort("query session end log_added"):
             level = "warn" if reason != "done" else "info"
             log_entry = {
                 "id":         f"qe-done-{now}",
@@ -276,11 +275,9 @@ async def _handle_session_end(ctx: ToolHookContext) -> None:
                 "ticket_id":  ctx.ticket_id,
             }
             if ctx.project_id:
-                await event_manager.publish_to_project(ctx.project_id, "log_added", log_entry)
+                await events.event_manager.publish_to_project(ctx.project_id, "log_added", log_entry)
             else:
-                await event_manager.publish("global", "log_added", log_entry)
-        except Exception:
-            pass
+                await events.event_manager.publish("global", "log_added", log_entry)
     except Exception as e:
         logger.warning("_handle_session_end 写库失败: %s", e)
 
@@ -292,10 +289,6 @@ async def failure_library_hook(ctx: ToolHookContext) -> None:
     if not ctx.error:
         return
     try:
-        from database import db
-        from utils import now_iso
-        import json
-        import uuid
 
         error_msg = str(ctx.error)
         detail = json.dumps({
@@ -306,7 +299,7 @@ async def failure_library_hook(ctx: ToolHookContext) -> None:
         }, ensure_ascii=False)
 
         project_id = ctx.project_id or "__global__"
-        await db.execute(
+        await database.db.execute(
             "INSERT INTO ticket_logs "
             "(id, ticket_id, project_id, agent_type, action, detail, level, created_at) "
             "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
@@ -318,7 +311,7 @@ async def failure_library_hook(ctx: ToolHookContext) -> None:
                 f"ToolError:{ctx.tool_name}",
                 detail,
                 "error",
-                now_iso(),
+                utils.now_iso(),
             ),
         )
     except Exception as e:
@@ -383,7 +376,6 @@ async def chat_alert_hook(ctx: ToolHookContext) -> None:
 
     knowledge_hits = []
     try:
-        from actions.chat.search_knowledge import compact_knowledge_hits, lookup_error_playbook
         extra = ""
         if diagnosis:
             extra = " ".join(
@@ -407,9 +399,7 @@ async def chat_alert_hook(ctx: ToolHookContext) -> None:
         knowledge_hits = []
 
     try:
-        from events import event_manager
-        from utils import now_iso
-        await event_manager.publish_to_project(project_id, "agent_alert", {
+        await events.event_manager.publish_to_project(project_id, "agent_alert", {
             "title":      title,
             "body":       body,
             "level":      "error",
@@ -418,14 +408,13 @@ async def chat_alert_hook(ctx: ToolHookContext) -> None:
             "agent_type": agent_type,
             "actions":    actions,
             "knowledge_hits": knowledge_hits,
-            "created_at": now_iso(),
+            "created_at": utils.now_iso(),
         })
         # 持久化到 chat_messages，刷新后可还原
         try:
             from api.chat import _save_chat_message
-            from database import db as _db
             # 找该项目最近的 session（alert 写入当前活跃会话）
-            row = await _db.fetch_one(
+            row = await database.db.fetch_one(
                 "SELECT id FROM chat_sessions WHERE project_id=? AND last_status NOT IN ('poisoned') "
                 "ORDER BY updated_at DESC LIMIT 1",
                 (project_id,),
@@ -455,12 +444,9 @@ async def nudge_hook(ctx: ToolHookContext) -> None:
     if not ctx.project_id:
         return
     try:
-        from database import db
-        from utils import now_iso
-        import json
 
         # 查询未完成需求数
-        row = await db.fetch_one(
+        row = await database.db.fetch_one(
             "SELECT COUNT(*) as cnt FROM requirements "
             "WHERE project_id=? AND status NOT IN ('completed','cancelled')",
             (ctx.project_id,),
@@ -470,11 +456,10 @@ async def nudge_hook(ctx: ToolHookContext) -> None:
             return
 
         # 推 SSE nudge 事件（前端显示柔性提示，不阻塞对话）
-        from events import event_manager
-        await event_manager.publish_to_project(ctx.project_id, "assistant_nudge", {
+        await events.event_manager.publish_to_project(ctx.project_id, "assistant_nudge", {
             "message": f"项目还有 {pending_count} 个需求正在进行中，输入「查看进度」了解详情。",
             "pending_requirements": pending_count,
-            "created_at": now_iso(),
+            "created_at": utils.now_iso(),
         })
     except Exception as e:
         logger.debug("nudge_hook 失败（非致命）: %s", e)
@@ -499,17 +484,13 @@ async def command_record_hook(ctx: ToolHookContext) -> None:
         if not rec:
             return
 
-        from database import db
-        from utils import generate_id, now_iso
-        import json
-        import uuid
 
         # 先生成 record_id 再写日志：两条记录在同一次调用里配好对，
         # `ticket_command_log.log_id` ↔ `ticket_logs.detail.task_id` 天然对齐，
         # 不必像 `_annotate_chat_anchors`（api/tickets.py:1468）那样按 ≤3s 时间差猜。
-        record_id = generate_id("TCMD")
+        record_id = utils.generate_id("TCMD")
         log_id = str(uuid.uuid4())
-        now = now_iso()
+        now = utils.now_iso()
 
         command = str(rec.get("command") or "")
         tool = str(rec.get("tool") or ctx.tool_name or "shell")
@@ -543,7 +524,7 @@ async def command_record_hook(ctx: ToolHookContext) -> None:
         # 所以分开 try：日志写不进就退化成 log_id='' 的孤立记录，至少输出还在。
         log_ok = False
         try:
-            await db.execute(
+            await database.db.execute(
                 "INSERT INTO ticket_logs "
                 "(id, ticket_id, project_id, agent_type, action, detail, level, created_at) "
                 "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
@@ -577,8 +558,7 @@ async def command_record_hook(ctx: ToolHookContext) -> None:
         # 后端崩了也不会丢 buffer（比现有 cli_task 的纯内存路径更耐崩）。
         if ctx.project_id and log_ok:
             try:
-                from events import event_manager
-                await event_manager.publish_to_project(ctx.project_id, "log_added", {
+                await events.event_manager.publish_to_project(ctx.project_id, "log_added", {
                     "id": log_id,
                     "agent_type": ctx.agent_type or "System",
                     "action": "command_run",

@@ -41,6 +41,7 @@ ReviewAgent 打了 5/10、5/10、4/10、2/10、5/10，最后撞上限 blocked。
 """
 from __future__ import annotations
 
+import json as _json
 import logging
 import re
 from typing import List, Optional, Tuple
@@ -148,7 +149,6 @@ def _looks_like_code_start_line(line: str) -> bool:
 
 def _strip_unfenced_prose(content: str, ext: str) -> Tuple[str, Optional[str]]:
     """处理『无围栏但前后带解释散文』的回复（当 prompt 要求不要围栏时极常见）。"""
-    import json as _json
 
     # 1. JSON 文件：若整体解析失败，尝试剥掉首尾散文提取外层 {...} / [...]
     if ext == ".json":
@@ -156,7 +156,7 @@ def _strip_unfenced_prose(content: str, ext: str) -> Tuple[str, Optional[str]]:
         try:
             _json.loads(s)
             return content, None
-        except Exception:
+        except (TypeError, ValueError, RecursionError):
             pass
         # 找第一个独立成行的 { 或 [ 与最后一个独立成行的 } 或 ]
         m_obj = re.search(r"(^\s*\{[\s\S]*^\s*\})", content, re.MULTILINE)
@@ -168,7 +168,7 @@ def _strip_unfenced_prose(content: str, ext: str) -> Tuple[str, Optional[str]]:
                 try:
                     _json.loads(cand)
                     return cand.strip("\n"), f"剔除 JSON 外围无围栏回复文本（{len(outside)} 字符）"
-                except Exception:
+                except (TypeError, ValueError, RecursionError):
                     pass
         return content, None
 
@@ -280,6 +280,13 @@ def find_content_defects(content: str, path: str = "") -> List[str]:
 
     defects: List[str] = []
 
+    # Some CLI providers report a successful assistant turn containing only their
+    # tool protocol. A nonempty XML envelope is not a JS/TS implementation.
+    if ext in {".ts", ".js", ".mts", ".cts", ".mjs", ".cjs", ".py", ".json"} and re.match(
+        r"^\s*<(?:tool_calls|system[-_]reminder|function_calls)>", content, re.I
+    ):
+        defects.append("模型返回了工具协议而不是源文件")
+
     if _FENCE_RE.search(content):
         defects.append("仍含 markdown ``` 围栏标记")
 
@@ -293,7 +300,6 @@ def find_content_defects(content: str, path: str = "") -> List[str]:
         defects.append("内容是 LLM 不可用的占位符")
 
     if ext == ".json":
-        import json as _json
         try:
             _json.loads(content)
         except Exception as e:

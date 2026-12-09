@@ -1,4 +1,5 @@
 """组合应用的启动步骤，拥有并回收本次 lifespan 创建的后台任务。"""
+from llm.public_config import model_config
 import asyncio
 from contextlib import AsyncExitStack, asynccontextmanager
 import logging
@@ -22,7 +23,8 @@ def _initialize_integrations():
 
     from llm_client import llm_client
     if llm_client.is_configured:
-        logger.info("LLM 已配置: %s / %s (format=%s)", llm_client.base_url, llm_client.model, llm_client.api_format)
+        view = model_config(llm_client)
+        logger.info("LLM 已配置: %s / %s (format=%s)", view.base_url, view.model, view.api_format)
     else:
         logger.warning("LLM 未配置，将使用规则引擎降级")
 
@@ -57,8 +59,9 @@ def _start_dispatchers(tasks):
     from orchestrator import orchestrator
     tasks.append(asyncio.create_task(orchestrator.start_event_bus(), name="event-bus"))
     tasks.append(asyncio.create_task(orchestrator.poll_loop(interval=30), name="ticket-poll"))
-    from ci_pipeline import ci_pipeline
-    tasks.append(asyncio.create_task(ci_pipeline.start_scheduler(), name="ci-scheduler"))
+    if settings.CI_SCHEDULER_ENABLED:
+        from ci_pipeline import ci_pipeline
+        tasks.append(asyncio.create_task(ci_pipeline.start_scheduler(), name="ci-scheduler"))
     from image_processor import image_processor_loop
     tasks.append(asyncio.create_task(image_processor_loop(interval=10), name="image-scheduler"))
 

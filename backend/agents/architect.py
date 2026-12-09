@@ -4,8 +4,12 @@ Actions: DesignArchitectureAction
 Mode: SINGLE (单步执行)
 Watch: 无（由 orchestrator 触发）
 """
+from optional_effects import best_effort
+import database
+import utils
 import logging
 import time
+from repositories import projects as project_repo
 from typing import Any, Dict
 from agents.base import BaseAgent, ReactMode
 from actions.design_architecture import DesignArchitectureAction
@@ -106,7 +110,7 @@ class ArchitectAgent(BaseAgent):
             if not skill:
                 logger.warning("_run_openspec_propose 跳过：openspec-propose skill 未找到")
                 return
-            runner = SkillRunner(skill)
+            runner = self.with_model(SkillRunner(skill))
 
             # 可用性检查（skill.availability = [has_openspec]）
             if not await runner.is_available({"project_id": project_id, "repo_path": repo_path}):
@@ -123,14 +127,11 @@ class ArchitectAgent(BaseAgent):
             goal = f"{ticket_title}: {ticket_desc}".strip(": ")
 
             # 拿 project traits（供 skill system 里参考）
-            from database import db
-            from utils import now_iso
             project_traits = []
             try:
-                row = await db.fetch_one("SELECT traits FROM projects WHERE id=?", (project_id,))
+                row = await project_repo.find_trait_column(database.db, project_id)
                 if row and row.get("traits"):
-                    import json as _json
-                    project_traits = _json.loads(row["traits"])
+                    project_traits = project_repo.decode_trait_json(row["traits"])
             except Exception:
                 pass
 
@@ -160,9 +161,9 @@ class ArchitectAgent(BaseAgent):
             from runtime_facade import get_orchestrator
             orch = get_orchestrator()
             # started 记录（不依赖 LLM，先落，保证可见）
-            await db.execute(
+            await database.db.execute(
                 "UPDATE tickets SET openspec_stage='proposed', updated_at=? WHERE id=?",
-                (now_iso(), ticket_id),
+                (utils.now_iso(), ticket_id),
             )
             await orch._add_layer_log(
                 ticket_id, project_id, action="openspec_propose_started", layer="spec",
@@ -177,23 +178,19 @@ class ArchitectAgent(BaseAgent):
 
             # 每次工具调用 → react_tool 时间轴；write_file → 额外 openspec_artifact 日志
             async def on_tool(ev):
-                try:
+                with best_effort("OpenSpec propose tool progress"):
                     await self._emit_react_tool(
                         project_id, context.get("requirement_id"), ticket_id,
                         ev.tool, ev.args_hint, ev.duration_ms,
                         output_summary=(ev.result or "")[:500], summary=ev.summary or "",
                     )
-                except Exception:
-                    pass
                 if ev.tool == "write_file":
-                    try:
+                    with best_effort("OpenSpec artifact log"):
                         await orch._add_layer_log(
                             ticket_id, project_id, action="openspec_artifact", layer="spec",
                             detail={"change_id": change_id,
                                     "message": f"OpenSpec 产出已写入：{ev.args_hint or ev.summary or ''}"},
                         )
-                    except Exception:
-                        pass
 
             result = await runner.execute(run_ctx, on_tool=on_tool)
 

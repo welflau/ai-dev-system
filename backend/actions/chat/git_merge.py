@@ -1,6 +1,7 @@
 """
 GitMergeAction — 合并两个分支（源 → 目标）
 """
+import git_manager
 import logging
 from typing import Any, Dict
 
@@ -42,7 +43,6 @@ class GitMergeAction(ActionBase):
         }
 
     async def run(self, context: Dict[str, Any]) -> ActionResult:
-        from git_manager import git_manager
 
         project_id = context.get("project_id")
         if not project_id:
@@ -61,7 +61,7 @@ class GitMergeAction(ActionBase):
             return err
 
         try:
-            result = await git_manager.merge_branch(project_id, source, target)
+            result = await git_manager.git_manager.merge_branch(project_id, source, target)
         except Exception as e:
             logger.error("git_merge 失败: %s", e)
             return ActionResult(

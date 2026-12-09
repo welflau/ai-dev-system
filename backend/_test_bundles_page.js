@@ -13,9 +13,9 @@ const fs = require('fs');
 const path = require('path');
 
 const ROOT = path.join(__dirname, '..');
-const app = fs.readFileSync(path.join(ROOT, 'frontend/app.js'), 'utf8').replace(/\r\n/g, '\n');
+const app = require('../scripts/frontend/sources.cjs').readModuleSource().replace(/\r\n/g, '\n');
 const html = fs.readFileSync(path.join(ROOT, 'frontend/index.html'), 'utf8').replace(/\r\n/g, '\n');
-const css = fs.readFileSync(path.join(ROOT, 'frontend/styles.css'), 'utf8').replace(/\r\n/g, '\n');
+const css = require('../scripts/frontend/sources.cjs').readStyleSource().replace(/\r\n/g, '\n');
 
 let pass = 0, fail = 0;
 function check(name, cond, detail) {
@@ -30,16 +30,16 @@ const tabBundles = bStart >= 0 ? html.slice(bStart, bEnd > 0 ? bEnd : undefined)
 
 check('#tab-bundles 页面存在', bStart >= 0);
 check('侧栏 Agent 分组里有入口',
-    /data-tab="bundles" onclick="switchTab\('bundles'\)"/.test(html));
+    /data-tab="bundles" data-ui-action="switchTab" data-ui-arg="bundles"/.test(html));
 check('bundles 登记进 NAV_GROUPS.agent',
     /agent:\s*\{ tabs: \['agents', 'settings-agents', 'bundles'\]/.test(app));
 check('bundles 有页面标签文案', /bundles: '套件与插件'/.test(app));
-check("switchTab('bundles') 会渲染", /if \(tab === 'bundles'\) switchBundleTab\(_bundleTab\)/.test(app));
+check("switchTab('bundles') 会渲染", /if \(tab === 'bundles'\) switchBundleTab\(extensionsState\.bundleTab\)/.test(app));
 
 // ── 2. ConfigPack 是搬迁：旧位置必须已清空 ─────────────────────────
 check('旧的 inner-panel-packs 面板已移除', !/id="inner-panel-packs"/.test(html));
 check('「Agent / 扩展」的 ConfigPack inner-tab 已移除',
-    !/data-inner-tab="packs" onclick="switchAgentConfigTab/.test(html));
+    !/data-inner-tab="packs"[^>]*data-ui-action="switchAgentConfigTab"/.test(html));
 check('switchAgentConfigTab 不再加载 packs',
     !/switchAgentConfigTab[\s\S]{0,600}?if \(inner === 'packs'\) loadProjectPacks/.test(app));
 check("switchTab('settings-agents') 不再加载 packs",
@@ -73,7 +73,7 @@ check('作用域徽章有样式',
     /\.bundle-scope-project \{/.test(css)
     && /\.bundle-scope-machine \{/.test(css)
     && /\.bundle-scope-process \{/.test(css));
-check('有 ADS 套件 inner-tab', /data-inner-tab="ads" onclick="switchBundleTab\('ads'\)"/.test(tabBundles));
+check('有 ADS 套件 inner-tab', /data-inner-tab="ads" data-ui-action="switchBundleTab" data-ui-arg="ads"/.test(tabBundles));
 check('switchBundleTab 会加载 ADS 套件',
     /if \(inner === 'ads'\) loadAdsPluginList/.test(app));
 check('ADS 列表走 /api/plugins/ads', /\/plugins\/ads/.test(app));

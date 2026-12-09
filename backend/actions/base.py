@@ -8,22 +8,8 @@ from typing import Any, Dict, Optional, List, Set
 from dataclasses import dataclass, field
 
 
-def _match_traits(match_cfg: Optional[Dict[str, Any]], traits_set: Set[str]) -> bool:
-    """跟 skills/loader.py 的 _match_traits 同语义。
-    None / 空 → 视为无约束（永远可用）。
-    """
-    if not match_cfg:
-        return True
-    all_of = match_cfg.get("all_of") or []
-    any_of = match_cfg.get("any_of") or []
-    none_of = match_cfg.get("none_of") or []
-    if all_of and not all(t in traits_set for t in all_of):
-        return False
-    if any_of and not any(t in traits_set for t in any_of):
-        return False
-    if none_of and any(t in traits_set for t in none_of):
-        return False
-    return True
+from llm.calls import ModelConsumer
+from project_traits import matches as _match_traits
 
 
 @dataclass
@@ -49,7 +35,7 @@ class ActionResult:
         return result
 
 
-class ActionBase(ABC):
+class ActionBase(ModelConsumer, ABC):
     """Action 抽象基类"""
 
     # v0.17 trait-first：声明 Action 适用的项目类型

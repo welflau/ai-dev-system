@@ -33,13 +33,13 @@ DiagnoseTicketAction — 卡壳工单自动诊断 Action
 
 降级：LLM 调用失败 → 返回最小诊断（只把 error_message 回显）。
 """
+from time_utils import utc_now
 import json
 import logging
-from datetime import datetime, timezone
 from typing import Any, Dict, List
 
 from actions.base import ActionBase, ActionResult
-from llm_client import llm_client
+from llm.json_values import extract_json_value
 
 logger = logging.getLogger("actions.diagnose")
 
@@ -50,7 +50,7 @@ def _utc_now_z() -> str:
     utcnow() 自 3.12 起弃用；改用带时区的 now() 再去掉 tzinfo，
     避免 isoformat() 多出 `+00:00` 改变落库 / 前端展示的字符串格式。
     """
-    return datetime.now(timezone.utc).replace(tzinfo=None).isoformat() + "Z"
+    return utc_now().replace(tzinfo=None).isoformat() + "Z"
 
 
 _SYSTEM_PROMPT = """你是资深 DevOps 运维工程师，正在诊断一条自动化流水线工单卡住的原因。
@@ -65,8 +65,7 @@ _SYSTEM_PROMPT = """你是资深 DevOps 运维工程师，正在诊断一条自�
 
 def _parse_json_lenient(raw: str) -> Dict[str, Any]:
     try:
-        from llm_client import LLMClient
-        obj, _ = LLMClient._extract_json_value(raw or "")
+        obj, _ = extract_json_value(raw or "")
         if isinstance(obj, dict):
             return obj
     except Exception:
@@ -77,7 +76,7 @@ def _parse_json_lenient(raw: str) -> Dict[str, Any]:
         s = "\n".join(lines).strip()
     try:
         return json.loads(s)
-    except Exception:
+    except (TypeError, ValueError):
         pass
     start = s.find("{")
     end = s.rfind("}")
@@ -311,7 +310,7 @@ class DiagnoseTicketAction(ActionBase):
         ]
 
         try:
-            raw = await llm_client.chat(messages, temperature=0.2, max_tokens=1200)
+            raw = await self.model_client.chat(messages, temperature=0.2, max_tokens=1200)
             diag = _parse_json_lenient(raw)
 
             # 字段兜底

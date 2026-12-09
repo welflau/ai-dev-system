@@ -1,4 +1,6 @@
 """竞品反拆 API"""
+import database
+from actions.host_operations import server_action
 from fastapi import APIRouter
 from pydantic import BaseModel
 from typing import Optional
@@ -16,8 +18,7 @@ class CompetitorRequest(BaseModel):
 @router.post("")
 async def analyze_competitor(req: CompetitorRequest):
     """触发竞品反拆分析，结果自动入 planning_knowledge"""
-    from actions.chat.competitor_analysis import CompetitorAnalysisAction
-    action = CompetitorAnalysisAction()
+    action = server_action("competitor_analysis")
     result = await action.run({
         "url": req.url,
         "game_name": req.game_name or "",
@@ -34,11 +35,6 @@ async def analyze_competitor(req: CompetitorRequest):
 @router.get("/list")
 async def list_competitor_reports():
     """列出已存入知识库的竞品报告"""
-    from database import db
-    rows = await db.fetch_all(
-        """SELECT id, filename, title, summary, updated_at
-           FROM planning_knowledge
-           WHERE category = 'competitors'
-           ORDER BY updated_at DESC LIMIT 50"""
-    )
+    from repositories.knowledge import competitor_reports
+    rows = await competitor_reports(database.db)
     return {"reports": [dict(r) for r in rows]}

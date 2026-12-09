@@ -3,11 +3,11 @@
 // 光看代码看不出"点开 Engine 只发一次请求"「第二次展开不再发请求」这类行为。
 //
 //   cd backend && node _test_repos_tree_render.js
-// （需要 _fixture_repo_tree.json，由 _dump_repo_tree.py 从真实项目 OG 导出）
+// （需要 _fixture_repo_tree.json，由 python -m scripts.dev._dump_repo_tree 从真实项目 OG 导出）
 
 const fs = require('fs');
 const norm = s => s.replace(/\r\n/g, '\n');
-const src = norm(fs.readFileSync('../frontend/app.js', 'utf8'));
+const src = norm(require('../scripts/frontend/sources.cjs').readModuleSource());
 
 let pass = 0, fail = 0;
 function check(name, cond, detail = '') {
@@ -32,6 +32,8 @@ const requests = [];
 const env = new Function('levels', 'requests', `
     const escapeHtml = s => String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;')
         .replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
+    // 此夹具只测请求、排序和折叠；实际节点绑定在浏览器冒烟中验证。
+    const createRenderActions = () => ({click: () => '', mount: (target, html) => { target.innerHTML = html; }});
     const getFileIcon = () => '📄';
     const formatFileSize = n => n + 'B';
     // 拦住请求：记录被请求的路径，直接吐 fixture
@@ -44,7 +46,7 @@ const env = new Function('levels', 'requests', `
     ${body('renderFileTree')}
     ${body('toggleTreeDir')}
     ${body('_truncHintHtml')}
-    return { renderFileTree, toggleTreeDir, requests };
+    return { renderFileTree: (nodes, depth) => renderFileTree(nodes, depth, createRenderActions()), toggleTreeDir, requests };
 `)(levels, requests);
 
 // ── 极简 DOM：够 toggleTreeDir 用就行 ───────────────────────────
@@ -133,6 +135,10 @@ check('Engine 目录带 data-dir-path', /data-dir-path="Engine"/.test(rootHtml))
     check('加载失败时渲染错误提示', /tree-load-error/.test(badEl._children.innerHTML),
         badEl._children.innerHTML.slice(0, 60));
     check('失败后不卡在 loading 态', !badEl.classList.contains('loading'));
+
+    levels[badEl.dataset.dirPath] = levels.Engine;
+    await env.toggleTreeDir(badEl);
+    check('同一目录失败后可以重试并展开', badEl.dataset.loaded === '1' && !badEl._children.classList.contains('collapsed'));
 
     // ── 5. 截断提示 ─────────────────────────────────────────────
     // Engine/Content/Editor/Slate/Icons 真实有 1098 项，后端只给前 500

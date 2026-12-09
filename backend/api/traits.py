@@ -8,6 +8,7 @@ v0.17 Phase A 附加项。完整的编辑 UI 留给 Phase E。
 - GET /api/traits/presets    返回 7 个内置 preset + 冲突规则
 - POST /api/traits/match     用 user_text 试一次 preset 推荐（调试用）
 """
+from runtime_facade import match_skill_presets
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 from typing import Optional, List
@@ -87,9 +88,7 @@ class MatchRequest(BaseModel):
 @router.post("/match")
 async def match_presets(req: MatchRequest):
     """调试：给一段 user_text，返回 preset 匹配结果。"""
-    from skills import preset_matcher
-
-    matches = preset_matcher.match(req.message, top_n=req.top_n or 3)
+    matches = match_skill_presets(req.message, top_n=req.top_n or 3)
     return {
         "message": req.message,
         "matches": [m.to_dict() for m in matches],

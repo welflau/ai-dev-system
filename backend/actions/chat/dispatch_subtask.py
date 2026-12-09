@@ -11,14 +11,16 @@ DispatchSubtaskAction — Agent 在执行中动态创建子 Ticket
   3. 循环检测：子 Ticket 不能再派发给自己的父/祖先 Ticket
   4. 子 Ticket 深度上限：3 层（防止失控嵌套）
 """
-import json
 import logging
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List
 
+from repositories import tickets as ticket_repo
 from actions.base import ActionBase, ActionResult
 from contracts import WAITING_SUBTASKS_STATUS
 from database import db
-from utils import generate_id, now_iso
+from utils import generate_id
+from models import TicketStatus
+from repositories import subtasks
 
 logger = logging.getLogger("actions.dispatch_subtask")
 
@@ -135,79 +137,25 @@ class DispatchSubtaskAction(ActionBase):
             )
 
         # ── 获取父 Ticket 信息（继承 requirement_id）────────────────────────
-        parent = await db.fetch_one(
-            "SELECT * FROM tickets WHERE id = ? AND project_id = ?",
-            (parent_ticket_id, project_id),
-        )
+        parent = await ticket_repo.get_for_project(db, ticket_id=parent_ticket_id, project_id=project_id)
         if not parent:
             return ActionResult(success=False, error=f"父 Ticket 不存在: {parent_ticket_id}")
 
-        requirement_id = parent["requirement_id"]
 
         # ── 创建子 Ticket ────────────────────────────────────────────────────
-        now = now_iso()
         sub_ticket_id = generate_id("TK")
 
-        from models import TicketStatus
         valid_statuses = {s.value for s in TicketStatus}
         if start_status not in valid_statuses:
             start_status = TicketStatus.PENDING.value
 
-        await db.insert("tickets", {
-            "id":               sub_ticket_id,
-            "requirement_id":   requirement_id,
-            "project_id":       project_id,
-            "parent_ticket_id": parent_ticket_id,
-            "title":            f"[子任务] {title}",
-            "description":      description,
-            "type":             "subtask",
-            "module":           parent.get("module") or "other",
-            "priority":         priority,
-            "sort_order":       0,
-            "status":           start_status,
-            "assigned_agent":   None,
-            "result":           None,
-            "created_at":       now,
-            "updated_at":       now,
-        })
-
-        # ── 父 Ticket 置为等待状态 ────────────────────────────────────────────
-        prev_status = parent["status"]
-        await db.update("tickets", {
-            "status":     WAITING_SUBTASKS_STATUS,
-            "updated_at": now,
-        }, "id = ?", (parent_ticket_id,))
-
-        # 写日志
-        from utils import generate_id as _gid
-        await db.insert("ticket_logs", {
-            "id":             _gid("LOG"),
-            "ticket_id":      parent_ticket_id,
-            "project_id":     project_id,
-            "requirement_id": requirement_id,
-            "agent_type":     context.get("agent_type") or "Agent",
-            "action":         "dispatch_subtask",
-            "from_status":    prev_status,
-            "to_status":      WAITING_SUBTASKS_STATUS,
-            "detail":         json.dumps({
-                "sub_ticket_id":  sub_ticket_id,
-                "sub_title":      title,
-                "start_status":   start_status,
-            }, ensure_ascii=False),
-            "level":          "info",
-            "created_at":     now,
-        })
-
-        # SSE 通知
-        try:
-            from events import event_manager
-            await event_manager.publish_to_project(project_id, "ticket_status_changed", {
-                "ticket_id": parent_ticket_id,
-                "from":      prev_status,
-                "to":        WAITING_SUBTASKS_STATUS,
-            })
-        except Exception:
-            pass
+        draft = subtasks.SubtaskDraft(sub_ticket_id, title, description, start_status, priority)
+        saved = await subtasks.dispatch(
+            db, parent=parent, drafts=[draft], agent=context.get("agent_type") or "Agent",
+            action=self.name, detail={"sub_ticket_id": sub_ticket_id, "sub_title": title, "start_status": start_status},
+        )
+        if not saved:
+            return ActionResult(success=False, error="父工单状态已变化，请刷新后再派发")
 
         logger.info(
             "📦 子任务已派发: 父=%s 子=%s「%s」起始状态=%s",
@@ -311,22 +259,14 @@ class DispatchParallelSubtasksAction(ActionBase):
             )
 
         # 获取父 Ticket
-        parent = await db.fetch_one(
-            "SELECT * FROM tickets WHERE id = ? AND project_id = ?",
-            (parent_ticket_id, project_id),
-        )
+        parent = await ticket_repo.get_for_project(db, ticket_id=parent_ticket_id, project_id=project_id)
         if not parent:
             return ActionResult(success=False, error=f"父 Ticket 不存在: {parent_ticket_id}")
 
-        requirement_id = parent["requirement_id"]
-        prev_status    = parent["status"]
-        now            = now_iso()
 
-        from models import TicketStatus
         valid_statuses = {s.value for s in TicketStatus}
 
-        created_ids: List[str] = []
-        created_titles: List[str] = []
+        drafts: list[subtasks.SubtaskDraft] = []
 
         for item in subtasks_raw:
             title       = (item.get("title") or "").strip()
@@ -339,66 +279,19 @@ class DispatchParallelSubtasksAction(ActionBase):
             if start_status not in valid_statuses:
                 start_status = TicketStatus.PENDING.value
 
-            sub_id = generate_id("TK")
-            await db.insert("tickets", {
-                "id":               sub_id,
-                "requirement_id":   requirement_id,
-                "project_id":       project_id,
-                "parent_ticket_id": parent_ticket_id,
-                "title":            f"[子任务] {title}",
-                "description":      description,
-                "type":             "subtask",
-                "module":           parent.get("module") or "other",
-                "priority":         priority,
-                "sort_order":       0,
-                "status":           start_status,
-                "assigned_agent":   None,
-                "result":           None,
-                "created_at":       now,
-                "updated_at":       now,
-            })
-            created_ids.append(sub_id)
-            created_titles.append(title)
+            drafts.append(subtasks.SubtaskDraft(generate_id("TK"), title, description, start_status, priority))
 
-        if not created_ids:
+        if not drafts:
             return ActionResult(success=False, error="没有成功创建任何子任务（标题为空？）")
 
-        # 父 Ticket → waiting_subtasks
-        await db.update("tickets", {
-            "status":     WAITING_SUBTASKS_STATUS,
-            "updated_at": now,
-        }, "id = ?", (parent_ticket_id,))
-
-        # 写日志
-        from utils import generate_id as _gid
-        await db.insert("ticket_logs", {
-            "id":             _gid("LOG"),
-            "ticket_id":      parent_ticket_id,
-            "project_id":     project_id,
-            "requirement_id": requirement_id,
-            "agent_type":     context.get("agent_type") or "Agent",
-            "action":         "dispatch_parallel_subtasks",
-            "from_status":    prev_status,
-            "to_status":      WAITING_SUBTASKS_STATUS,
-            "detail":         json.dumps({
-                "sub_ticket_ids": created_ids,
-                "sub_titles":     created_titles,
-                "count":          len(created_ids),
-            }, ensure_ascii=False),
-            "level":          "info",
-            "created_at":     now,
-        })
-
-        # SSE 通知
-        try:
-            from events import event_manager
-            await event_manager.publish_to_project(project_id, "ticket_status_changed", {
-                "ticket_id": parent_ticket_id,
-                "from":      prev_status,
-                "to":        WAITING_SUBTASKS_STATUS,
-            })
-        except Exception:
-            pass
+        created_ids = [d.id for d in drafts]
+        created_titles = [d.title for d in drafts]
+        saved = await subtasks.dispatch(
+            db, parent=parent, drafts=drafts, agent=context.get("agent_type") or "Agent", action=self.name,
+            detail={"sub_ticket_ids": created_ids, "sub_titles": created_titles, "count": len(drafts)},
+        )
+        if not saved:
+            return ActionResult(success=False, error="父工单状态已变化，请刷新后再派发")
 
         names = "、".join(f"「{t[:15]}」" for t in created_titles)
         logger.info(

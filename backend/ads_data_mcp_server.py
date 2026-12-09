@@ -17,12 +17,15 @@ Multica Agent mcp_config 配置：
   }
 """
 from __future__ import annotations
+import asyncio
+import time
+import uuid
+from time_utils import wall_now
 
 import json
 import os
 import re
 import sys
-from datetime import datetime
 from pathlib import Path
 
 import aiosqlite
@@ -67,7 +70,7 @@ async def _db_execute(sql: str, params: tuple = ()) -> None:
 
 
 def _now_iso() -> str:
-    return datetime.now().isoformat(timespec="seconds")
+    return wall_now().isoformat(timespec="seconds")
 
 
 async def _resolve_pid(project_id: str) -> str:
@@ -325,7 +328,6 @@ async def save_memory(title: str, content: str, project_id: str = "", category: 
     if category not in {"user_profile", "behavior_feedback", "project_context", "external_ref"}:
         category = "project_context"
 
-    import uuid
     mem_id = "MEM-" + str(uuid.uuid4())[:8].upper()
     now = _now_iso()
     try:
@@ -792,9 +794,6 @@ async def run_command(
     - 启动持续运行的常驻服务时，请传 `background=True`（严禁使用 `Start-Process -WindowStyle Hidden` 脱离标准输出，否则后台任务面板将看不到持续实时日志；也不要传 `--log-level warning` 屏蔽启动与访问日志）。
     - 返回结构化结果：{ exit_code, success, status, task_id, stdout_tail }
     """
-    import asyncio
-    import re
-    import time
     import httpx as _httpx
 
     pid = project_id or ADS_PROJECT_ID

@@ -1,8 +1,9 @@
 """顶栏 LLM 状态、Agent 生效配置及其覆盖的持久化。"""
-
-
-def _display_model(api_format, model, cli_model):
-    return (cli_model or model) if api_format == "cli" else model
+from repositories import agent_models as agent_models_repo
+import database
+import utils
+from llm.public_config import model_config
+from runtime_facade import registered_agents
 
 
 def _cli_choices():
@@ -17,49 +18,49 @@ def _cli_choices():
 def status_view():
     from llm_client import llm_client as client
 
-    is_cli = client.api_format == "cli"
-    cli_model = client.cli_model if is_cli else None
+    view = model_config(client)
+    is_cli = view.api_format == "cli"
+    cli_model = view.cli_model if is_cli else None
     return {
         "configured": client.is_configured,
-        "api_format": client.api_format,
-        "base_url": None if is_cli else client.base_url,
-        "model": client.model,
-        "display_model": _display_model(client.api_format, client.model, cli_model),
-        "timeout": client.timeout,
-        "max_retries": client.max_retries,
-        "cli_type": client.cli_type if is_cli else None,
-        "cli_cmd": client.cli_cmd if is_cli else None,
+        "api_format": view.api_format,
+        "base_url": None if is_cli else view.base_url,
+        "model": view.model,
+        "display_model": view.display_model,
+        "timeout": view.timeout,
+        "max_retries": view.max_retries,
+        "cli_type": view.cli_type if is_cli else None,
+        "cli_cmd": view.cli_cmd if is_cli else None,
         "cli_model": cli_model,
-        "cli_timeout": client.cli_timeout if is_cli else None,
+        "cli_timeout": view.cli_timeout if is_cli else None,
         **_cli_choices(),
     }
 
 
 def public_llm_fields(client, has_api_key: bool = False) -> dict:
     """返回编辑器允许展示的字段；凭据只以布尔标记表示。"""
-    api_format = getattr(client, "api_format", None)
-    model = getattr(client, "model", None)
-    cli_model = getattr(client, "cli_model", None)
+    view = model_config(client)
+    api_format = view.api_format
+    model = view.model
+    cli_model = view.cli_model
     return {
         "api_format": api_format,
-        "base_url": getattr(client, "base_url", None),
+        "base_url": view.base_url,
         "model": model,
-        "display_model": _display_model(api_format, model, cli_model),
-        "cli_type": getattr(client, "cli_type", None),
-        "cli_cmd": getattr(client, "cli_cmd", None),
+        "display_model": view.display_model,
+        "cli_type": view.cli_type,
+        "cli_cmd": view.cli_cmd,
         "cli_model": cli_model,
-        "cli_timeout": getattr(client, "cli_timeout", None),
+        "cli_timeout": view.cli_timeout,
         "has_api_key": has_api_key,
     }
 
 
 async def agent_config_view():
-    from agent_registry import discover_agents, get_registry
     from llm_client import LLMClient, get_agent_llm_config, llm_client
 
-    discover_agents()
     agents = []
-    for name in sorted(get_registry()):
+    for name in sorted(registered_agents(refresh=True)):
         override = await get_agent_llm_config(name)
         if override is None:
             effective = public_llm_fields(llm_client, has_api_key=bool(llm_client.api_key))
@@ -74,31 +75,19 @@ async def agent_config_view():
 
 
 async def save_agent_override(agent_type: str, body: dict) -> None:
-    from database import db
     from llm_client import _invalidate_agent_client
-    from utils import generate_id, now_iso
 
     columns = ("api_format", "base_url", "api_key", "model", "cli_type", "cli_cmd", "cli_model")
     values = [(body.get(name) or "").strip() for name in columns]
     timeout = body.get("cli_timeout")
     # 空凭据在新行存为空串；更新时保留写入瞬间的已有值，不读出后再写回。
-    await db.execute(
-        """INSERT INTO agent_llm_config
-           (id, agent_type, api_format, base_url, api_key, model, cli_type, cli_cmd, cli_model, cli_timeout, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-           ON CONFLICT(agent_type) DO UPDATE SET
-               api_format=excluded.api_format, base_url=excluded.base_url,
-               api_key=COALESCE(NULLIF(excluded.api_key, ''), agent_llm_config.api_key),
-               model=excluded.model, cli_type=excluded.cli_type, cli_cmd=excluded.cli_cmd,
-               cli_model=excluded.cli_model, cli_timeout=excluded.cli_timeout, updated_at=excluded.updated_at""",
-        (generate_id("ALC"), agent_type, *values, int(timeout) if timeout else None, now_iso()),
-    )
+    await agent_models_repo.upsert(database.db, utils.generate_id("ALC"), agent_type, values,
+                                   int(timeout) if timeout else None, utils.now_iso())
     _invalidate_agent_client(agent_type)
 
 
 async def delete_agent_override(agent_type: str) -> None:
-    from database import db
     from llm_client import _invalidate_agent_client
 
-    await db.execute("DELETE FROM agent_llm_config WHERE agent_type = ?", (agent_type,))
+    await agent_models_repo.remove(database.db, agent_type)
     _invalidate_agent_client(agent_type)

@@ -3,6 +3,7 @@ GlobAction — 用 glob 通配符在项目目录里查找文件
 GrepAction — 用正则表达式搜索文件内容
 ListDirectoryAction — 列出目录树结构
 """
+import database
 import asyncio
 import fnmatch
 import logging
@@ -11,6 +12,7 @@ import re
 from pathlib import Path
 from typing import Any, Dict
 
+from repositories import projects as project_repo
 from actions.base import ActionBase, ActionResult
 
 logger = logging.getLogger("actions.chat.glob_search")
@@ -27,8 +29,7 @@ async def _get_project_base(project_id: str) -> Path | None:
     if not project_id:
         return None
     try:
-        from database import db
-        row = await db.fetch_one("SELECT git_repo_path FROM projects WHERE id=?", (project_id,))
+        row = await project_repo.find_repo_location(database.db, project_id)
         if row and row.get("git_repo_path"):
             return Path(row["git_repo_path"])
     except Exception:
@@ -253,7 +254,7 @@ class GrepAction(ActionBase):
                             results.append({"file": rel, "line": lineno, "content": line.rstrip()[:200]})
                             if len(results) >= MAX_RESULTS:
                                 break
-                except Exception:
+                except OSError:
                     continue
             return results
 

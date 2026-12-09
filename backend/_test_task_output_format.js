@@ -14,8 +14,8 @@
 const fs = require('fs');
 // app.js 是 CRLF，按 '\n...' 找边界的哨兵都得先归一化
 const norm = s => s.replace(/\r\n/g, '\n');
-const src = norm(fs.readFileSync('../frontend/app.js', 'utf8'));
-const css = norm(fs.readFileSync('../frontend/styles.css', 'utf8'));
+const src = norm(require('../scripts/frontend/sources.cjs').readModuleSource());
+const css = norm(require('../scripts/frontend/sources.cjs').readStyleSource());
 const html = norm(fs.readFileSync('../frontend/index.html', 'utf8'));
 
 let pass = 0, fail = 0;

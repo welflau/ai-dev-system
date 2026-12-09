@@ -3,10 +3,21 @@ AI 自动开发系统 - Agent 基类 (Role)
 Agent = Role + Actions + State Machine
 移植 MetaGPT 的 Role 状态机：支持 SINGLE / BY_ORDER / REACT 三种执行模式
 """
+import config
+import database
+import events
+import utils
+from pathlib import Path
+from pathlib import Path as _P
+import json as _json
+import re
+from llm.calls import ModelClient, ModelConsumer
+from runtime_facade import create_query_budget, create_query_loop
 from abc import ABC, abstractmethod
 from enum import Enum
 from typing import Any, Dict, List, Optional, Type, Set
 import logging
+from repositories import projects as project_repo
 
 logger = logging.getLogger("agent.base")
 
@@ -18,7 +29,7 @@ class ReactMode(str, Enum):
     REACT = "react"           # LLM 动态选择下一步（未来扩展）
 
 
-class BaseAgent(ABC):
+class BaseAgent(ModelConsumer, ABC):
     """Agent 基类 (Role) — 持有 Action 列表 + 状态机 + Watch 过滤
 
     三种执行模式:
@@ -39,10 +50,16 @@ class BaseAgent(ABC):
     # orchestrator.get_agents_for_project(project_id) 用此字段过滤
     available_for_traits: Dict[str, Any] = None
 
-    def __init__(self):
+    def bind_model(self, client: ModelClient) -> None:
+        super().bind_model(client)
+        for action in self._actions.values():
+            self.with_model(action)
+
+    def __init__(self, *, llm_client: ModelClient | None = None):
+        super().__init__(llm_client=llm_client)
         self._actions = {}
         for cls in self.action_classes:
-            action = cls()
+            action = self.with_model(cls())
             self._actions[action.name] = action
         self._state: int = -1  # 当前 Action 索引（BY_ORDER 模式用）
 
@@ -98,7 +115,7 @@ class BaseAgent(ABC):
         未注册的名字仍返回 error，宿主会把工单标成 blocked。
         """
         from plugins.registry import create_action
-        action = create_action(task_name)
+        action = self.with_model(create_action(task_name))
         if action is None:
             return {"status": "error", "message": f"未知任务: {task_name}"}
         result = await action.run(context)
@@ -123,13 +140,11 @@ class BaseAgent(ABC):
             return self._skills_prompt
 
         try:
-            from database import db
-            import json as _json
-            row = await db.fetch_one("SELECT traits FROM projects WHERE id = ?", (project_id,))
+            row = await project_repo.find_trait_column(database.db, project_id)
             if not row:
                 return self._skills_prompt
             traits_raw = row.get("traits") or "[]"
-            traits = _json.loads(traits_raw) if isinstance(traits_raw, str) else traits_raw
+            traits = project_repo.decode_trait_json(traits_raw) if isinstance(traits_raw, str) else traits_raw
             if not isinstance(traits, list):
                 traits = []
             from skills import skill_loader
@@ -141,11 +156,7 @@ class BaseAgent(ABC):
         # P1: 注入 .ads/rules/ 项目级规则（支持 paths: 文件匹配）
         project_rules_text = ""
         try:
-            from database import db as _db
-            repo_row = await _db.fetch_one(
-                "SELECT git_repo_path FROM projects WHERE id = ?", (project_id,)
-            )
-            repo_path = repo_row.get("git_repo_path", "") if repo_row else ""
+            repo_path = await project_repo.get_repo_path(database.db, project_id, missing="")
             if repo_path:
                 from skills import skill_loader
                 current_file = context.get("current_file") or context.get("file_path") or None
@@ -303,24 +314,21 @@ class BaseAgent(ABC):
 
     async def _react_with_think_inner(self, task_name: str, context: Dict[str, Any]) -> Dict[str, Any]:
         """REACT 模式核心循环：使用 QueryEngine + tool_use 格式（替代旧文本协议）。"""
-        from llm_client import llm_client
-        from query_engine import QueryEngine, Budget
         from query_engine.events import (
             MessageDoneEvent, BudgetExceededEvent, ToolDoneEvent, ErrorEvent,
         )
         from query_engine.executor import OrchestratorToolExecutorAdapter
-        from config import settings as _cfg
         from hooks.registry import hook_registry
 
         tools = self.get_tool_schemas()
         executor = OrchestratorToolExecutorAdapter(self._actions, context)
-        budget = Budget(
-            max_tokens=_cfg.AGENT_MAX_TOKENS,
-            max_turns=_cfg.AGENT_MAX_TURNS,
-            max_seconds=_cfg.AGENT_MAX_SECONDS,
+        budget = create_query_budget(
+            max_tokens=config.settings.AGENT_MAX_TOKENS,
+            max_turns=config.settings.AGENT_MAX_TURNS,
+            max_seconds=config.settings.AGENT_MAX_SECONDS,
         )
-        engine = QueryEngine(
-            llm_client=llm_client,
+        engine = create_query_loop(
+            llm_client=await self.query_model(),
             tool_executor=executor,
             budget=budget,
             hooks=hook_registry,
@@ -395,13 +403,9 @@ class BaseAgent(ABC):
         if not ticket_id:
             return
         try:
-            from database import db
-            from utils import generate_id, now_iso
-            from events import event_manager
-            import json as _json
 
-            log_id = generate_id("LOG")
-            created_at = now_iso()
+            log_id = utils.generate_id("LOG")
+            created_at = utils.now_iso()
             hint = (args_hint or "")[:80]
             dur = round(duration_ms or 0, 1)
             message = f"🔧 {tool_name}" + (f" → {hint[:60]}" if hint else "") + f" ({int(dur)}ms)"
@@ -415,7 +419,7 @@ class BaseAgent(ABC):
                 "summary": (summary or "")[:200],
             }, ensure_ascii=False)
 
-            await db.execute(
+            await database.db.execute(
                 "INSERT INTO ticket_logs "
                 "(id, ticket_id, requirement_id, project_id, agent_type, action, detail, level, created_at) "
                 "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -423,7 +427,7 @@ class BaseAgent(ABC):
                  self.agent_type, "react_tool", detail_json, "info", created_at),
             )
             if project_id:
-                await event_manager.publish_to_project(project_id, "log_added", {
+                await events.event_manager.publish_to_project(project_id, "log_added", {
                     "id": log_id, "ticket_id": ticket_id,
                     "agent_type": self.agent_type, "action": "react_tool",
                     "detail": detail_json, "level": "info", "created_at": created_at,
@@ -456,14 +460,10 @@ class BaseAgent(ABC):
         if not ticket_id:
             return
         try:
-            from database import db
-            from utils import generate_id, now_iso
-            from events import event_manager
-            import json as _json
 
             action = f"skill_step_{phase}" if phase in ("start", "done", "error") else "skill_step_done"
-            log_id = generate_id("LOG")
-            created_at = now_iso()
+            log_id = utils.generate_id("LOG")
+            created_at = utils.now_iso()
 
             file_list = [str(f) for f in (files or [])]
             idx_str = f"[{step_index}/{step_total}] " if step_total else ""
@@ -499,7 +499,7 @@ class BaseAgent(ABC):
                 detail_obj["output_summary"] = output_summary
             detail_json = _json.dumps(detail_obj, ensure_ascii=False)
 
-            await db.execute(
+            await database.db.execute(
                 "INSERT INTO ticket_logs "
                 "(id, ticket_id, requirement_id, project_id, agent_type, action, detail, level, created_at) "
                 "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -508,7 +508,7 @@ class BaseAgent(ABC):
                  detail_json, level, created_at),
             )
             if project_id:
-                await event_manager.publish_to_project(project_id, "log_added", {
+                await events.event_manager.publish_to_project(project_id, "log_added", {
                     "id": log_id, "ticket_id": ticket_id,
                     "agent_type": self.agent_type, "action": action,
                     "detail": detail_json, "level": level, "created_at": created_at,
@@ -519,7 +519,6 @@ class BaseAgent(ABC):
 
     async def _think(self, context: Dict, action_names: list, current_result: Dict) -> str:
         """LLM 决定下一步执行哪个 Action"""
-        from llm_client import llm_client
 
         actions_desc = "\n".join(f"  {i}. {name} — {self._actions[name].description}" for i, name in enumerate(action_names))
         done_actions = [k for k in current_result.keys() if k in action_names]
@@ -536,7 +535,7 @@ class BaseAgent(ABC):
 请选择下一步要执行的 Action（只输出名称，如 "write_code" 或 "done"）:"""
 
         try:
-            resp = await llm_client.chat(
+            resp = await self.model_client.chat(
                 [{"role": "user", "content": prompt}],
                 temperature=0.1, max_tokens=50,
             )
@@ -580,7 +579,6 @@ class BaseAgent(ABC):
         if not messages:
             return ""
         try:
-            from llm_client import llm_client
             lines = []
             for m in messages[-30:]:
                 role = m.get("role", "?")
@@ -602,7 +600,7 @@ class BaseAgent(ABC):
                 "- 创建/修改的需求、工单、文档等\n- 重要的技术方案和结论\n\n"
                 f"对话历史：\n{conv_text}\n\n请用中文，200字以内。"
             )
-            summary = await llm_client.chat(
+            summary = await self.model_client.chat(
                 [{"role": "user", "content": summary_prompt}],
                 max_tokens=300, temperature=0.1,
             )
@@ -636,8 +634,7 @@ class BaseAgent(ABC):
             return ""
         parts: list[str] = []
         try:
-            from database import db
-            rows = await db.fetch_all(
+            rows = await database.db.fetch_all(
                 """SELECT type, title, content, created_at FROM agent_memory
                    WHERE project_id = ?
                    ORDER BY created_at DESC LIMIT ?""",
@@ -657,10 +654,7 @@ class BaseAgent(ABC):
 
             # 补读 CodeBuddy/Claude 用户目录记忆（CLI 常写这里，DB 可能为空）
             try:
-                proj = await db.fetch_one(
-                    "SELECT git_repo_path FROM projects WHERE id = ?", (project_id,)
-                )
-                repo_path = (proj or {}).get("git_repo_path") or ""
+                repo_path = await project_repo.get_repo_path(database.db, project_id) or ""
                 if repo_path:
                     from cli_file_memory import load_cli_file_memories
                     for ci in load_cli_file_memories(repo_path, limit=limit):
@@ -689,13 +683,8 @@ class BaseAgent(ABC):
 
         # 注入项目 wiki 知识库索引 + .claude/agents/ 项目 Agent 定义
         try:
-            from database import db as _db
-            repo_row = await _db.fetch_one(
-                "SELECT git_repo_path FROM projects WHERE id = ?", (project_id,)
-            )
-            repo_path = (repo_row or {}).get("git_repo_path", "")
+            repo_path = await project_repo.get_repo_path(database.db, project_id, missing="")
             if repo_path:
-                from pathlib import Path as _P
                 _repo = _P(repo_path)
 
                 # wiki_index
@@ -720,8 +709,6 @@ class BaseAgent(ABC):
 
 def _load_project_agent_defs(agents_dir) -> str:
     """读取 .claude/agents/*.md，生成项目自定义 Agent 摘要（供 Orchestrator 调度参考）。"""
-    from pathlib import Path
-    import re
     _FM_RE = re.compile(r"^---\s*\n(.*?)\n---\s*\n(.*)$", re.DOTALL)
 
     entries = []
@@ -740,7 +727,7 @@ def _load_project_agent_defs(agents_dir) -> str:
                 # 取第一行非空内容作为描述
                 desc_val = next((l.lstrip("#").strip() for l in text.splitlines() if l.strip()), "")
             entries.append(f"- **{name_val}**：{desc_val[:100]}" if desc_val else f"- **{name_val}**")
-        except Exception:
+        except (OSError, UnicodeError):
             continue
 
     if not entries:

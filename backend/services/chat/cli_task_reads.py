@@ -1,12 +1,14 @@
 """读取聊天 CLI 任务；数据库存历史记录，进程内的任务提供实时状态和输出。"""
+from repositories import cli_tasks as cli_tasks_repo
 import logging
 
 from database import db
+from services.chat.cli_state import state
 
 logger = logging.getLogger(__name__)
 
 # 原写入端通过 api.chat._CLI_TASKS 使用同一个字典，进程重启后清空。
-live_tasks: dict[str, dict] = {}
+live_tasks = state.tasks
 
 
 def _in_scope(task: dict, owner: str, session: str = "") -> bool:
@@ -22,13 +24,8 @@ def _stored_detail(row: dict) -> dict:
 
 
 async def read_task_list(owner: str, session: str = "") -> list[dict]:
-    sql = ("SELECT id, project_id, title, tool, status, output, duration_ms, created_at, session_key, session_label "
-           "FROM cli_task_log WHERE project_id=?")
-    params = (owner, session) if session else (owner,)
-    if session:
-        sql += " AND session_key=?"
     try:
-        rows = await db.fetch_all(sql + " ORDER BY created_at DESC LIMIT 100", params)
+        rows = await cli_tasks_repo.recent(db, owner, session)
     except Exception:
         logger.debug("读取 CLI 历史列表失败，回退到内存", exc_info=True)
         eligible = (t for t in live_tasks.values() if _in_scope(t, owner, session))
@@ -57,10 +54,7 @@ async def read_task_detail(owner: str, task_id: str) -> dict | None:
     if current and _in_scope(current, owner):
         return current
     try:
-        row = await db.fetch_one(
-            "SELECT id, title, tool, status, output, duration_ms, created_at FROM cli_task_log "
-            "WHERE id=? AND project_id=?", (task_id, owner),
-        )
+        row = await cli_tasks_repo.detail(db, task_id, owner)
     except Exception:
         logger.debug("读取 CLI 历史详情失败", exc_info=True)
         return None

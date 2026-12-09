@@ -26,13 +26,15 @@
 关键词表和终态集合这几个常量也搬到了这里，类上的同名属性指向同一个对象。函数里仍然经
 `orch._UI_KEYWORDS_CN` 这样的类属性读它们，和搬之前一样。
 """
+from ticket_stages import stage_is_running
 import json
 import logging
 from typing import Any, Dict, List, Optional
 
+from repositories import projects as project_repo
 from models import TicketStatus
-from orchestration.result_flow import StaleAgentResult, update_current_ticket
-from utils import now_iso
+from orchestration.result_flow import StaleAgentResult, commit_result
+from repositories import tickets as ticket_repo
 
 logger = logging.getLogger("orchestrator")
 
@@ -322,14 +324,11 @@ async def get_rules_for_project(
     cache key 是 (project_id, traits_tuple, ticket_type)；任一变动自然 miss。
     """
     if traits_json is None:
-        row = await db.fetch_one(
-            "SELECT traits FROM projects WHERE id = ?", (project_id,)
-        )
+        row = await project_repo.find_trait_column(db, project_id)
         traits_json = row["traits"] if row else "[]"
 
     try:
-        import json as _json
-        traits = _json.loads(traits_json) if traits_json else []
+        traits = project_repo.decode_trait_json(traits_json) if traits_json else []
         if not isinstance(traits, list):
             traits = []
     except Exception:
@@ -389,10 +388,7 @@ async def sop_stages_for(
     orch, db, project_id: str, ticket_type: Optional[str] = None,
 ) -> List[Dict]:
     try:
-        row = await db.fetch_one(
-            "SELECT traits FROM projects WHERE id = ?", (project_id,)
-        )
-        traits = json.loads((row or {}).get("traits") or "[]")
+        traits = await project_repo.get_traits(db, project_id)
         if not isinstance(traits, list) or not traits:
             return []
         from sop.loader import compose_sop
@@ -466,18 +462,9 @@ async def apply_fragment_closeout(
         if not new_status:
             logger.error("阶段 %s 声明了 closeout 但没有 success_status", stage.get("id"))
             return True
-        await update_current_ticket(db, ticket_id, current_status, {
-            "status": new_status,
-            "result": result_json,
-            "updated_at": now_iso(),
-        }, run_id=run_id)
-        await orch._log(
-            project_id, requirement_id, ticket_id, agent_name,
-            "complete", current_status, new_status,
-            closeout_message(stage, result, True),
-            level=closeout_log_level(result, True),
-            detail_data=closeout_detail(result),
-        )
+        await commit_result(db, project_id, ticket_id, run_id, agent_name, "complete", current_status, new_status,
+                            closeout_message(stage, result, True), result_json=result_json,
+                            level=closeout_log_level(result, True), detail=closeout_detail(result))
         for name in stage_hook_names(stage, "on_success"):
             await orch._invoke_stage_hook(name, ctx)
         return True
@@ -485,9 +472,7 @@ async def apply_fragment_closeout(
     notes: List[str] = []
     for name in stage_hook_names(stage, "on_failure"):
         # 钩子决定是否回退，必须先执行；之后的条件更新仍负责裁决写入权。
-        row = await db.fetch_one("SELECT 1 FROM tickets WHERE id = ? AND status = ? AND active_run_id IS ?",
-                                 (ticket_id, current_status, run_id))
-        if row is None:
+        if not await ticket_repo.matches_execution(db, project_id, ticket_id, current_status, run_id):
             raise StaleAgentResult
         outcome = await orch._invoke_stage_hook(name, ctx)
         if not outcome:
@@ -503,15 +488,9 @@ async def apply_fragment_closeout(
                 if outcome.get("log_note"):
                     notes.append(str(outcome["log_note"]))
                 continue
-            await update_current_ticket(db, ticket_id, current_status, {
-                "status": trigger, "updated_at": now_iso(),
-            }, run_id=run_id)
-            await orch._log(
-                project_id, requirement_id, ticket_id, agent_name,
-                "action", current_status, trigger,
-                str(outcome.get("log_message") or f"回到阶段 {rewind_id}"),
-                detail_data=outcome.get("detail") if isinstance(outcome.get("detail"), dict) else {},
-            )
+            await commit_result(db, project_id, ticket_id, run_id, agent_name, "action", current_status, trigger,
+                                str(outcome.get("log_message") or f"回到阶段 {rewind_id}"),
+                                detail=outcome.get("detail") if isinstance(outcome.get("detail"), dict) else {})
             return True
         if outcome.get("log_note"):
             notes.append(str(outcome["log_note"]))
@@ -520,18 +499,9 @@ async def apply_fragment_closeout(
     if not new_status:
         logger.error("阶段 %s 声明了 closeout 但没有 reject_status", stage.get("id"))
         return True
-    await update_current_ticket(db, ticket_id, current_status, {
-        "status": new_status,
-        "result": result_json,
-        "updated_at": now_iso(),
-    }, run_id=run_id)
-    await orch._log(
-        project_id, requirement_id, ticket_id, agent_name,
-        "reject", current_status, new_status,
-        closeout_message(stage, result, False, notes),
-        "warning",
-        detail_data=closeout_detail(result),
-    )
+    await commit_result(db, project_id, ticket_id, run_id, agent_name, "reject", current_status, new_status,
+                        closeout_message(stage, result, False, notes), result_json=result_json,
+                        level="warning", detail=closeout_detail(result))
     return True
 
 
@@ -554,6 +524,7 @@ def invalidate_project_rules(orch, project_id: str):
 
 # 真正的终态，无论 SOP 如何配置都不应再触发新动作
 TERMINAL_STATUSES = frozenset({
+    "trashed",
     TicketStatus.DEPLOYED.value,       # 已部署 = 流程终点
     TicketStatus.CANCELLED.value,      # 已取消
     "acceptance_complete",             # 未来扩展用
@@ -573,14 +544,10 @@ async def get_all_actionable_statuses(orch, db) -> List[str]:
     all_statuses = set(orch.transition_rules.keys())
 
     try:
-        projects = await db.fetch_all(
-            "SELECT id, traits FROM projects WHERE status = 'active'"
-        )
+        projects = await project_repo.active_traits(db)
         for p in projects:
             # 该项目现存工单用到的 type（None 代表"无 type 限定"的基础流程）
-            type_rows = await db.fetch_all(
-                "SELECT DISTINCT type FROM tickets WHERE project_id = ?", (p["id"],)
-            )
+            type_rows = await ticket_repo.types_for_project(db, p["id"])
             ticket_types = {r["type"] for r in type_rows if r.get("type")}
             ticket_types.add(None)
             for tt in ticket_types:
@@ -605,6 +572,4 @@ def status_is_executing(status: str) -> bool:
     s = (status or "").strip()
     if not s:
         return False
-    if s.endswith("_in_progress") or s == TicketStatus.DEPLOYING.value:
-        return True
-    return False
+    return stage_is_running(s) or s == TicketStatus.DEPLOYING.value

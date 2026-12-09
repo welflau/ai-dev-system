@@ -6,6 +6,7 @@ KnowledgeLoader — 按 Agent 类型差异化加载知识库内容
   Layer 2（domain）：planning_knowledge / ux_knowledge / engineering_knowledge / design_knowledge
   Layer 3（spec）：G_DesignKnowledge 下的固定规范文件，始终注入
 """
+import config
 import logging
 import os
 from pathlib import Path
@@ -175,8 +176,7 @@ class KnowledgeLoader:
 
     def _load_spec(self, source: Dict) -> str:
         """加载 Agent 专属规范文件（来自 G_DesignKnowledge）"""
-        from config import settings
-        kb_path_str = getattr(settings, "GLOBAL_KNOWLEDGE_LOCAL_PATH", "")
+        kb_path_str = getattr(config.settings, "GLOBAL_KNOWLEDGE_LOCAL_PATH", "")
         if not kb_path_str:
             return ""
 
@@ -191,7 +191,7 @@ class KnowledgeLoader:
                 try:
                     content = fpath.read_text(encoding="utf-8", errors="replace")
                     parts.append(f"### {fpath.name}\n{content[:1500]}")
-                except Exception:
+                except (OSError, UnicodeError):
                     pass
 
         return "\n\n".join(parts)

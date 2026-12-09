@@ -12,6 +12,7 @@ import importlib
 import json
 import logging
 import pkgutil
+from repositories import projects as project_repo
 from typing import Dict, List, Optional, Set
 
 from database import db
@@ -97,12 +98,10 @@ class CIStrategyLoader:
         """根据项目 traits 选择策略，按 priority 降序第一个匹配的"""
         self.load_all()
 
-        proj = await db.fetch_one(
-            "SELECT traits FROM projects WHERE id = ?", (project_id,)
-        )
+        proj = await project_repo.find_trait_column(db, project_id)
         traits_raw = (proj or {}).get("traits") or "[]"
         try:
-            traits_list = json.loads(traits_raw) if isinstance(traits_raw, str) else list(traits_raw)
+            traits_list = project_repo.decode_trait_json(traits_raw) if isinstance(traits_raw, str) else list(traits_raw)
         except Exception:
             traits_list = []
         if not isinstance(traits_list, list):

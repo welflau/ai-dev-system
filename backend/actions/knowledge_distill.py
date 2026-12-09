@@ -18,7 +18,8 @@ from typing import Any, Dict
 
 from actions.base import ActionBase, ActionResult
 from database import db
-from utils import now_iso
+from knowledge_documents import docs_dir as knowledge_dir
+from repositories.knowledge import upsert_document
 
 logger = logging.getLogger("action.knowledge_distill")
 
@@ -39,7 +40,7 @@ def _format_events(logs: list) -> str:
         if detail_raw:
             try:
                 detail = json.loads(detail_raw) if isinstance(detail_raw, str) else detail_raw
-            except Exception:
+            except (TypeError, ValueError):
                 pass
 
         if action == "reflection":
@@ -109,8 +110,7 @@ class KnowledgeDistillAction(ActionBase):
         ticket_module = ticket.get("module") or "unknown"
 
         # 读现有知识库文件列表（给 LLM 参考，优先追加已有文件）
-        from api.knowledge import _get_docs_dir
-        docs_dir = _get_docs_dir(project_id)
+        docs_dir = knowledge_dir(project_id)
         existing_files = [f.name for f in docs_dir.rglob("*.md")]
         existing_hint = "现有文档：" + "、".join(existing_files[:10]) if existing_files else "（无已有文档）"
 
@@ -137,8 +137,7 @@ class KnowledgeDistillAction(ActionBase):
             '"action": "append" 或 "create"}'
         )
 
-        from llm_client import llm_client
-        result = await llm_client.chat_json(
+        result = await self.model_client.chat_json(
             [
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": user_prompt},
@@ -190,8 +189,7 @@ class KnowledgeDistillAction(ActionBase):
         dest.write_text(full_content, encoding="utf-8")
 
         # 更新 FTS5 knowledge_index
-        from api.knowledge import _upsert_knowledge_index
-        await _upsert_knowledge_index(project_id, dest.name, full_content)
+        await upsert_document(db, project_id, dest.name, full_content)
 
         logger.info("[知识蒸馏] 工单 %s → %s (%s)", ticket_id, filename, distill_action)
         return ActionResult(status="success", data={

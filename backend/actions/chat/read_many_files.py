@@ -3,10 +3,12 @@ ReadManyFilesAction — 批量读取多个文件
 
 一次工具调用读多个文件，减少 LLM 轮次，适合代码审查/对比分析场景。
 """
+import database
 import logging
 from pathlib import Path
 from typing import Any, Dict
 
+from repositories import projects as project_repo
 from actions.base import ActionBase, ActionResult
 
 logger = logging.getLogger("actions.chat.read_many_files")
@@ -63,8 +65,7 @@ class ReadManyFilesAction(ActionBase):
         base: Path | None = None
         if project_id:
             try:
-                from database import db
-                row = await db.fetch_one("SELECT git_repo_path FROM projects WHERE id=?", (project_id,))
+                row = await project_repo.find_repo_location(database.db, project_id)
                 if row and row.get("git_repo_path"):
                     base = Path(row["git_repo_path"])
             except Exception:

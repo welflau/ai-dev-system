@@ -13,6 +13,7 @@ required_traits:
   any_of:
     - framework:phaser
     - lang:typescript
+    - category:game
   none_of:
     - platform:desktop
     - category:service

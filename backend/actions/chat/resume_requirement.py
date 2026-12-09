@@ -7,6 +7,7 @@ import json
 import logging
 from typing import Any, Dict
 
+from repositories import requirements as requirement_repo
 from actions.base import ActionBase, ActionResult
 from database import db
 from events import event_manager
@@ -56,10 +57,7 @@ class ResumeRequirementAction(ActionBase):
         if not requirement_id:
             return ActionResult(success=False, data={"type": "error", "message": "需求 ID 不能为空"})
 
-        req = await db.fetch_one(
-            "SELECT * FROM requirements WHERE id = ? AND project_id = ?",
-            (requirement_id, project_id),
-        )
+        req = await requirement_repo.get_for_project(db, requirement_id=requirement_id, project_id=project_id)
         if not req:
             req = await db.fetch_one(
                 "SELECT * FROM requirements WHERE project_id = ? AND title LIKE ? AND status = 'paused'",

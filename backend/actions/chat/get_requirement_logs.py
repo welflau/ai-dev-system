@@ -4,9 +4,9 @@ GetRequirementLogsAction — 返回指定需求最近 N 条活动日志
 面向"最近发生了什么 / 有没有错误 / 为什么重试"类问题。
 数据来自 ticket_logs 表——包含所有 Agent 的状态转换、开始/完成、以及 AI 调用摘要。
 """
+from time_utils import minutes_since
 import json
 import logging
-from datetime import datetime
 from typing import Any, Dict, List
 
 from actions.base import ActionBase, ActionResult
@@ -15,15 +15,7 @@ from database import db
 logger = logging.getLogger("actions.chat.get_requirement_logs")
 
 
-def _minutes_since(iso_str: str) -> int:
-    if not iso_str:
-        return -1
-    try:
-        dt = datetime.fromisoformat(iso_str.replace("Z", "+00:00"))
-        now = datetime.now(dt.tzinfo) if dt.tzinfo else datetime.now()
-        return max(0, int((now - dt).total_seconds() / 60))
-    except Exception:
-        return -1
+_minutes_since = minutes_since
 
 
 def _summarize_detail(detail_raw: str) -> str:

@@ -1,0 +1,17 @@
+# 从 backend/ 运行 pytest。归档、第三方及测试不计入方案 §2.3 的自有代码。
+[run]
+source = .
+relative_files = True
+omit =
+    ./_*.py
+    ./tests/*
+    ./skills/marketplace/*
+    ./skills/packs/*
+    ./skills/use_skills/*
+    ./config_packs/*
+    ./tools/*
+    ./projects/*
+    ./scripts/dev/*
+
+[report]
+precision = 2

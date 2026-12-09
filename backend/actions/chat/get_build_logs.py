@@ -13,6 +13,8 @@ GetBuildLogsAction — 查询项目最近的构建日志和错误信息
 """
 from __future__ import annotations
 
+import database
+from datetime import datetime
 import json
 import logging
 from typing import Any, Dict, List, Optional
@@ -71,11 +73,10 @@ class GetBuildLogsAction(ActionBase):
         limit = min(int(context.get("limit") or 5), 20)
         failed_only = bool(context.get("failed_only", False))
 
-        from database import db
 
         # ===== 1. CI 触发路径：ci_builds 表 =====
         status_filter = "AND status = 'failed'" if failed_only else ""
-        ci_rows = await db.fetch_all(
+        ci_rows = await database.db.fetch_all(
             f"""SELECT id, build_type, branch, status, trigger, error_message,
                        build_log, created_at, completed_at, started_at
                FROM ci_builds
@@ -110,12 +111,12 @@ class GetBuildLogsAction(ActionBase):
                             {"step": s.get("step"), "msg": (s.get("msg") or "")[:300]}
                             for s in failed_steps[:3]
                         ]
-                except Exception:
+                except (ValueError, TypeError, AttributeError):
                     pass
             ci_builds.append(build)
 
         # ===== 2. SOP 驱动路径：ticket_logs 表（拉 reject 日志里的编译错误）=====
-        reject_rows = await db.fetch_all(
+        reject_rows = await database.db.fetch_all(
             f"""SELECT tl.id, tl.ticket_id, tl.agent_type, tl.action,
                        tl.detail, tl.created_at,
                        t.title, t.status
@@ -176,7 +177,7 @@ class GetBuildLogsAction(ActionBase):
                             for t in tests[:3]
                         ]
                     fail["err_brief"] = det.get("err_brief") or ""
-                except Exception:
+                except (ValueError, TypeError, AttributeError):
                     pass
             sop_failures.append(fail)
 
@@ -209,7 +210,6 @@ def _calc_duration(started_at: Optional[str], completed_at: Optional[str]) -> Op
     if not started_at or not completed_at:
         return None
     try:
-        from datetime import datetime
         fmt = lambda s: datetime.fromisoformat(s.replace("Z", "+00:00")) if s else None
         t0, t1 = fmt(started_at), fmt(completed_at)
         if t0 and t1:
@@ -217,7 +217,7 @@ def _calc_duration(started_at: Optional[str], completed_at: Optional[str]) -> Op
             if sec >= 60:
                 return f"{sec // 60}m {sec % 60}s"
             return f"{sec}s"
-    except Exception:
+    except (ValueError, TypeError, AttributeError):
         pass
     return None
 

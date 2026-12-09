@@ -235,7 +235,7 @@ def _count_content(plugin_dir: Path) -> Dict[str, int]:
             servers = data.get("mcpServers") or {}
             if servers:
                 counts["mcp"] = len(servers)
-        except Exception:
+        except (ValueError, TypeError, AttributeError, OSError):
             pass
 
     # hooks/hooks.json 里的事件绑定数
@@ -251,7 +251,7 @@ def _count_content(plugin_dir: Path) -> Dict[str, int]:
                         if isinstance(bindings, list):
                             n += sum(len(b.get("hooks") or [])
                                      for b in bindings if isinstance(b, dict))
-        except Exception:
+        except (ValueError, TypeError, AttributeError, OSError):
             pass
         if n:
             counts["hooks"] = n

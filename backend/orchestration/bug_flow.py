@@ -18,11 +18,15 @@ bugs 表。`poll_open_bugs` 由轮询调用，把 status=open 的 BUG 自动送�
 - 状态都放在 `orch` 上，这个模块自己不存状态。
 - 函数内的延迟导入保持原样，测试的打桩打在这些源模块上。
 """
+from repositories import requirements as requirements_repo
+from repositories import milestones as milestones_repo
+from repositories import tickets as tickets_repo
 import asyncio
 import logging
 from typing import Dict, List, Optional
 
 from events import event_manager
+from repositories import bugs as bug_repo
 from models import TicketStatus
 from utils import generate_id, now_iso
 
@@ -54,7 +58,7 @@ async def create_compile_bug(
 
         description = "\n".join(err_lines)
 
-        await db.insert("bugs", {
+        await bug_repo.add_compile_issue(db, {
             "id": bug_id,
             "project_id": project_id,
             "requirement_id": requirement_id,
@@ -74,17 +78,9 @@ async def create_compile_bug(
 async def resolve_compile_bug(orch, db, ticket_id: str, project_id: str):
     """编译通过时把关联的 in_dev Bug 标为 fixed"""
     try:
-        rows = await db.fetch_all(
-            "SELECT id FROM bugs WHERE ticket_id = ? AND project_id = ? AND status = 'in_dev'",
-            (ticket_id, project_id),
-        )
+        rows = await bug_repo.in_development_for_ticket(db, ticket_id, project_id)
         for r in rows:
-            await db.update("bugs", {
-                "status": "fixed",
-                "fix_notes": "UBT 编译通过，自动标记修复",
-                "fixed_at": now_iso(),
-                "updated_at": now_iso(),
-            }, "id = ?", (r["id"],))
+            await bug_repo.complete_compile_fix(db, now_iso(), now_iso(), bug_id=r['id'])
             logger.info("✅ 编译 Bug %s 已自动标为 fixed", r["id"])
     except Exception as e:
         logger.warning("自动 resolve Bug 失败（忽略）: %s", e)
@@ -92,15 +88,7 @@ async def resolve_compile_bug(orch, db, ticket_id: str, project_id: str):
 
 async def poll_open_bugs(orch, db):
     """扫描所有 status=open 的 BUG，自动触发修复（无需手动点击）"""
-    open_bugs = await db.fetch_all(
-        """SELECT b.*, p.id as proj_id
-               FROM bugs b
-               JOIN projects p ON b.project_id = p.id
-               WHERE b.status = 'open'
-               ORDER BY
-                 CASE b.priority WHEN 'critical' THEN 1 WHEN 'high' THEN 2 WHEN 'medium' THEN 3 ELSE 4 END,
-                 b.created_at ASC""",
-    )
+    open_bugs = await bug_repo.open_by_priority(db)
     for bug in open_bugs:
         bug_id = bug["id"]
         project_id = bug["project_id"]
@@ -112,9 +100,7 @@ async def poll_open_bugs(orch, db):
         # 检查是否已有 in_dev/in_test 状态（避免重复触发）
         # （理论上 status=open 就是未触发，但做双重保险）
         if bug.get("ticket_id"):
-            ticket = await db.fetch_one(
-                "SELECT status FROM tickets WHERE id = ?", (bug["ticket_id"],)
-            )
+            ticket = await tickets_repo.status_row(db, bug["ticket_id"])
             if ticket and ticket["status"] not in (
                 TicketStatus.TESTING_DONE.value, TicketStatus.DEPLOYED.value
             ):
@@ -125,10 +111,8 @@ async def poll_open_bugs(orch, db):
                     bug_id[:12], bug["title"][:30], bug.get("priority", "medium"))
 
         # 先更新 bugs 表状态为 in_dev，防止下次轮询重复触发
-        await db.update("bugs", {
-            "status": "in_dev",
-            "updated_at": now_iso(),
-        }, "id = ?", (bug_id,))
+        if not await bug_repo.claim_open(db, project_id, bug_id):
+            continue
 
         # 异步触发修复工作流
         asyncio.create_task(orch.run_bug_fix(project_id, bug_id))
@@ -138,7 +122,7 @@ async def run_bug_fix(orch, db, project_id: str, bug_id: str):
     """BUG 修复工作流：创建真实 ticket（type=bug）直接从 DevAgent 开始，
     跳过 PM / 架构设计，复用 process_ticket() 正常流转到 TestAgent。
     """
-    bug = await db.fetch_one("SELECT * FROM bugs WHERE id = ?", (bug_id,))
+    bug = await bug_repo.get(db, project_id, bug_id)
     if not bug:
         logger.error("BUG 不存在: %s", bug_id)
         return
@@ -148,10 +132,7 @@ async def run_bug_fix(orch, db, project_id: str, bug_id: str):
     logger.info("━" * 60)
 
     # ── 如果已有关联 ticket，不重复创建 ──
-    existing_ticket = await db.fetch_one(
-        "SELECT id FROM tickets WHERE id = (SELECT ticket_id FROM bugs WHERE id = ?)",
-        (bug_id,),
-    ) if bug.get("ticket_id") else None
+    existing_ticket = await bug_repo.linked_ticket_identity(db, bug_id) if bug.get("ticket_id") else None
 
     if existing_ticket:
         ticket_id = existing_ticket["id"]
@@ -164,7 +145,7 @@ async def run_bug_fix(orch, db, project_id: str, bug_id: str):
         req_id = bug.get("requirement_id")
         if not req_id:
             req_id = generate_id("REQ")
-            await db.insert("requirements", {
+            await requirements_repo.add(db, {
                 "id": req_id,
                 "project_id": project_id,
                 "title": f"[BUG修复] {bug['title']}",
@@ -183,10 +164,10 @@ async def run_bug_fix(orch, db, project_id: str, bug_id: str):
                 "updated_at": now,
                 "completed_at": None,
             })
-            await db.update("bugs", {"requirement_id": req_id, "updated_at": now}, "id = ?", (bug_id,))
+            await bug_repo.link_requirement(db, req_id, now, bug_id=bug_id)
 
         docs_prefix = f"docs/Reqs/bugs/{bug_id[-6:]}/"
-        await db.insert("tickets", {
+        await tickets_repo.add(db, {
             "id": ticket_id,
             "requirement_id": req_id,
             "project_id": project_id,
@@ -214,7 +195,7 @@ async def run_bug_fix(orch, db, project_id: str, bug_id: str):
 
         # 把 ticket_id 写回 bugs 表（需要先做迁移列）
         try:
-            await db.update("bugs", {"ticket_id": ticket_id, "updated_at": now}, "id = ?", (bug_id,))
+            await bug_repo.link_ticket(db, ticket_id, now, bug_id=bug_id)
         except Exception:
             pass  # 列可能还没迁移，不影响主流程
 
@@ -244,18 +225,13 @@ async def run_bug_ticket(orch, project_id: str, ticket_id: str, bug_id: str):
 
 async def sync_bug_status_from_ticket(orch, db, project_id: str, ticket_id: str, bug_id: str):
     """按 ticket 最终状态回写 bugs 表。"""
-    ticket = await db.fetch_one("SELECT status FROM tickets WHERE id = ?", (ticket_id,))
+    ticket = await tickets_repo.status_row(db, ticket_id)
     final_status = ticket["status"] if ticket else ""
     if final_status == TicketStatus.TESTING_DONE.value:
         version_id = await orch._find_current_version(project_id)
         fixed_at = now_iso()
-        await db.update("bugs", {
-            "status": "fixed",
-            "fixed_at": fixed_at,
-            "version_id": version_id,
-            "updated_at": fixed_at,
-        }, "id = ?", (bug_id,))
-        bug = await db.fetch_one("SELECT title FROM bugs WHERE id = ?", (bug_id,))
+        await bug_repo.complete_version(db, fixed_at, version_id, bug_id=bug_id)
+        bug = await bug_repo.title_row(db, bug_id)
         await event_manager.publish_to_project(
             project_id, "bug_fixed",
             {"bug_id": bug_id, "title": bug["title"] if bug else "", "version_id": version_id},
@@ -265,9 +241,7 @@ async def sync_bug_status_from_ticket(orch, db, project_id: str, ticket_id: str,
             {"bug_id": bug_id, "status": "fixed"},
         )
     elif final_status in (TicketStatus.TESTING_FAILED.value, TicketStatus.BLOCKED.value, ""):
-        await db.update("bugs", {
-            "status": "open", "updated_at": now_iso(),
-        }, "id = ?", (bug_id,))
+        await bug_repo.set_workflow_status(db, "open", now_iso(), bug_id=bug_id)
         await event_manager.publish_to_project(
             project_id, "bug_status_changed",
             {"bug_id": bug_id, "status": "open",
@@ -275,9 +249,7 @@ async def sync_bug_status_from_ticket(orch, db, project_id: str, ticket_id: str,
         )
     else:
         # 开发完成，等待测试
-        await db.update("bugs", {
-            "status": "in_test", "updated_at": now_iso(),
-        }, "id = ?", (bug_id,))
+        await bug_repo.set_workflow_status(db, "in_test", now_iso(), bug_id=bug_id)
         await event_manager.publish_to_project(
             project_id, "bug_status_changed",
             {"bug_id": bug_id, "status": "in_test"},
@@ -287,19 +259,9 @@ async def sync_bug_status_from_ticket(orch, db, project_id: str, ticket_id: str,
 async def find_current_version(orch, db, project_id: str) -> Optional[str]:
     """查找当前进行中的版本（milestone），用于 BUG 并入版本"""
     # 优先找 in_progress 里程碑
-    milestone = await db.fetch_one(
-        """SELECT id, title FROM milestones
-               WHERE project_id = ? AND status = 'in_progress'
-               ORDER BY planned_start ASC LIMIT 1""",
-        (project_id,),
-    )
+    milestone = await milestones_repo.first_in_progress(db, project_id)
     if milestone:
         return milestone["id"]
     # 没有进行中的，用最近的 planned 里程碑
-    milestone = await db.fetch_one(
-        """SELECT id, title FROM milestones
-               WHERE project_id = ? AND status = 'planned'
-               ORDER BY planned_start ASC LIMIT 1""",
-        (project_id,),
-    )
+    milestone = await milestones_repo.first_planned(db, project_id)
     return milestone["id"] if milestone else None

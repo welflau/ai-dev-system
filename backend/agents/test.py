@@ -2,16 +2,22 @@
 TestAgent — 测试 Agent
 职责：按产品类型生成测试方案、执行实际测试、输出规范测试报告
 """
+from optional_effects import best_effort
+import database
+import events
+import git_manager
+import asyncio
+import json as _json
+from time_utils import wall_now
 import json
 import logging
 import subprocess
+import shutil
 import time
 import re
 from pathlib import Path
 from typing import Any, Dict, List, Optional
-from datetime import datetime
 from agents.base import BaseAgent
-from llm_client import llm_client
 
 logger = logging.getLogger("test_agent")
 
@@ -78,18 +84,15 @@ class TestAgent(BaseAgent):
         from plugins.registry import require_action
 
         # 打通 SSE log 回调
-        from events import event_manager
         project_id = context.get("project_id")
 
         async def _push_log(line: str):
             if not project_id:
                 return
-            try:
-                await event_manager.publish_to_project(
+            with best_effort("ue_playtest_log"):
+                await events.event_manager.publish_to_project(
                     project_id, "ue_playtest_log", {"line": line}
                 )
-            except Exception:
-                pass
 
         ctx = dict(context)
         ctx["log_callback"] = _push_log
@@ -118,8 +121,7 @@ class TestAgent(BaseAgent):
         if not ticket_id or not project_id:
             return None
         try:
-            from git_manager import git_manager
-            repo_path = git_manager._repo_path(project_id)
+            repo_path = git_manager.git_manager._repo_path(project_id)
             if not repo_path or not Path(repo_path).is_dir():
                 return None
             from artifacts.store import ArtifactStore
@@ -133,7 +135,6 @@ class TestAgent(BaseAgent):
             text = await store.read_text(refs[0])
             if not text:
                 return None
-            import json as _json
             return _json.loads(text)
         except Exception as e:
             logger.debug("读 compile_log 失败（忽略，报告降级为仅试玩表）: %s", e)
@@ -273,7 +274,7 @@ class TestAgent(BaseAgent):
         ctx.setdefault("agent_type", self.agent_type)
         t0 = time.monotonic()
         await self.emit_step(
-            "H5 试玩（vite build + 浏览器）", ctx, phase="start",
+            "H5 浏览器试玩", ctx, phase="start",
             step_index=1, step_total=1,
         )
         action = require_action("h5_playtest")
@@ -284,13 +285,13 @@ class TestAgent(BaseAgent):
         task_id = str(d.get("task_id") or "")
         if ok:
             await self.emit_step(
-                "H5 试玩（vite build + 浏览器）", ctx, phase="done",
+                "H5 浏览器试玩", ctx, phase="done",
                 step_index=1, step_total=1, duration_ms=dur,
                 task_id=task_id,
             )
         else:
             await self.emit_step(
-                "H5 试玩（vite build + 浏览器）", ctx, phase="error",
+                "H5 浏览器试玩", ctx, phase="error",
                 step_index=1, step_total=1, duration_ms=dur,
                 reason=getattr(result, "message", "") or d.get("message") or "",
                 task_id=task_id,
@@ -425,7 +426,6 @@ class TestAgent(BaseAgent):
 
     async def _static_analysis(self, project_id: str, module: str) -> Dict:
         """静态分析：文件完整性 + 语法 + 入口"""
-        from git_manager import git_manager
 
         checks = []
         passed = 0
@@ -433,7 +433,7 @@ class TestAgent(BaseAgent):
         issues = []
 
         try:
-            repo_dir = git_manager._repo_path(project_id)
+            repo_dir = git_manager.git_manager._repo_path(project_id)
             if not repo_dir.exists():
                 return {"total": 1, "passed_count": 0, "checks": [], "issues": ["仓库不存在"]}
 
@@ -504,7 +504,6 @@ class TestAgent(BaseAgent):
         但这里扫的是**仓库里全部 C++**，而非 DevAgent 本次写的文件 —— TestAgent
         的职责是验收整体质量，不只是增量。
         """
-        from git_manager import git_manager
 
         checks: List[Dict] = []
         passed = 0
@@ -512,7 +511,7 @@ class TestAgent(BaseAgent):
         issues: List[str] = []
 
         try:
-            repo_dir = git_manager._repo_path(project_id)
+            repo_dir = git_manager.git_manager._repo_path(project_id)
             if not repo_dir.exists():
                 return {"total": 1, "passed_count": 0, "checks": [], "issues": ["仓库不存在"]}
 
@@ -632,10 +631,8 @@ class TestAgent(BaseAgent):
 
     async def _take_screenshots(self, project_id: str, port: int, docs_prefix: str = "docs/") -> list:
         """截图 → 保存到工单文档目录（Playwright → Chrome headless → 跳过）"""
-        from git_manager import git_manager
-        from pathlib import Path
 
-        repo_dir = git_manager._repo_path(project_id)
+        repo_dir = git_manager.git_manager._repo_path(project_id)
         screenshots_dir = repo_dir / docs_prefix.rstrip("/") / "screenshots"
         screenshots_dir.mkdir(parents=True, exist_ok=True)
 
@@ -652,7 +649,6 @@ class TestAgent(BaseAgent):
 
     async def _capture_screenshot(self, url: str, output_path: str) -> bool:
         """截图：Playwright → Chrome headless → 跳过"""
-        from pathlib import Path
 
         # 方法 1: Playwright
         try:
@@ -670,7 +666,6 @@ class TestAgent(BaseAgent):
 
         # 方法 2: Chrome headless
         try:
-            import shutil
             chrome = shutil.which("chrome") or shutil.which("google-chrome")
             if not chrome:
                 for p in ["C:/Program Files/Google/Chrome/Application/chrome.exe",
@@ -684,7 +679,7 @@ class TestAgent(BaseAgent):
                                capture_output=True, timeout=15)
                 if Path(output_path).exists() and Path(output_path).stat().st_size > 0:
                     return True
-        except Exception:
+        except (OSError, subprocess.SubprocessError):
             pass
 
         logger.warning("截图失败（Playwright/Chrome 均不可用），跳过")
@@ -692,14 +687,13 @@ class TestAgent(BaseAgent):
 
     async def _test_frontend(self, project_id: str, docs_prefix: str = "docs/") -> Dict:
         """前端功能测试：启动 HTTP server → 请求 → 检查内容"""
-        from git_manager import git_manager
         import httpx
 
         checks = []
         passed = 0
         total = 0
         issues = []
-        repo_dir = git_manager._repo_path(project_id)
+        repo_dir = git_manager.git_manager._repo_path(project_id)
 
         # 检查 index.html 是否存在
         index_path = repo_dir / "index.html"
@@ -801,13 +795,12 @@ class TestAgent(BaseAgent):
 
     async def _test_backend(self, project_id: str) -> Dict:
         """后端功能测试：Python import + 语法"""
-        from git_manager import git_manager
 
         checks = []
         passed = 0
         total = 0
         issues = []
-        repo_dir = git_manager._repo_path(project_id)
+        repo_dir = git_manager.git_manager._repo_path(project_id)
 
         # 检查 Python 文件可导入
         py_files = list(repo_dir.glob("src/**/*.py")) + list(repo_dir.glob("*.py"))
@@ -829,8 +822,7 @@ class TestAgent(BaseAgent):
 
     async def _test_generic(self, project_id: str) -> Dict:
         """通用功能测试"""
-        from git_manager import git_manager
-        repo_dir = git_manager._repo_path(project_id)
+        repo_dir = git_manager.git_manager._repo_path(project_id)
 
         total = 1
         src_files = list(repo_dir.glob("src/**/*.*"))
@@ -851,13 +843,12 @@ class TestAgent(BaseAgent):
         不启服务、不截图 —— UE 的运行时验证由 play_test 阶段的
         UE Automation Framework 负责，这里只做仓库层面的可检查项。
         """
-        from git_manager import git_manager
 
         checks: List[Dict] = []
         passed = 0
         total = 0
         issues: List[str] = []
-        repo_dir = git_manager._repo_path(project_id)
+        repo_dir = git_manager.git_manager._repo_path(project_id)
 
         # 1. 资产命名前缀规范（全局 rules 里定的 BP_/SM_/M_/WBP_ 等）
         uassets = list(repo_dir.glob("Content/**/*.uasset"))[:300]
@@ -954,7 +945,7 @@ class TestAgent(BaseAgent):
 - 使用 pathlib.Path 检查文件，不要硬编码路径
 """
         try:
-            result = await llm_client.chat(
+            result = await self.model_client.chat(
                 [{"role": "user", "content": prompt}],
                 temperature=0.3, max_tokens=2000,
             )
@@ -1032,9 +1023,8 @@ def test_no_syntax_errors():
 
     async def _run_pytest(self, project_id: str, tests_prefix: str, test_code: Optional[str]) -> Dict:
         """执行 pytest"""
-        from git_manager import git_manager
 
-        repo_dir = git_manager._repo_path(project_id)
+        repo_dir = git_manager.git_manager._repo_path(project_id)
         tests_dir = repo_dir / tests_prefix.rstrip("/")
 
         # 如果有新生成的测试代码，先写入
@@ -1101,7 +1091,7 @@ def test_no_syntax_errors():
         """生成规范的 Markdown 测试报告"""
         summary = results.get("summary", {})
         phases = results.get("phases", [])
-        now = datetime.now().strftime("%Y-%m-%d %H:%M")
+        now = wall_now().strftime("%Y-%m-%d %H:%M")
         pass_rate = summary.get("pass_rate", 0)
         result_icon = "✅ 通过" if pass_rate >= 60 else "❌ 未通过"
 
@@ -1189,6 +1179,15 @@ def test_no_syntax_errors():
             if not project_id or not ticket_id:
                 return False
 
+            from repositories import openspec
+            snapshot = await openspec.verification_snapshot(database.db, project_id, ticket_id)
+            if not snapshot or snapshot["status"] in ("blocked", "cancelled"):
+                return False
+            if block_on_fail and snapshot["status"] in ("done", "completed", "deployed"):
+                return False
+            if (snapshot["openspec_stage"] or "").strip() in ("verified", "archived"):
+                return True
+
             from capability_check import has_openspec, get_openspec_cli, _get_repo_path, ticket_has_specs
             repo_path = context.get("repo_path") or await _get_repo_path(project_id)
             if not repo_path or not await has_openspec(project_id, repo_path):
@@ -1203,16 +1202,15 @@ def test_no_syntax_errors():
 
             from capability_check import _short_ticket_id
             change_id = _short_ticket_id(ticket_id)
-            if not change_id:
+            if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]*", change_id or ""):
                 return False
 
             logger.info("📐 [规范层] OpenSpec Verify（ticket=%s, change=%s, block_on_fail=%s）",
                         ticket_id[:12], change_id, block_on_fail)
 
-            import asyncio
             # OpenSpec CLI 没有 `verify` 子命令，verify 等价于 `validate <change> --no-interactive`
-            proc = await asyncio.create_subprocess_shell(
-                f"{cli} validate {change_id} --no-interactive",
+            proc = await asyncio.create_subprocess_exec(
+                shutil.which(cli) or cli, "validate", change_id, "--no-interactive",
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.STDOUT,
                 cwd=repo_path,
@@ -1229,41 +1227,23 @@ def test_no_syntax_errors():
                 rc = proc.returncode
             except asyncio.TimeoutError:
                 proc.kill()
+                await proc.communicate()
                 output = "(超时)"
                 rc = -1
 
-            # P2 拆主环：经 L0 叶子门面取单例，不再反向 import orchestrator。
+            if not await openspec.record_verification(database.db, snapshot, rc, output, block_on_fail):
+                return False
             from runtime_facade import get_orchestrator
             orch = get_orchestrator()
-            from database import db
-            from utils import now_iso
-
             if rc == 0:
-                await db.execute(
-                    "UPDATE tickets SET openspec_stage='verified', updated_at=? WHERE id=?",
-                    (now_iso(), ticket_id),
-                )
                 await orch.post_milestone_comment(
                     ticket_id, project_id,
                     "📐 [规范层] **OpenSpec Verify 通过** — 所有 specs 验收场景已满足 ✅",
                 )
-                await orch._add_layer_log(
-                    ticket_id, project_id, action="openspec_verify",
-                    layer="spec", detail={"rc": 0, "output": output[:300]},
-                )
                 logger.info("📐 OpenSpec Verify 通过（ticket=%s）", ticket_id[:12])
                 return True
 
-            await orch._add_layer_log(
-                ticket_id, project_id, action="openspec_verify_failed",
-                layer="spec", level="warning",
-                detail={"rc": rc, "output": output[:400], "block_on_fail": block_on_fail},
-            )
             if block_on_fail:
-                await db.execute(
-                    "UPDATE tickets SET status='blocked', updated_at=? WHERE id=?",
-                    (now_iso(), ticket_id),
-                )
                 await orch.post_milestone_comment(
                     ticket_id, project_id,
                     f"📐 **OpenSpec Verify 未通过** — 部分验收场景未满足，工单已暂停。\n"
@@ -1281,11 +1261,10 @@ def test_no_syntax_errors():
                 logger.warning("📐 OpenSpec Verify 失败（soft，ticket=%s）", ticket_id[:12])
             return False
         except Exception as e:
-            logger.debug("_run_openspec_verify 失败（忽略）: %s", e)
+            logger.warning("工单 %s 的 OpenSpec Verify 未完成：%s", context.get("ticket_id"), e)
             return False
 
 
 async def _async_sleep(seconds):
     """异步 sleep"""
-    import asyncio
     await asyncio.sleep(seconds)

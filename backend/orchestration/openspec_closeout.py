@@ -14,6 +14,7 @@
 - 函数内的延迟导入保持原样，测试的打桩打在这些源模块上。
 """
 import logging
+from repositories import openspec
 
 logger = logging.getLogger("orchestrator")
 
@@ -31,10 +32,10 @@ async def maybe_openspec_verify(
     幂等：openspec_stage 已经是 verified / archived 就不重跑。
     """
     try:
-        row = await db.fetch_one(
-            "SELECT openspec_stage FROM tickets WHERE id = ?", (ticket_id,),
-        )
-        stage = ((row or {}).get("openspec_stage") or "").strip()
+        row = await openspec.ticket_stage(db, project_id, ticket_id)
+        if not row:
+            return False
+        stage = (row.get("openspec_stage") or "").strip()
         # 没有 OpenSpec（空）→ _run_openspec_verify 自己会静默跳过；
         # 已 verified/archived → 重复 validate 没意义，还会多发一条里程碑评论
         if stage in ("verified", "archived"):
@@ -62,9 +63,7 @@ async def finalize_openspec_after_done(
     用于历史单（含旧 force_pass）打开详情时补跑；新路径 reject 上限改为 blocked，不再走此收尾。
     Verify 失败不回 blocked（block_on_fail=False）。
     """
-    row = await db.fetch_one(
-        "SELECT openspec_stage, status FROM tickets WHERE id = ?", (ticket_id,),
-    )
+    row = await openspec.ticket_stage(db, project_id, ticket_id)
     if not row:
         return
     stage = (row.get("openspec_stage") or "").strip()
@@ -83,18 +82,14 @@ async def finalize_openspec_after_done(
                 ticket_id[:12],
             )
             return
-        row = await db.fetch_one(
-            "SELECT openspec_stage FROM tickets WHERE id = ?", (ticket_id,),
-        )
+        row = await openspec.ticket_stage(db, project_id, ticket_id)
         stage = ((row or {}).get("openspec_stage") or "").strip()
 
     if stage == "verified":
         import runtime_facade
         await runtime_facade.agents_deploy().DeployAgent()._run_openspec_archive(ctx)
         # archive 成功时 DeployAgent 会写 openspec_stage=archived；补一条 layer 日志便于时间轴跳转
-        row2 = await db.fetch_one(
-            "SELECT openspec_stage FROM tickets WHERE id = ?", (ticket_id,),
-        )
+        row2 = await openspec.ticket_stage(db, project_id, ticket_id)
         if (row2 or {}).get("openspec_stage") == "archived":
             await orch._add_layer_log(
                 ticket_id, project_id, action="openspec_archive",

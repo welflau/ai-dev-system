@@ -3,6 +3,8 @@ MemoryWriteAction — AI 主动写入记忆
 
 与现有 GetMemoryAction（只读）配对，实现完整的记忆读写闭环。
 """
+import database
+import utils
 import logging
 from typing import Any, Dict
 
@@ -80,11 +82,9 @@ class MemoryWriteAction(ActionBase):
             category = "project_context"
 
         try:
-            from database import db
-            from utils import generate_id, now_iso
 
-            mem_id = generate_id("MEM")
-            await db.insert("agent_memory", {
+            mem_id = utils.generate_id("MEM")
+            await database.db.insert("agent_memory", {
                 "id": mem_id,
                 "project_id": project_id or "__global__",
                 "type": category,
@@ -94,8 +94,8 @@ class MemoryWriteAction(ActionBase):
                 "tags": "[]",
                 "requirement_id": None,
                 "ticket_id": None,
-                "created_at": now_iso(),
-                "updated_at": now_iso(),
+                "created_at": utils.now_iso(),
+                "updated_at": utils.now_iso(),
             })
             logger.info("save_memory: %s (%s) project=%s", title[:60], category, project_id)
             return ActionResult(

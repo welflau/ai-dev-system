@@ -24,7 +24,7 @@ const path = require('path');
 
 const ROOT = path.join(__dirname, '..');
 const norm = s => s.replace(/\r\n/g, '\n');
-const app = norm(fs.readFileSync(path.join(ROOT, 'frontend/app.js'), 'utf8'));
+const app = norm(require('../scripts/frontend/sources.cjs').readModuleSource());
 
 let pass = 0, fail = 0;
 function check(name, cond, detail = '') {
@@ -55,10 +55,6 @@ const SRC = [
     'function _reloadChatForCurrentMode()',
 ].map(extract).join('\n\n');
 
-// 这些变量要能被抽出来的函数读写，所以统一 let 在沙箱作用域里声明
-const LOCALS = ['chatMode', 'currentProjectId', 'chatCurrentTicketId', 'chatSending',
-                '_chatRenderedFor', '_chatReloadSuppressed', '_chatCtxGen', '_chatCtxSeen'];
-
 function makeEnv() {
     const calls = [];
     // 假 #chatMessages：只需要 querySelector 能回答"有没有气泡"
@@ -67,7 +63,8 @@ function makeEnv() {
         querySelector(sel) { return this.bubbles > 0 ? { sel } : null; },
     };
     const sandbox = {
-        _streamAbortController: null,
+        projectState: {currentProjectId: null},
+        chatState: {chatMode: 'global', chatCurrentTicketId: null, chatSending: false, streamAbortController: null},
         document: { getElementById: id => (id === 'chatMessages' ? box : null) },
         loadChatHistory() { calls.push('global'); },
         loadAllTicketConversations() { calls.push('job'); },
@@ -87,16 +84,15 @@ function makeEnv() {
             get gen() { return _chatCtxGen; },
             get renderedFor() { return _chatRenderedFor; },
             set renderedFor(v) { _chatRenderedFor = v; },
-            setMode: m => { chatMode = m; },
-            setProject: p => { currentProjectId = p; },
-            setTicket: t => { chatCurrentTicketId = t; },
-            setSending: v => { chatSending = v; },
+            setMode: m => { chatState.chatMode = m; },
+            setProject: p => { projectState.currentProjectId = p; },
+            setTicket: t => { chatState.chatCurrentTicketId = t; },
+            setSending: v => { chatState.chatSending = v; },
             setSuppressed: v => { _chatReloadSuppressed = v; },
         };
     `;
     const fn = new Function(...names,
-        `let chatMode = 'global', currentProjectId = null, chatCurrentTicketId = null,
-             chatSending = false, _chatRenderedFor = null, _chatReloadSuppressed = false,
+        `let _chatRenderedFor = null, _chatReloadSuppressed = false,
              _chatCtxGen = 0, _chatCtxSeen = null;
          ${body}`);
     const api = fn(...names.map(n => sandbox[n]));
@@ -258,13 +254,10 @@ function makeEnv() {
 // ── 6. 源码层面：该调的地方都调了 ───────────────────────────────
 // 光有函数没用，得真的接在切项目的那几条路径上
 check('_updateChatPanelForContext 里清掉上一个项目的工单选择',
-    /_cliClearMem\(\);[\s\S]{0,300}chatCurrentTicketId = null;[\s\S]{0,120}chatCurrentTicketTitle = '';/.test(app));
-check('面板关着时不只作废标识，还要真清 DOM',
-    /\} else if \(!chatSending && !_streamAbortController\) \{[\s\S]{0,600}_chatRenderedFor = null;\s*\n\s*if \(msgContainer\) msgContainer\.innerHTML = '';/.test(app));
+    /_cliClearMem\(\);[\s\S]{0,300}chatState\.chatCurrentTicketId = null;[\s\S]{0,120}chatState\.chatCurrentTicketTitle = '';/.test(app));
+// 关闭的消息区和群聊容器是否清空，由 workspace.spec.mjs 的实际导航用例验证。
 check('切 context 时推进代号（作废所有在途请求）',
-    /_currentChatSessionId = null;[\s\S]{0,200}_chatCtxTick\(\);\s*\n\s*_chatRenderedFor = null;/.test(app));
-check('群聊容器也清（loadGroupChat 只看 children.length）',
-    /getElementById\('groupChatMessages'\);\s*\n\s*if \(groupBox && !chatSending && !_streamAbortController\) groupBox\.innerHTML = '';/.test(app));
+    /projectState\.currentChatSessionId = null;[\s\S]{0,200}_chatCtxTick\(\);\s*\n\s*_chatRenderedFor = null;/.test(app));
 check('hasContent 检查时顺手推进代号',
     /function _chatMessagesHasContent\(\)[\s\S]{0,300}_chatCtxTick\(\);/.test(app));
 check('openRight 补载走 _reloadChatForCurrentMode',
@@ -273,7 +266,7 @@ check('setRightTab 补载走 _reloadChatForCurrentMode',
     extract('function setRightTab(tab)').includes('_reloadChatForCurrentMode();'));
 // 原来这两处写着 chatMode === 'global' 才补载，停在工单 Tab 时切项目就不刷新
 check('openRight / setRightTab 不再只在 global 模式下补载',
-    !/chatMode === 'global'\s*\n\s*&& typeof loadChatHistory === 'function'/.test(app));
+    !/chatState\.chatMode === 'global'\s*\n\s*&& typeof loadChatHistory === 'function'/.test(app));
 check('toggleChatPanel 补载走 _reloadChatForCurrentMode',
     /function toggleChatPanel[\s\S]{0,1600}_reloadChatForCurrentMode\(\)/.test(app));
 // 全屏切项目原来是 _updateChatPanelForContext + loadChatHistory 两次加载抢写
@@ -295,7 +288,7 @@ for (const fnName of ['loadChatHistory', 'switchChatSession',
 // 渲染完成的出口都要打标，漏一个就会无限重载
 for (const [name, re] of [
     ['showChatWelcome', /function showChatWelcome[\s\S]{0,200}_markChatRendered\(\);/],
-    ['_loadGlobalChatFromStorage', /container\.innerHTML = data\.dom;\s*\n\s*_markChatRendered\(\);/],
+    ['_loadGlobalChatFromStorage', /appendChatBubble\(history\[pos\]\.role[^;]+;\s*}\s*}\s*_markChatRendered\(\);/],
 ]) {
     check(`${name} 渲染后打标`, re.test(app));
 }
@@ -306,7 +299,7 @@ const stfc = app.slice(app.indexOf('function selectTicketForChat'),
                        app.indexOf('function selectTicketForChat') + 1400);
 // 注意不能用 indexOf('openRight')——注释里也提到了它
 check('selectTicketForChat 先定模式再开面板',
-    stfc.indexOf("chatMode = 'job';") < stfc.indexOf('adsShell.openRight('));
+    stfc.indexOf("chatState.chatMode = 'job';") < stfc.indexOf('adsShell.openRight('));
 check('selectTicketForChat 抑制 openRight 的顺手补载',
     /_withChatReloadSuppressed\(\(\) => \{[\s\S]{0,300}openRight/.test(stfc));
 

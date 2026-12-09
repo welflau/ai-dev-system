@@ -114,7 +114,6 @@ class WritePRDAction(ActionBase):
         return "为工单产出标准化 PRD（用户故事/验收标准/边界条件/资产线索）"
 
     async def run(self, context: Dict[str, Any]) -> ActionResult:
-        from llm_client import llm_client
 
         ticket_title = context.get("ticket_title", "")
         ticket_desc  = context.get("ticket_description", "")
@@ -170,7 +169,7 @@ class WritePRDAction(ActionBase):
             instruction="[MODE: DESIGN] 你是专职策划，为工单产出结构化 PRD。验收标准每条必须可量化可测试，不写模糊描述。",
         )
 
-        await node.fill(req=req_context, llm=llm_client, max_tokens=3000)
+        await node.fill(req=req_context, llm=self.model_client, max_tokens=3000)
         output = node.instruct_content
 
         if not output or not output.acceptance_criteria:

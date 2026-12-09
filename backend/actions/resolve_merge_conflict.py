@@ -18,6 +18,7 @@ ResolveMergeConflictAction — LLM 辅助解决 Git 合并冲突
 - Action 只产出内容，不做 git 操作；git add / commit 交给上层
 - 冲突块 > 10 或文件 > 2000 行直接 decline（避免 LLM 吃不下）
 """
+from llm.calls import model_call_scope
 import logging
 import re
 from typing import Any, Dict, List
@@ -126,7 +127,6 @@ class ResolveMergeConflictAction(ActionBase):
 
     async def _resolve_one(self, path: str, content: str, ours_label: str, theirs_label: str) -> str:
         """单文件解冲突：构造 prompt → 调 LLM → 提取产出"""
-        from llm_client import llm_client, set_llm_context, clear_llm_context
 
         ext = path.rsplit(".", 1)[-1].lower() if "." in path else ""
 
@@ -159,15 +159,12 @@ class ResolveMergeConflictAction(ActionBase):
 ```
 """
 
-        set_llm_context(agent_type="CIPipeline", action="resolve_merge_conflict")
-        try:
-            reply = await llm_client.chat(
+        with model_call_scope(agent_type="CIPipeline", action="resolve_merge_conflict"):
+            reply = await self.model_client.chat(
                 [{"role": "user", "content": prompt}],
                 temperature=0.2,
                 max_tokens=16000,
             )
-        finally:
-            clear_llm_context()
 
         return _strip_code_fence(reply)
 

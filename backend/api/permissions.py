@@ -11,6 +11,8 @@ from pydantic import BaseModel
 from typing import List, Optional
 
 from database import db
+from permissions import gate
+from repositories import permission_requests
 
 logger = logging.getLogger("api.permissions")
 
@@ -25,39 +27,20 @@ class ResolveRequest(BaseModel):
 @router.get("/pending")
 async def get_pending_permissions():
     """返回所有 status='pending' 的审批请求（含内存里正在等待的）"""
-    rows = await db.fetch_all(
-        "SELECT id, tool_name, tool_input_json, risk_label, "
-        "       project_id, ticket_id, agent_type, status, created_at "
-        "FROM permission_requests WHERE status='pending' "
-        "ORDER BY created_at DESC"
-    )
+    rows = await permission_requests.pending(db)
     return {"items": [dict(r) for r in rows]}
 
 
 @router.post("/{request_id}/resolve")
 async def resolve_permission(request_id: str, body: ResolveRequest):
     """批准或拒绝一个审批请求"""
-    from permissions.gate import permission_gate
-    from utils import now_iso
-
-    # 检查请求是否存在
-    row = await db.fetch_one(
-        "SELECT id, status FROM permission_requests WHERE id=?", (request_id,)
-    )
-    if not row:
-        raise HTTPException(status_code=404, detail="审批请求不存在")
-    if row["status"] != "pending":
-        raise HTTPException(status_code=409, detail=f"该请求已处理（status={row['status']}）")
-
-    # 通知协程
-    found = permission_gate.resolve(request_id, body.approved)
-
-    # 更新数据库状态
     status = "approved" if body.approved else "denied"
-    await db.execute(
-        "UPDATE permission_requests SET status=?, resolved_at=? WHERE id=?",
-        (status, now_iso(), request_id),
-    )
+    changed, current = await permission_requests.decide(db, request_id, status)
+    if current is None:
+        raise HTTPException(status_code=404, detail="审批请求不存在")
+    if not changed:
+        raise HTTPException(status_code=409, detail=f"该请求已处理（status={current}）")
+    found = gate.permission_gate.resolve(request_id, body.approved)
 
     action_str = "批准" if body.approved else "拒绝"
     logger.info("权限审批 %s: %s [%s]", action_str, request_id[:8], status)
@@ -73,11 +56,5 @@ async def resolve_permission(request_id: str, body: ResolveRequest):
 @router.get("/history")
 async def get_permission_history(limit: int = 50):
     """最近审批记录（供调试/审计查看）"""
-    rows = await db.fetch_all(
-        "SELECT id, tool_name, risk_label, project_id, ticket_id, "
-        "       status, created_at, resolved_at "
-        "FROM permission_requests "
-        "ORDER BY created_at DESC LIMIT ?",
-        (limit,),
-    )
+    rows = await permission_requests.history(db, limit)
     return {"items": [dict(r) for r in rows]}

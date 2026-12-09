@@ -6,6 +6,7 @@ SkillExtractorAction — 工单验收通过后自动提取可复用 Skill 草案
 """
 from __future__ import annotations
 
+import database
 import json
 import logging
 from typing import Any, Dict
@@ -99,16 +100,15 @@ class SkillExtractorAction(ActionBase):
 
     async def _build_trajectory(self, ticket_id: str, project_id: str) -> Dict:
         """从数据库收集工单轨迹信息"""
-        from database import db
 
-        ticket = await db.fetch_one(
+        ticket = await database.db.fetch_one(
             "SELECT title, description, status, module FROM tickets WHERE id=?", (ticket_id,)
         )
         if not ticket:
             return {"has_content": False}
 
         # 获取 reflection logs（有反思记录说明经过了失败-修复循环）
-        logs = await db.fetch_all(
+        logs = await database.db.fetch_all(
             """SELECT log_type, message, detail FROM ticket_logs
                WHERE ticket_id=? AND log_type IN ('reflection','error','action_start','action_end')
                ORDER BY created_at ASC LIMIT 30""",
@@ -116,7 +116,7 @@ class SkillExtractorAction(ActionBase):
         )
 
         # 获取产出物摘要
-        artifacts = await db.fetch_all(
+        artifacts = await database.db.fetch_all(
             "SELECT name, content FROM artifacts WHERE ticket_id=? LIMIT 5",
             (ticket_id,)
         )
@@ -135,7 +135,6 @@ class SkillExtractorAction(ActionBase):
 
     async def _extract_skill(self, trajectory: Dict, traits: list, agent_type: str) -> Dict:
         """调用 LLM 判断并提取 Skill"""
-        from llm_client import llm_client
 
         ticket = trajectory["ticket"]
         ticket_info = (
@@ -169,7 +168,7 @@ class SkillExtractorAction(ActionBase):
             trajectory=traj_text or "（无详细轨迹）"
         )
 
-        raw = await llm_client.generate(prompt, max_tokens=1200, temperature=0.2)
+        raw = await self.model_client.generate(prompt, max_tokens=1200, temperature=0.2)
         raw = raw.strip()
         if raw.startswith("```"):
             raw = raw.split("\n", 1)[-1]

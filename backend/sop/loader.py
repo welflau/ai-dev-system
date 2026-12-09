@@ -7,9 +7,16 @@ v0.17 Trait-First 扩展：
   以及 traits 命中的 plugins/<id>/fragments/*.yaml 动态组装 SOP
 - load_sop() 保持向后兼容，作为无 traits 场景的兜底
 """
+import copy
+import re
 import logging
 from pathlib import Path
 from typing import Dict, List, Optional, Any, Set
+
+from pipeline_view import (
+    _get_next_status, _statuses_for_sop_stage, _build_status_linear_order,
+    _legacy_pipeline_stages, _TERMINAL_STATUSES, build_pipeline_stages,
+)
 
 logger = logging.getLogger("sop")
 
@@ -109,7 +116,6 @@ def compose_sop(
     热更新：改 yaml / 增删 SKILL.md 后调 `invalidate_sop_cache()`。
     orchestrator.reload_sop 和 invalidate_project_rules 已挂上。
     """
-    import copy
     key = (tuple(sorted(set(traits or []))), ticket_type, repo_path)
     cached = _COMPOSE_CACHE.get(key)
     if cached is not None:
@@ -128,59 +134,7 @@ def invalidate_sop_cache() -> int:
     return n
 
 
-def _compose_sop_uncached(
-    traits: Optional[List[str]] = None,
-    ticket_type: Optional[str] = None,
-    repo_path: str = "",
-) -> Dict[str, Any]:
-    """根据 traits + ticket_type 动态组装 SOP。
-
-    流程：
-      1. 读 _core.yaml 的 base_stages，按 required_traits 裁剪
-      2. 扫宿主 fragments 与 traits 命中的插件 fragments
-      3. 按 required_traits / required_ticket_type 过滤 fragments
-      4. 按 insert_after / insert_before 插入 base_stages
-      5. 同插入点按 priority 降序（priority 大的靠近锚点）
-      6. **扫 x-workflow skill，按数据依赖拓扑排序后整块插入**（v0.20）
-      7. 重链状态、合并 pipeline_view，返回跟 load_sop() 兼容的 dict
-
-    无 traits 时退化为 base_stages（等价于通用 web SOP）。
-    无 x-workflow skill 时第 6 步是 no-op —— 对所有现存项目行为完全不变。
-
-    repo_path 只影响第 6 步（项目级 pack 里的 skill）。不传则只扫 backend 内置。
-    """
-    import yaml
-
-    # 1. 读 core
-    if not CORE_FILE.exists():
-        logger.warning("_core.yaml 不存在，回退到 default_sop")
-        return load_sop("default_sop")
-
-    with open(CORE_FILE, "r", encoding="utf-8") as f:
-        core = yaml.safe_load(f) or {}
-
-    traits_set = set(traits or [])
-
-    # 1a. base_stages 裁剪 —— stage 也可声明 required_traits，复用 fragment 的同一套匹配器。
-    # 为什么需要：_core.yaml 的 8 个基础阶段是「代码项目」的形状（架构 → 开发 → 审查 → 部署）。
-    # 内容生成类项目（pipeline:content）在这条链上跑不动，但此前一个都跳不过。
-    # 无 required_traits 的 stage 一律保留 —— 老项目（无 traits）行为完全不变。
-    raw_base_stages = list(core.get("base_stages", []))
-    base_stages: List[Dict] = []
-    dropped_base_ids: Set[str] = set()
-    for st in raw_base_stages:
-        if _fragment_matches(st, traits_set, ticket_type):
-            base_stages.append(st)
-        else:
-            sid = st.get("id")
-            if sid:
-                dropped_base_ids.add(sid)
-            logger.info("✂️ SOP 裁剪基础阶段: %s（required_traits 不满足 traits=%s）",
-                        sid, sorted(traits_set) or "(无)")
-
-    # 裁掉了锚点而自己还活着的 fragment —— 必须在下面报 ERROR，不能静默追加末尾
-    sop_diagnostics: List[str] = []
-
+def _matching_fragments(yaml, traits_set, ticket_type):
     # 2-4. 扫宿主 fragments 和已启用插件的 fragments，过滤 + 分类
     frag_entries: List[Dict] = []
     seen_ids: Set[str] = set()
@@ -188,7 +142,7 @@ def _compose_sop_uncached(
         try:
             with open(ff, "r", encoding="utf-8") as f:
                 frag = yaml.safe_load(f) or {}
-        except Exception as e:
+        except (OSError, ValueError, yaml.YAMLError) as e:
             logger.warning("fragment %s 解析失败: %s", ff.name, e)
             continue
 
@@ -208,7 +162,10 @@ def _compose_sop_uncached(
     #   ASC 序：play_test 先插 → [dev, play, ...]
     #         engine 后插到 dev+1 → [dev, eng, play, ...]  ✓ 高优先级（eng）先跑
     frag_entries.sort(key=lambda f: f.get("priority", 50))
+    return frag_entries
 
+
+def _insert_fragments(base_stages, frag_entries, traits_set, dropped_base_ids, sop_diagnostics):
     # 6. 实际插入 —— fixed-point 多轮，解决 fragment-to-fragment 锚点依赖
     #    每轮只插入锚点已存在的 fragment；重复到无变化为止
     composed = list(base_stages)
@@ -289,6 +246,64 @@ def _compose_sop_uncached(
                 logger.warning("stage_overrides: stage '%s' 不存在，跳过", ov_id)
                 continue
             composed[idx].setdefault("config", {}).update(ov_cfg)
+    return composed
+
+
+def _compose_sop_uncached(
+    traits: Optional[List[str]] = None,
+    ticket_type: Optional[str] = None,
+    repo_path: str = "",
+) -> Dict[str, Any]:
+    """根据 traits + ticket_type 动态组装 SOP。
+
+    流程：
+      1. 读 _core.yaml 的 base_stages，按 required_traits 裁剪
+      2. 扫宿主 fragments 与 traits 命中的插件 fragments
+      3. 按 required_traits / required_ticket_type 过滤 fragments
+      4. 按 insert_after / insert_before 插入 base_stages
+      5. 同插入点按 priority 降序（priority 大的靠近锚点）
+      6. **扫 x-workflow skill，按数据依赖拓扑排序后整块插入**（v0.20）
+      7. 重链状态、合并 pipeline_view，返回跟 load_sop() 兼容的 dict
+
+    无 traits 时退化为 base_stages（等价于通用 web SOP）。
+    无 x-workflow skill 时第 6 步是 no-op —— 对所有现存项目行为完全不变。
+
+    repo_path 只影响第 6 步（项目级 pack 里的 skill）。不传则只扫 backend 内置。
+    """
+    import yaml
+
+    # 1. 读 core
+    if not CORE_FILE.exists():
+        logger.warning("_core.yaml 不存在，回退到 default_sop")
+        return load_sop("default_sop")
+
+    with open(CORE_FILE, "r", encoding="utf-8") as f:
+        core = yaml.safe_load(f) or {}
+
+    traits_set = set(traits or [])
+
+    # 1a. base_stages 裁剪 —— stage 也可声明 required_traits，复用 fragment 的同一套匹配器。
+    # 为什么需要：_core.yaml 的 8 个基础阶段是「代码项目」的形状（架构 → 开发 → 审查 → 部署）。
+    # 内容生成类项目（pipeline:content）在这条链上跑不动，但此前一个都跳不过。
+    # 无 required_traits 的 stage 一律保留 —— 老项目（无 traits）行为完全不变。
+    raw_base_stages = list(core.get("base_stages", []))
+    base_stages: List[Dict] = []
+    dropped_base_ids: Set[str] = set()
+    for st in raw_base_stages:
+        if _fragment_matches(st, traits_set, ticket_type):
+            base_stages.append(st)
+        else:
+            sid = st.get("id")
+            if sid:
+                dropped_base_ids.add(sid)
+            logger.info("✂️ SOP 裁剪基础阶段: %s（required_traits 不满足 traits=%s）",
+                        sid, sorted(traits_set) or "(无)")
+
+    # 裁掉了锚点而自己还活着的 fragment —— 必须在下面报 ERROR，不能静默追加末尾
+    sop_diagnostics: List[str] = []
+
+    frag_entries = _matching_fragments(yaml, traits_set, ticket_type)
+    composed = _insert_fragments(base_stages, frag_entries, traits_set, dropped_base_ids, sop_diagnostics)
 
     # 7b. 裁剪引入的悬空 reject_goto（见 _prune_dangling_reject_gotos 的 docstring）。
     # 必须在 relink 之前：移除 branch_only 阶段会改变 stage 列表。
@@ -392,7 +407,7 @@ def _compose_skill_block(
     能力，它挂掉不该让整个 SOP 组装失败（现存项目一个 skill 都没有）。
     """
     try:
-        from skills.executable_loader import discover_workflow_skills
+        from repositories.workflow_catalog import discover_workflow_skills
         from sop.workflow_composer import compose_workflow_stages
 
         skills = discover_workflow_skills(repo_path)
@@ -855,32 +870,6 @@ def get_sop_metadata(config: Dict[str, Any]) -> Dict:
     }
 
 
-def _get_next_status(stage: Dict) -> Optional[str]:
-    """推断阶段执行后的中间状态（in_progress）"""
-    agent = stage.get("agent", "")
-    action = stage.get("action", "")
-
-    # 常见的 in_progress 状态映射
-    status_map = {
-        ("PlannerAgent", "write_prd"): "planning_in_progress",
-        ("ArchitectAgent", "design_architecture"): "architecture_in_progress",
-        ("DevAgent", "develop"): "development_in_progress",
-        ("DevAgent", "rework"): "development_in_progress",
-        ("DevAgent", "fix_issues"): "development_in_progress",
-        ("TestAgent", "run_tests"): "testing_in_progress",
-    }
-
-    mapped = status_map.get((agent, action))
-    if mapped:
-        return mapped
-    # 未进表的 stage（如视频 SOP 的 director_*）也要有 in_progress，
-    # 否则工单一直停在 trigger_on（pending），30s 轮询会当成新单反复派发。
-    sid = (stage.get("id") or "").strip()
-    if sid:
-        return f"{sid}_in_progress"
-    return None
-
-
 def _in_progress_gate_diagnostics(stages: List[Dict]) -> List[str]:
     """可自动派单的阶段必须有 in_progress。这是 SOP 门禁，不是提示。
 
@@ -905,251 +894,6 @@ def _in_progress_gate_diagnostics(stages: List[Dict]) -> List[str]:
                 )
             )
     return diags
-
-
-# =============================================================================
-# Pipeline 可视化配置派生（从 SOP 生成 UI 5 阶段的 STAGE_DEFS / PAST / PRE）
-# =============================================================================
-
-# 终态状态（SOP 之外，硬性附加到线性序尾部）
-_TERMINAL_STATUSES = ["deploying", "deployed"]
-
-
-def _statuses_for_sop_stage(stage: Dict) -> List[str]:
-    """某 SOP 阶段"处于该阶段中"的工单 status 集（按进入顺序）：
-    [_in_progress（如有）, success_status, reject_status（如有）]"""
-    result: List[str] = []
-    in_progress = _get_next_status(stage)
-    if in_progress:
-        result.append(in_progress)
-    success = stage.get("success_status")
-    if success:
-        result.append(success)
-    reject = stage.get("reject_status")
-    if reject:
-        result.append(reject)
-    return result
-
-
-def _build_status_linear_order(sop_stages: List[Dict]) -> List[str]:
-    """按 SOP 声明顺序走一遍，收集所有可能的工单 status 并排线性序"""
-    order = ["pending"]
-    seen = set(order)
-    for stage in sop_stages:
-        for s in _statuses_for_sop_stage(stage):
-            if s not in seen:
-                order.append(s)
-                seen.add(s)
-    for s in _TERMINAL_STATUSES:
-        if s not in seen:
-            order.append(s)
-            seen.add(s)
-    return order
-
-
-def build_pipeline_stages(config: Dict[str, Any]) -> Dict[str, Any]:
-    """
-    从 SOP 配置派生 Pipeline UI 的阶段定义。
-
-    入参：SOP config（由 load_sop 加载）
-    返回：
-      {
-        "order": ["stage_key", ...],                 # UI stage key 顺序
-        "defs": [                                    # 每个 UI stage 的定义
-          {"key", "name", "icon", "synthetic" / "sop_stages", "in_statuses": [...]},
-          ...
-        ],
-        "past": {"stage_key": {status, ...}, ...},   # 判定 stage 已完成的 status 集
-        "pre":  {"stage_key": {status, ...}, ...},   # 判定 stage 未开始的 status 集
-      }
-
-    注意：
-    - synthetic 合成阶段（需求分析 / 合入Develop）不进 past/pre（上层用需求级 status 判定）
-    - past_i = 从"第一个 SOP 子阶段的 success_status"往后的所有线性序 status
-    - pre_i  = 第一个"处理中"status（_in_progress 或无则 success）之前的所有 status
-    """
-    sop_stages = config.get("stages", [])
-    view_cfg = config.get("pipeline_view", {}) or {}
-    ui_stages = view_cfg.get("stages", []) or []
-
-    if not ui_stages:
-        # 没配 pipeline_view：回退到硬编码兼容模式（避免破坏）
-        return _legacy_pipeline_stages()
-
-    # SOP id → stage 对象索引
-    sop_by_id = {s.get("id"): s for s in sop_stages if s.get("id")}
-
-    linear = _build_status_linear_order(sop_stages)
-    linear_idx = {s: i for i, s in enumerate(linear)}
-
-    # sop_stage id → 它所属的 UI group key（反向索引，用于 reject_goto 判定）
-    sop_to_ui: Dict[str, str] = {}
-    for ui in ui_stages:
-        for sid in ui.get("sop_stages") or []:
-            sop_to_ui[sid] = ui["key"]
-
-    # UI group key → 声明序索引（用于判定"前置/后置 UI 组"）
-    ui_order_idx = {ui["key"]: i for i, ui in enumerate(ui_stages)}
-
-    defs: List[Dict[str, Any]] = []
-    past: Dict[str, set] = {}
-    pre: Dict[str, set] = {}
-    order_keys: List[str] = []
-
-    for ui in ui_stages:
-        key = ui.get("key")
-        if not key:
-            continue
-        order_keys.append(key)
-
-        entry = {
-            "key": key,
-            "name": ui.get("name", key),
-            "icon": ui.get("icon", ""),
-            "description": ui.get("description", ""),
-        }
-
-        if ui.get("synthetic"):
-            entry["synthetic"] = ui["synthetic"]
-            entry["in_statuses"] = []
-            defs.append(entry)
-            continue
-
-        sop_ids = ui.get("sop_stages") or []
-        entry["sop_stages"] = sop_ids
-
-        # 找该 UI 组的"主 SOP stage"（第一个非返工 stage）——
-        # 返工 stage 特征：success_status 映射回 earlier UI group（reject_goto 机制带回前置 UI 组）
-        primary_sid = None
-        rework_sids: List[str] = []
-        for sid in sop_ids:
-            sstage = sop_by_id.get(sid)
-            if not sstage:
-                continue
-            success = sstage.get("success_status")
-            # 若 success_status 属于"更早 UI 组"内工单会进入的 status（即本 stage 是返工型）
-            # 粗判：success_status 在 linear_order 中早于该 UI 组其他 stage 的 _in_progress
-            if primary_sid is None:
-                primary_sid = sid
-            elif success and success in linear_idx:
-                first_in_main = _get_next_status(sop_by_id[primary_sid]) \
-                    or sop_by_id[primary_sid].get("success_status")
-                if first_in_main and first_in_main in linear_idx \
-                        and linear_idx[success] < linear_idx[first_in_main]:
-                    rework_sids.append(sid)
-                # 否则视作续写主流程的 stage（如 acceptance 接 development）
-
-        # 收集 in_statuses —— 仅聚合主 SOP stage + 续写 stage 的 status，
-        # 排除返工 stage（其 success 指向更早 UI 组）
-        in_set: List[str] = []
-        for sid in sop_ids:
-            if sid in rework_sids:
-                continue
-            sstage = sop_by_id.get(sid)
-            if not sstage:
-                logger.warning("pipeline_view 引用了不存在的 SOP stage: %s", sid)
-                continue
-            for s in _statuses_for_sop_stage(sstage):
-                if s not in in_set:
-                    in_set.append(s)
-        entry["in_statuses"] = in_set
-        # running_statuses：yaml 里显式给的"正在运行该 UI 组"的状态集；
-        # 不给的话回退为 in_statuses 第一个（通常是 _in_progress）
-        running = ui.get("running_statuses")
-        if running is not None:
-            entry["running_statuses"] = list(running)
-        elif in_set:
-            entry["running_statuses"] = [in_set[0]]
-        else:
-            entry["running_statuses"] = []
-
-        # past / pre 基于主 SOP stage
-        if primary_sid:
-            primary_stage = sop_by_id[primary_sid]
-            first_success = primary_stage.get("success_status")
-            if first_success and first_success in linear_idx:
-                start = linear_idx[first_success]
-                past_set = set(linear[start:])
-                # 排除"reject 后会回退到更早状态"的 reject_status
-                # （例：testing 组的 testing_failed → fix_issues → success 指向 development_done
-                # 比 testing 组的 first_success 早，说明是真正的回退，不算"过了测试"）
-                for sid in sop_ids:
-                    sstage = sop_by_id.get(sid)
-                    if not sstage:
-                        continue
-                    reject = sstage.get("reject_status")
-                    reject_goto = sstage.get("reject_goto")
-                    if not reject or not reject_goto:
-                        continue
-                    goto_stage = sop_by_id.get(reject_goto)
-                    if not goto_stage:
-                        continue
-                    goto_success = goto_stage.get("success_status")
-                    if not goto_success or goto_success not in linear_idx:
-                        continue
-                    # 若 reject_goto 的最终落点早于本 UI 组的 first_success 起点，说明回退
-                    if linear_idx[goto_success] < start:
-                        past_set.discard(reject)
-                past[key] = past_set
-            else:
-                past[key] = set()
-
-            first_processing = _get_next_status(primary_stage) or first_success
-            if first_processing and first_processing in linear_idx:
-                end = linear_idx[first_processing]
-                pre[key] = set(linear[:end])
-            else:
-                pre[key] = set()
-
-        defs.append(entry)
-
-    return {
-        "order": order_keys,
-        "defs": defs,
-        "past": past,
-        "pre": pre,
-        "linear_order": linear,
-    }
-
-
-def _legacy_pipeline_stages() -> Dict[str, Any]:
-    """Pipeline view 未配置时的硬编码回退（与 api/requirements.py 原值等价）"""
-    return {
-        "order": ["requirement_analysis", "architecture", "development", "testing", "merge_develop"],
-        "defs": [
-            {"key": "requirement_analysis", "name": "需求分析", "icon": "📋",
-             "synthetic": "requirement_status", "in_statuses": []},
-            {"key": "architecture", "name": "架构设计", "icon": "🏗️",
-             "sop_stages": ["architecture"],
-             "in_statuses": ["architecture_in_progress", "architecture_done"]},
-            {"key": "development", "name": "开发实现", "icon": "💻",
-             "sop_stages": ["development", "acceptance", "rework"],
-             "in_statuses": ["development_in_progress", "development_done",
-                             "acceptance_passed", "acceptance_rejected"]},
-            {"key": "testing", "name": "测试验证", "icon": "🧪",
-             "sop_stages": ["testing", "fix_issues"],
-             "in_statuses": ["testing_in_progress", "testing_done", "testing_failed"]},
-            {"key": "merge_develop", "name": "合入Develop", "icon": "🔀",
-             "synthetic": "merge", "in_statuses": []},
-        ],
-        "past": {
-            "architecture": {"architecture_done", "development_in_progress", "development_done",
-                             "acceptance_passed", "acceptance_rejected", "testing_in_progress",
-                             "testing_done", "testing_failed", "deploying", "deployed"},
-            "development": {"development_done", "acceptance_passed", "acceptance_rejected",
-                            "testing_in_progress", "testing_done", "testing_failed",
-                            "deploying", "deployed"},
-            "testing": {"testing_done", "deploying", "deployed"},
-        },
-        "pre": {
-            "architecture": {"pending"},
-            "development": {"pending", "architecture_in_progress", "architecture_done"},
-            "testing": {"pending", "architecture_in_progress", "architecture_done",
-                        "development_in_progress", "development_done",
-                        "acceptance_passed", "acceptance_rejected"},
-        },
-        "linear_order": [],
-    }
 
 
 def _default_sop() -> Dict[str, Any]:
@@ -1184,7 +928,6 @@ def _load_sop_fallback(name: str) -> Dict[str, Any]:
         return _default_sop()
 
     # 简易 YAML 解析（只处理本项目用到的简单格式）
-    import re
     content = sop_file.read_text(encoding="utf-8")
 
     config = {"stages": []}

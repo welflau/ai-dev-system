@@ -12,12 +12,14 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
 
 from fastapi import APIRouter
 from pydantic import BaseModel
 
+from services import cloud_video_probe
 from config import BASE_DIR, settings
 
 logger = logging.getLogger("api.cloud_video_config")
@@ -217,6 +219,9 @@ async def save_config(body: CloudVideoConfigBody):
 
         if updates:
             _rewrite_env(updates)
+            # 工单执行器是子进程，面板更新启用开关后也应继承同一个值。
+            if "MINIMAX_H3_ENABLED" in updates:
+                os.environ["MINIMAX_H3_ENABLED"] = updates["MINIMAX_H3_ENABLED"]
 
     # 队列配置变更后重建全局队列（时段/上限是构造时读的）
     if any(k.startswith("MINIMAX_H3_QUEUE_") for k in changed):
@@ -242,42 +247,6 @@ async def test_connection(body: TestBody = None):
     from cloud_video import client as cloud_client
 
     raw = body.model_dump(exclude_none=True) if body else {}
-    # 临时注入（ping 直接读 settings，且要求 ENABLED=true）
-    saved: Dict[str, Any] = {}
-    inject = {
-        "minimax_h3_card_key": ("MINIMAX_H3_CARD_KEY", _s),
-        "minimax_h3_base_url": ("MINIMAX_H3_BASE_URL", _s),
-        "minimax_h3_enabled": ("MINIMAX_H3_ENABLED", _b),
-    }
-    for payload_key, (attr, parser) in inject.items():
-        if payload_key in raw and raw[payload_key] is not None:
-            saved[attr] = getattr(settings, attr)
-            try:
-                setattr(settings, attr, parser(raw[payload_key]))
-            except (TypeError, ValueError):
-                pass
-    # 测试连接无论表单里的「启用」开关状态如何都强制启用：
-    # 目的是验卡，而不是验开关。原值已记入 saved，finally 会还原。
-    if "MINIMAX_H3_ENABLED" not in saved:
-        saved["MINIMAX_H3_ENABLED"] = getattr(settings, "MINIMAX_H3_ENABLED")
-    setattr(settings, "MINIMAX_H3_ENABLED", True)
-
-    try:
-        probe = cloud_client.probe_provider("minimax_h3")
-        if not probe["available"]:
-            return {
-                "status": "not_configured",
-                "message": probe["hint"] or "卡密钥未配置或未启用",
-                "probe": probe,
-            }
-        ok = await cloud_client.ping()
-        return {
-            "status": "ok" if ok else "error",
-            "message": "卡密钥有效/已放行（鉴权通过）" if ok else "卡密钥无效或未加入白名单（HTTP 401/403）",
-            "probe": probe,
-        }
-    except Exception as e:
-        return {"status": "error", "message": str(e)[:200], "probe": None}
-    finally:
-        for attr, value in saved.items():
-            setattr(settings, attr, value)
+    parsers = {key: (attr, parser) for key, attr, _, parser, _, _ in _FIELDS
+               if key in {"minimax_h3_card_key", "minimax_h3_base_url", "minimax_h3_enabled"}}
+    return await cloud_video_probe.test_form(raw, settings, cloud_client, parsers)

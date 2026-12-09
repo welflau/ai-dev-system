@@ -2,6 +2,11 @@
 AI 自动开发系统 - Git 仓库管理器
 封装项目级 Git 操作：初始化、文件写入、提交、推送
 """
+from pathlib import Path as _P
+from pathlib import PurePosixPath
+from pathlib import PureWindowsPath
+import shutil
+import subprocess
 import asyncio
 import logging
 import os
@@ -12,6 +17,9 @@ from typing import Any, Dict, List, Optional
 from datetime import datetime
 
 from config import BASE_DIR
+from app_runtime.background_commands import run_background
+from repositories import git_history
+from git_policy import DeliveryConflict
 
 logger = logging.getLogger("git")
 
@@ -225,6 +233,28 @@ PROJECTS_DIR = BASE_DIR / "projects"
 PROJECTS_DIR.mkdir(exist_ok=True)
 
 
+def safe_revert_path(raw):
+    """允许仓库内的具体相对路径；不能把根目录、Git 元数据或通配表达式当做工单文件。"""
+    if not isinstance(raw, str):
+        return None
+    text = raw.strip().replace(chr(92), "/")
+    path = PurePosixPath(text)
+    if (not path.parts or path.is_absolute() or PureWindowsPath(text).drive or ".." in path.parts
+            or any(part.rstrip(" .").casefold() == ".git" or not part.rstrip(" .") for part in path.parts)
+            or any(c in text for c in ":*?[]") or any(ord(c)<32 for c in text)):
+        return None
+    return path.as_posix()
+
+
+def _revert_target(root, rel):
+    root = root.resolve()
+    target = root / rel
+    resolved = target.resolve()
+    if target != resolved or resolved == root or not resolved.is_relative_to(root):
+        return None
+    return resolved
+
+
 class GitManager:
     """Git 仓库管理器"""
 
@@ -249,6 +279,7 @@ class GitManager:
         self._last_push_status: Dict[str, Dict[str, Any]] = {}
         # 按仓库目录加互斥锁，防止后台 CI (develop_build) 与主干 Orchestrator 并发执行 git 写命令争抢 .git/index.lock
         self._cwd_locks: Dict[str, asyncio.Lock] = {}
+        self._delivery_locks: Dict[str, asyncio.Lock] = {}
 
     def _get_cwd_lock(self, cwd: str) -> asyncio.Lock:
         norm = str(Path(cwd).resolve()).lower() if cwd else ""
@@ -258,9 +289,12 @@ class GitManager:
             self._cwd_locks[norm] = lock
         return lock
 
-    def set_project_path(self, project_id: str, path: str):
+    def set_project_path(self, project_id: str, path: Optional[str]):
         """设置项目的自定义仓库路径"""
-        self._custom_paths[project_id] = path
+        if path is None:
+            self._custom_paths.pop(project_id, None)
+        else:
+            self._custom_paths[project_id] = path
 
     def set_push_remote(self, project_id: str, remote_name: str):
         """设置项目的默认 push remote 名"""
@@ -268,11 +302,9 @@ class GitManager:
 
     def _repo_path(self, project_id: str) -> Path:
         """获取项目仓库路径（优先使用自定义路径）"""
-        if project_id in self._custom_paths:
-            return Path(self._custom_paths[project_id])
-        return PROJECTS_DIR / project_id
+        return Path(self._custom_paths.get(project_id, PROJECTS_DIR / project_id))
 
-    async def _run_git(self, cwd: str, *args: str, allow_destructive: bool = False) -> tuple:
+    async def _run_git(self, cwd: str, *args: str, allow_destructive: bool = False, preserve_stdout: bool = False) -> tuple:
         """执行 git 命令，返回 (returncode, stdout, stderr)。
 
         三件事一起做：超时、不阻塞事件循环、落 ticket_command_log。
@@ -289,7 +321,6 @@ class GitManager:
           allow_destructive=True（仅限 rollback / checkpoint 恢复 / CI 冲突解决
           这类用户明确意图的操作）。
         """
-        import subprocess
         cmd = ["git"] + list(args)
         verb = args[0] if args else ""
 
@@ -305,13 +336,11 @@ class GitManager:
         t0 = time.time()
 
         def _blocking():
-            return subprocess.run(
+            return run_background(
                 cmd,
                 cwd=cwd,
                 capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
+                **({} if preserve_stdout else {"encoding": "utf-8", "errors": "replace"}),
                 check=False,
                 timeout=timeout,
             )
@@ -331,8 +360,12 @@ class GitManager:
                     loop = asyncio.get_running_loop()
                     result = await loop.run_in_executor(None, _blocking)
                     rc = result.returncode
-                    out = (result.stdout or "").strip()
-                    err = (result.stderr or "").strip()
+                    def decoded(value):
+                        return value.decode("utf-8", "replace") if isinstance(value, bytes) else value or ""
+                    out = decoded(result.stdout)
+                    if not preserve_stdout:
+                        out = out.strip()
+                    err = decoded(result.stderr).strip()
                     if rc != 0:
                         status = "error"
                         if "index.lock" in err and attempt < 3:
@@ -341,7 +374,7 @@ class GitManager:
                                 if lock_file.is_file() and (time.time() - lock_file.stat().st_mtime) > 10:
                                     lock_file.unlink(missing_ok=True)
                                     logger.warning("🧹 自动清理陈旧 .git/index.lock: %s", lock_file)
-                            except Exception:
+                            except OSError:
                                 pass
                             await asyncio.sleep(0.5 * (attempt + 1))
                             status = "success"
@@ -476,16 +509,12 @@ Thumbs.db
 
         # git init + 初始提交
         await self._run_git(str(repo_dir), "init", "-b", "main")
-        await self._run_git(str(repo_dir), "add", ".")
+        await self._run_git(str(repo_dir), "add", "--", "README.md", ".gitignore")
         await self._run_git(
             str(repo_dir), "commit", "-m",
             f"init: {project_name} - project initialized by AI Dev System",
             "--author", "AI Dev System <ai@dev-system.local>",
         )
-
-        # 创建 develop 分支（从 main 分出来）
-        await self._run_git(str(repo_dir), "branch", "develop")
-        logger.info("🌿 develop 分支已创建")
 
         return str(repo_dir)
 
@@ -548,27 +577,52 @@ Thumbs.db
 
     # ==================== Git 操作 ====================
 
-    async def commit(self, project_id: str, message: str, author: str = "AI Agent") -> Optional[str]:
-        """git add + commit，返回 commit hash"""
+    async def _delivery_status(self, project_id, paths):
+        """以 literal pathspec 查指定文件；分批以兼容 Windows 命令行上限。"""
+        root = str(self._repo_path(project_id))
+        specs = [":(literal)" + self.delivery_path(project_id, p) for p in paths]
+        rows = []
+        while specs:
+            size = 0
+            n = 0
+            for spec in specs:
+                size += len(spec.encode("utf-8")) + 4
+                if n and size > 16000:
+                    break
+                n += 1
+            rc, out, err = await self._run_git(root, "status", "--porcelain=v1", "-z", "--no-renames",
+                                                "-uall", "--", *specs[:n], preserve_stdout=True)
+            if rc:
+                raise DeliveryConflict(f"无法检查目标文件：{err}")
+            rows.extend((entry[:2], entry[3:]) for entry in out.split("\0") if entry)
+            specs = specs[n:]
+        return rows
+
+    async def commit(self, project_id: str, message: str, author: str = "AI Agent", *, paths) -> Optional[str]:
+        """只提交给定文件。用 NUL 分隔的路径清单处理 UE 大批量产物和特殊文件名。"""
+        import tempfile
         repo_dir = str(self._repo_path(project_id))
-
-        # git add all changes
-        await self._run_git(repo_dir, "add", ".")
-
-        # check if there are changes to commit
-        rc, out, _ = await self._run_git(repo_dir, "status", "--porcelain")
-        if rc != 0 or not out:
-            return None  # nothing to commit
-
-        # commit
-        rc, out, err = await self._run_git(
-            repo_dir, "commit", "-m", message,
-            "--author", f"{author} <{author.lower().replace(' ', '-')}@ai-dev-system.local>",
-        )
+        changes = await self._delivery_status(project_id, paths)
+        if not changes:
+            return None
+        # 新文件须在 index 有一个条目才能执行 commit --only。无需暂存其他文件或改写其 index 内容。
+        with tempfile.TemporaryDirectory(prefix="ads-git-paths-") as temp:
+            def specfile(name, names):
+                manifest = Path(temp) / name
+                manifest.write_bytes(b"".join(b":(literal)" + p.encode("utf-8") + b"\0" for p in names))
+                return [f"--pathspec-from-file={manifest}", "--pathspec-file-nul"]
+            new = [path for code, path in changes if code == "??"]
+            if new:
+                rc, _, err = await self._run_git(repo_dir, "add", "--intent-to-add", *specfile("new", new))
+                if rc:
+                    raise RuntimeError(f"无法登记新增产物：{err}")
+            rc, out, err = await self._run_git(repo_dir, "commit", "--only", "-m", message,
+                                               "--author", f"{author} <{author.lower().replace(' ', '-')}@ai-dev-system.local>",
+                                               *specfile("commit", (p for _, p in changes)))
         if rc != 0:
             logger.error("git commit failed: %s", err)
             await _emit_git_error_hook(project_id, "commit_failed", err)
-            return None
+            raise RuntimeError(f"提交失败：{err or out}")
 
         # get commit hash
         rc, hash_out, _ = await self._run_git(repo_dir, "rev-parse", "--short", "HEAD")
@@ -583,7 +637,7 @@ Thumbs.db
         remote: str = None,
         branch: str = None,
         *,
-        allow_protected: bool = False,
+        allow_protected: bool = False, protect_primary: bool = True,
     ) -> bool:
         """git push（仅在配置了远程仓库时执行，禁止 Agent 直接 push 到 main/master）
 
@@ -616,17 +670,11 @@ Thumbs.db
             rc, branch_out, _ = await self._run_git(repo_dir, "rev-parse", "--abbrev-ref", "HEAD")
             branch = branch_out if rc == 0 and branch_out else "main"
 
-        # 保护：Agent 不能直接 push 到 main/master（只能通过 CI/CD merge）
-        if branch in ("main", "master") and not allow_protected:
-            # 检查调用来源：如果是从 write_and_commit 调的（Agent 提交），阻止
-            import traceback
-            stack = traceback.format_stack()
-            is_agent_push = any("write_and_commit" in frame or "_handle_git_files" in frame for frame in stack)
-            if is_agent_push:
-                logger.warning("🛑 阻止 Agent 直接 push 到 %s（应在 feat 分支上）", branch)
-                return await _fail(classify_push_failure(
-                    blocked_main=True, branch=branch, remote=remote,
-                ))
+        if protect_primary and not allow_protected:
+            _, remote_head, _ = await self._run_git(repo_dir, "symbolic-ref", f"refs/remotes/{remote}/HEAD")
+            primary = remote_head.removeprefix(f"refs/remotes/{remote}/")
+            if branch in ("main", "master", primary):
+                return await _fail(classify_push_failure(blocked_main=True, branch=branch, remote=remote))
 
         rc, _, err = await self._run_git(repo_dir, "push", remote, branch)
         if rc != 0:
@@ -639,12 +687,11 @@ Thumbs.db
 
     async def clone(self, url: str, dest_path: str) -> bool:
         """git clone 远程仓库到指定路径"""
-        import subprocess
         cmd = ["git", "clone", url, dest_path]
         # 和 _run_git 同样的两条：给超时（clone 是网络操作，走长档）+ 换线程，
         # 否则一次卡死的 clone 会把整个事件循环钉住。
         def _blocking():
-            return subprocess.run(
+            return run_background(
                 cmd, capture_output=True, text=True,
                 encoding="utf-8", errors="replace", check=False,
                 timeout=_GIT_TIMEOUT_NETWORK,
@@ -695,13 +742,12 @@ Thumbs.db
         """设置远程仓库地址"""
         repo_dir = str(self._repo_path(project_id))
 
-        # check if remote already exists
         rc, out, _ = await self._run_git(repo_dir, "remote")
-        if remote in (out or ""):
-            await self._run_git(repo_dir, "remote", "set-url", remote, url)
-        else:
-            await self._run_git(repo_dir, "remote", "add", remote, url)
-        return True
+        if rc:
+            return False
+        operation = "set-url" if remote in out.splitlines() else "add"
+        rc, _, _ = await self._run_git(repo_dir, "remote", operation, remote, url)
+        return rc == 0
 
     async def list_remotes(self, project_id: str) -> List[Dict]:
         """返回仓库所有 remote 列表（去重 fetch/push 相同 url）"""
@@ -774,7 +820,6 @@ Thumbs.db
     async def get_branch_at_path(self, path: str) -> str:
         """读任意路径的当前 HEAD 分支（供环境管理显示真实 checkout）。
         失败返回空串；detached HEAD 返回 "HEAD"。"""
-        from pathlib import Path as _P
         if not path or not _P(path).exists():
             return ""
         try:
@@ -797,9 +842,9 @@ Thumbs.db
         rc, out, _ = await self._run_git(repo_dir, "symbolic-ref", "refs/remotes/origin/HEAD")
         if rc == 0 and out:
             # out 形如 refs/remotes/origin/main
-            remote_primary = out.split("/")[-1]
-            if remote_primary in ("main", "master"):
-                return remote_primary
+            prefix = "refs/remotes/origin/"
+            if out.startswith(prefix):
+                return out[len(prefix):]
         # 本地分支检测
         if "main" in branches:
             return "main"
@@ -817,7 +862,7 @@ Thumbs.db
         return True
 
     async def merge_branch(self, project_id: str, source: str, target: str,
-                           message: str = None, keep_conflict: bool = False) -> Dict:
+                           message: str = None, keep_conflict: bool = False, *, push: bool = False) -> Dict:
         """将 source 分支合并到 target 分支，返回结果
 
         keep_conflict=False（默认）：冲突时 abort，保持原状。
@@ -828,6 +873,9 @@ Thumbs.db
         repo_dir = str(self._repo_path(project_id))
 
         # 切到目标分支
+        rc, _, err = await self._run_git(repo_dir, "diff", "--cached", "--quiet", "--")
+        if rc:
+            return {"success": False, "error": err or "暂存区有未提交的修改，未切换分支或合并"}
         rc, _, err = await self._run_git(repo_dir, "checkout", target)
         if rc != 0:
             return {"success": False, "error": f"切换到 {target} 失败: {err}"}
@@ -854,7 +902,7 @@ Thumbs.db
         commit_hash = hash_out if rc == 0 else None
 
         # push
-        pushed = await self.push(project_id)
+        pushed = await self.push(project_id, allow_protected=True) if push else False
 
         logger.info("🔀 分支合并: %s → %s (commit: %s, pushed: %s)", source, target, commit_hash, pushed)
         return {"success": True, "commit": commit_hash, "pushed": pushed}
@@ -872,7 +920,7 @@ Thumbs.db
         rc, _, _ = await self._run_git(repo_dir, "merge", "--abort")
         return rc == 0
 
-    async def finalize_merge(self, project_id: str, message: str = None) -> Dict:
+    async def finalize_merge(self, project_id: str, message: str = None, *, push: bool = False) -> Dict:
         """在冲突已解决（工作树无冲突标记、所有冲突文件已 git add）后，
         commit + push 完成 merge。
 
@@ -890,7 +938,7 @@ Thumbs.db
         rc, hash_out, _ = await self._run_git(repo_dir, "rev-parse", "--short", "HEAD")
         commit_hash = hash_out if rc == 0 else None
 
-        pushed = await self.push(project_id)
+        pushed = await self.push(project_id, allow_protected=True) if push else False
         logger.info("🔀 自动解冲突后提交: commit=%s, pushed=%s", commit_hash, pushed)
         return {"success": True, "commit": commit_hash, "pushed": pushed}
 
@@ -1012,6 +1060,48 @@ Thumbs.db
 
     # ==================== 高级操作 ====================
 
+    def delivery_path(self, project_id, raw):
+        root = self._repo_path(project_id).resolve()
+        path = Path(raw)
+        if (not path.parts or path.is_absolute() or path.drive or ".." in path.parts
+                or any(part.lower() == ".git" for part in path.parts)):
+            raise ValueError(f"不是项目产物文件：{raw}")
+        dest = root / path
+        if dest.resolve() != dest or not dest.resolve().is_relative_to(root) or dest.is_dir():
+            raise ValueError(f"产物路径不是工作区内的普通文件：{raw}")
+        return path.as_posix()
+
+    async def deliver(self, project_id, files, message, *, policy, author, media=None, sanitize=False):
+        """同一批产物（文字及二进制）一起检查、写入及提交。无关的 index 内容保持原样。"""
+        root = self._repo_path(project_id)
+        media = media or {}
+        paths = [self.delivery_path(project_id, p) for p in (*files, *media)]
+        if len({os.path.normcase(p) for p in paths}) != len(paths):
+            raise ValueError("重复的产物路径")
+        lock = self._delivery_locks.setdefault(str(root.resolve()).casefold(), asyncio.Lock())
+        async with lock:
+            if policy.commits and paths:
+                if not (root / ".git").exists():
+                    raise RuntimeError("工作区不是 Git 仓库；请先初始化，或选择「自行管理」")
+                # 不覆盖暂存、未暂存或未跟踪的同路径文件。
+                dirty = await self._delivery_status(project_id, paths)
+                if dirty:
+                    raise DeliveryConflict("目标文件已有改动，请先审阅：" + "、".join(p for _, p in dirty))
+            if sanitize:
+                await self.write_files(project_id, files)
+            else:
+                for p, content in files.items():
+                    await self.write_file(project_id, p, content)
+            for p, content in media.items():
+                dest = root / p
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                dest.write_bytes(content)
+            sha = await self.commit(project_id, message, author, paths=paths) if policy.commits else None
+            attempted = bool(sha and policy.push)
+            pushed = await self.push(project_id, protect_primary=True) if attempted else False
+            return {"files_count": len(paths), "files": paths, "commit_hash": sha, "pushed": pushed,
+                    "push_attempted": attempted, "manual_mode": not policy.commits}
+
     async def write_and_commit(
         self,
         project_id: str,
@@ -1026,21 +1116,10 @@ Thumbs.db
         if not files:
             return None
 
-        # write files
-        written = await self.write_files(project_id, files)
-
-        # commit
-        commit_hash = await self.commit(project_id, message, author=agent)
-
-        # push (best effort)
-        pushed = await self.push(project_id)
-
-        return {
-            "commit_hash": commit_hash,
-            "files_count": len(written),
-            "files": list(files.keys()),
-            "pushed": pushed,
-        }
+        from database import db
+        from git_policy import project_policy
+        return await self.deliver(project_id, files, message, policy=await project_policy(db, project_id),
+                                  author=agent, sanitize=True)
 
     async def write_files_only(
         self,
@@ -1066,148 +1145,10 @@ Thumbs.db
     # ==================== 查询 ====================
 
     async def get_commit_detail(self, project_id: str, sha: str) -> Optional[Dict]:
-        """v0.19.1：获取单次提交的详细信息 + 每文件 patch。
-
-        返回：
-          {
-            sha, short_sha, author, email, date, subject, body,
-            files: [{path, old_path?, status, additions, deletions, binary, patch}]
-          }
-        status: A/M/D/R/C/T。RENAME 带 old_path。
-        """
-        repo_dir = str(self._repo_path(project_id))
-
-        # 1. 元数据
-        rc, out, _ = await self._run_git(
-            repo_dir, "show", "-s", "--format=%H%n%h%n%an%n%ae%n%ai%n%s%n%b", sha,
-        )
-        if rc != 0 or not out:
-            return None
-        parts = out.split("\n", 6)
-        if len(parts) < 6:
-            return None
-        meta = {
-            "sha": parts[0],
-            "short_sha": parts[1],
-            "author": parts[2],
-            "email": parts[3],
-            "date": parts[4],
-            "subject": parts[5],
-            "body": parts[6] if len(parts) > 6 else "",
-        }
-
-        # 2. 文件状态 + numstat
-        rc2, out2, _ = await self._run_git(
-            repo_dir, "show", "--name-status", "--format=", sha,
-        )
-        files_status: Dict[str, Dict[str, Any]] = {}
-        if rc2 == 0 and out2:
-            for line in out2.strip().split("\n"):
-                if not line.strip():
-                    continue
-                cols = line.split("\t")
-                st = cols[0][0] if cols else ""
-                if st in ("R", "C") and len(cols) >= 3:
-                    old_path, new_path = cols[1], cols[2]
-                    files_status[new_path] = {
-                        "path": new_path, "old_path": old_path, "status": st,
-                    }
-                elif len(cols) >= 2:
-                    files_status[cols[1]] = {"path": cols[1], "status": st}
-
-        rc3, out3, _ = await self._run_git(
-            repo_dir, "show", "--numstat", "--format=", sha,
-        )
-        if rc3 == 0 and out3:
-            for line in out3.strip().split("\n"):
-                if not line.strip():
-                    continue
-                cols = line.split("\t")
-                if len(cols) < 3:
-                    continue
-                add_s, del_s, p = cols[0], cols[1], cols[2]
-                key = p
-                # rename: path 在 numstat 里是 "{old => new}"，从 name-status 里更可靠
-                for k, v in files_status.items():
-                    if v.get("path") == p or v.get("old_path") == p or k == p:
-                        key = k
-                        break
-                entry = files_status.setdefault(key, {"path": key, "status": "M"})
-                if add_s == "-" and del_s == "-":
-                    entry["binary"] = True
-                    entry["additions"] = 0
-                    entry["deletions"] = 0
-                else:
-                    try:
-                        entry["additions"] = int(add_s)
-                        entry["deletions"] = int(del_s)
-                    except ValueError:
-                        entry["additions"] = entry["deletions"] = 0
-                    entry["binary"] = False
-
-        # 3. 每文件 patch（--format= 去掉头部）
-        rc4, out4, _ = await self._run_git(
-            repo_dir, "show", "--format=", sha,
-        )
-        patches_by_file: Dict[str, str] = {}
-        if rc4 == 0 and out4:
-            # 按 "diff --git " 切割
-            cur_file: Optional[str] = None
-            cur_lines: List[str] = []
-
-            def _flush():
-                if cur_file is not None:
-                    patches_by_file[cur_file] = "\n".join(cur_lines)
-
-            for raw in out4.split("\n"):
-                if raw.startswith("diff --git "):
-                    _flush()
-                    cur_lines = [raw]
-                    # diff --git a/<path> b/<path>   — 提取 b 路径
-                    try:
-                        # 最后一个 "b/" 之后是目标路径
-                        idx = raw.rfind(" b/")
-                        cur_file = raw[idx + 3:] if idx >= 0 else None
-                    except Exception:
-                        cur_file = None
-                else:
-                    cur_lines.append(raw)
-            _flush()
-
-        for k, v in files_status.items():
-            v["patch"] = patches_by_file.get(v.get("path") or k, "")
-            v.setdefault("additions", 0)
-            v.setdefault("deletions", 0)
-            v.setdefault("binary", False)
-
-        meta["files"] = list(files_status.values())
-        return meta
+        return await git_history.commit(self._run_git, str(self._repo_path(project_id)), sha)
 
     async def get_log(self, project_id: str, limit: int = 20) -> List[Dict]:
-        """获取 git log"""
-        repo_dir = str(self._repo_path(project_id))
-
-        rc, out, _ = await self._run_git(
-            repo_dir, "log",
-            f"--max-count={limit}",
-            "--format=%H|%h|%an|%ae|%ai|%s",
-        )
-        if rc != 0 or not out:
-            return []
-
-        logs = []
-        for line in out.strip().split("\n"):
-            parts = line.split("|", 5)
-            if len(parts) >= 6:
-                logs.append({
-                    "hash": parts[0],
-                    "short_hash": parts[1],
-                    "author": parts[2],
-                    "email": parts[3],
-                    "date": parts[4],
-                    "message": parts[5],
-                })
-        return logs
+        return await git_history.log(self._run_git, str(self._repo_path(project_id)), limit)
 
     async def get_file_tree(self, project_id: str, max_depth: int = 3,
                             max_entries: int = 500) -> Dict:
@@ -1322,6 +1263,21 @@ Thumbs.db
             return False
         return target.is_file()
 
+    @staticmethod
+    def _find_worktree_files(repo_dir: Path, name: str) -> list[str]:
+        matches = []
+        needle = name.casefold()
+        ignored_dirs = {".git", "intermediate", "binaries"}
+        for directory, dirs, files in os.walk(repo_dir):
+            dirs[:] = [d for d in dirs if d.casefold() not in ignored_dirs]
+            for file in files:
+                if file.casefold() != needle:
+                    continue
+                candidate = Path(directory) / file
+                if candidate.is_file():
+                    matches.append(candidate.relative_to(repo_dir).as_posix())
+        return matches
+
     async def resolve_file_path(self, project_id: str, file_path: str,
                                 branch: str = None) -> Optional[str]:
         """将聊天/日志中的路径解析为仓库内真实相对路径。
@@ -1383,23 +1339,9 @@ Thumbs.db
                 if m and Path(m).name.lower() == name.lower():
                     matches.append(m)
 
-        # 磁盘 rglob 兜底（未跟踪文件）
+        # 未跟踪文件的磁盘搜索不占用事件循环，避免在大型工作区里拖住其他请求。
         if not matches:
-            try:
-                for f in repo_dir.rglob(name):
-                    if not f.is_file():
-                        continue
-                    parts = f.parts
-                    if ".git" in parts or "Intermediate" in parts or "Binaries" in parts:
-                        continue
-                    try:
-                        rel = str(f.relative_to(repo_dir)).replace("\\", "/")
-                    except ValueError:
-                        continue
-                    if Path(rel).name.lower() == name.lower():
-                        matches.append(rel)
-            except Exception:
-                pass
+            matches = await asyncio.to_thread(self._find_worktree_files, repo_dir, name)
 
         if not matches:
             return None
@@ -1489,7 +1431,7 @@ Thumbs.db
         message: str = "revert: cancel ticket",
         author: str = "Operator",
     ) -> Dict[str, Any]:
-        """按路径回滚到 base_ref（默认主分支）：存在则 checkout，不存在则删除。
+        """按路径恢复工作树到 base_ref（默认主分支），不在暂存区登记回滚。
 
         不做整分支 reset，避免误伤同需求下其它工单的改动。
         返回 {restored, deleted, skipped, commit_hash, base_ref, errors}。
@@ -1524,35 +1466,34 @@ Thumbs.db
 
         seen = set()
         for raw in paths:
-            rel = self._normalize_rel_path(raw or "")
-            if not rel or rel in seen:
+            rel = safe_revert_path(raw)
+            if not rel:
+                result["skipped"].append(raw)
+                continue
+            if rel in seen:
                 continue
             seen.add(rel)
-            # 禁止逃逸
-            if ".." in rel.split("/"):
-                result["skipped"].append(rel)
-                continue
             try:
+                target = _revert_target(repo_path, rel)
+                if target is None:
+                    result["skipped"].append(rel)
+                    continue
                 existed = await self.path_exists_in_ref(project_id, rel, base_ref)
-                target = repo_path.joinpath(*rel.split("/"))
                 if existed:
                     rc, _, err = await self._run_git(
-                        repo_dir, "checkout", base_ref, "--", rel,
+                        repo_dir, "restore", "--worktree", f"--source={base_ref}", "--", ":(literal)" + rel,
                         allow_destructive=True,
                     )
                     if rc != 0:
-                        result["errors"].append(f"{rel}: checkout 失败 {err[:120]}")
+                        result["errors"].append(f"{rel}: 恢复失败 {err[:120]}")
                         continue
                     result["restored"].append(rel)
                 else:
                     if target.exists():
                         if target.is_dir():
-                            import shutil
                             shutil.rmtree(target)
                         else:
                             target.unlink()
-                        # 从 index 移除（若已跟踪）
-                        await self._run_git(repo_dir, "rm", "-rf", "--ignore-unmatch", "--", rel, allow_destructive=True)
                         result["deleted"].append(rel)
                     else:
                         result["skipped"].append(rel)
@@ -1560,19 +1501,19 @@ Thumbs.db
                 result["errors"].append(f"{rel}: {e}")
 
         if commit and (result["restored"] or result["deleted"]):
-            hash_ = await self.commit(project_id, message, author=author)
+            hash_ = await self.commit(project_id, message, author=author,
+                                      paths=[*result["restored"], *result["deleted"]])
             result["commit_hash"] = hash_
         return result
 
     async def remove_tree(self, project_id: str, rel_dir: str) -> bool:
         """删除仓库内相对目录（如 openspec/changes/c-xxx），不自动 commit。"""
-        rel = self._normalize_rel_path(rel_dir or "")
-        if not rel or ".." in rel.split("/"):
+        rel = safe_revert_path(rel_dir)
+        if not rel:
             return False
-        target = self._repo_path(project_id).joinpath(*rel.split("/"))
-        if not target.exists():
+        target = _revert_target(self._repo_path(project_id), rel)
+        if target is None or not target.exists():
             return False
-        import shutil
         if target.is_dir():
             shutil.rmtree(target)
         else:

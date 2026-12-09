@@ -26,12 +26,15 @@ REACT 循环是单线程顺序推理。返回 request_id 会逼 LLM 自己写「
 """
 from __future__ import annotations
 
-import json
+import config
 import logging
 import re
 from pathlib import Path
 from typing import Any, Dict, Optional
 
+from image_block_markers import (
+    IMAGE_BLOCKED_MARKER, IMAGE_BLOCK_STOP, clear_image_blocked_markers, read_image_blocked_marker, write_image_blocked_marker,
+)
 from actions.base import ActionBase, ActionResult
 
 logger = logging.getLogger("actions.gen_image")
@@ -47,70 +50,6 @@ _SIZES = ("1K", "2K", "4K")
 # 文件名白名单：只允许图片扩展名，且不含路径分隔符
 _SAFE_NAME_RE = re.compile(r"^[A-Za-z0-9_.-]+$")
 _IMAGE_EXTS = (".png", ".jpg", ".jpeg", ".webp")
-
-IMAGE_BLOCKED_MARKER = ".ads-image-blocked.json"
-IMAGE_BLOCK_STOP = (
-    "生图后端失败，已停止本 skill 的生图。"
-    "禁止重试 gen_image，禁止 confirm_video_gate。"
-    "写完已有文本后立即 done，工单转人工处理（检查 LIGHTAI_API_KEY / 引擎）。"
-)
-
-
-def write_image_blocked_marker(
-    root: Path, error: str, extra: Optional[Dict[str, Any]] = None,
-) -> Path:
-    root.mkdir(parents=True, exist_ok=True)
-    payload = {
-        "type": "image_gen_blocked",
-        "image_blocked": True,
-        "needs_human": True,
-        "error": error,
-        **(extra or {}),
-    }
-    path = root / IMAGE_BLOCKED_MARKER
-    path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
-    return path
-
-
-def read_image_blocked_marker(root: Optional[Path]) -> Optional[Dict[str, Any]]:
-    if root is None:
-        return None
-    base = Path(root)
-    paths = [base / IMAGE_BLOCKED_MARKER]
-    if base.is_dir():
-        paths.extend(sorted(base.glob(f"*/{IMAGE_BLOCKED_MARKER}")))
-    for path in paths:
-        if not path.is_file():
-            continue
-        try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-        except Exception:
-            continue
-        if isinstance(data, dict) and (
-            data.get("image_blocked") or data.get("needs_human")
-        ):
-            return data
-    return None
-
-
-def clear_image_blocked_markers(root: Optional[Path]) -> int:
-    """恢复工单重跑 visual 前清掉生图阻塞标记，否则新一轮仍会拒绝 gen_image。"""
-    if root is None:
-        return 0
-    base = Path(root)
-    paths = [base / IMAGE_BLOCKED_MARKER]
-    if base.is_dir():
-        paths.extend(base.glob(f"*/{IMAGE_BLOCKED_MARKER}"))
-    n = 0
-    for path in paths:
-        try:
-            if path.is_file():
-                path.unlink()
-                n += 1
-        except OSError:
-            continue
-    return n
-
 
 class GenImageAction(ActionBase):
     """文生图。产出落在 skill 的 outputs.root 下，由 _collect_outputs 回收。"""
@@ -209,6 +148,9 @@ class GenImageAction(ActionBase):
     # ──────────────────────── 执行 ────────────────────────
 
     async def run(self, context: Dict[str, Any]) -> ActionResult:
+        from services import lightai_pause
+        if await lightai_pause.dispatch_stopped(context):
+            return ActionResult(success=False, error="本次派单已停止，不能提交图片")
         prompt = (context.get("prompt") or "").strip()
         if not prompt:
             return ActionResult(success=False, error="prompt 不能为空")
@@ -228,13 +170,19 @@ class GenImageAction(ActionBase):
                 error="缺少产出目录（skill 需在 x-runner.outputs.root 声明）",
             )
 
-        from config import settings
-        if not settings.LIGHTAI_API_KEY:
+        saved_output = await lightai_pause.saved_output(context,out_dir/filename,"image")
+        if saved_output is not None:
+            if saved_output:
+                return ActionResult(success=True,data={"reused":True,"filename":filename},message=f"保留本工单已生成的 {filename}")
+            return ActionResult(success=False,error=f"{filename} 已存在但没有本单成功记录，保留文件等待核对")
+        if not config.settings.LIGHTAI_API_KEY:
             # 明确报缺配置，而不是让 LightAI 返回 401 后变成「生成失败」
+            if await lightai_pause.stop(context,"missing"):
+                return ActionResult(success=False,error=lightai_pause.REASONS["missing"])
             return self._fail_blocked(out_dir, "LIGHTAI_API_KEY 未配置，无法生图")
 
         engine = str(context.get("engine")
-                     or settings.LIGHTAI_IMAGE_ENGINE or "gemini")
+                     or config.settings.LIGHTAI_IMAGE_ENGINE or "gemini")
         if engine not in _ENGINES:
             logger.warning("未知引擎 %s，回退 gemini", engine)
             engine = "gemini"
@@ -249,6 +197,7 @@ class GenImageAction(ActionBase):
         from image_processor import _create_and_poll, _download_image
 
         req = {
+            "_ticket_dispatch": bool(context.get("dispatch_run_id")),
             "prompt": prompt,
             "engine": engine,
             "aspect_ratio": aspect_ratio,
@@ -283,7 +232,20 @@ class GenImageAction(ActionBase):
 
         extra = {"engine": engine, "filename": filename}
 
-        task_id, url = await _create_and_poll(req)
+        from image_processor import LightAIAuthError, LightAISubmissionInterrupted
+        try:
+            task_id, url = await _create_and_poll(req)
+        except LightAIAuthError:
+            await _ai_fail("Light AI 鉴权失败")
+            if await lightai_pause.stop(context,"auth",job_id=_aigen_id):
+                return ActionResult(success=False,error=lightai_pause.REASONS["auth"])
+            return self._fail_blocked(out_dir,lightai_pause.REASONS["auth"],extra)
+        except LightAISubmissionInterrupted as exc:
+            if _aigen_id:
+                await _update(_aigen_id,status="tracking_lost" if exc.reason=="unknown" else "failed",
+                              error=lightai_pause.REASONS[exc.reason],external_task_id=exc.remote_id)
+            await lightai_pause.stop(context,exc.reason,job_id=_aigen_id)
+            return ActionResult(success=False,error=lightai_pause.REASONS[exc.reason])
         if not task_id:
             await _ai_fail("LightAI 任务创建失败")
             # `_create_lightai_task` 把异常吞成 None，真实原因只在它的

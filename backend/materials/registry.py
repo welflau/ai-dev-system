@@ -5,18 +5,24 @@
 不进 ArtifactStore，不进 art_assets，直到用户 promote。
 """
 from __future__ import annotations
+import config
+import git_manager
+from time_utils import wall_now
 
 import json
 import logging
 import mimetypes
 import re
 import shutil
-from datetime import datetime, timedelta
+from datetime import timedelta
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from repositories import projects as project_repo
 from config import BASE_DIR, DATA_DIR
 from database import db
+from knowledge_documents import docs_dir, safe_filename
+from repositories.knowledge import upsert_document
 from utils import generate_id, now_iso
 
 logger = logging.getLogger("materials.registry")
@@ -24,6 +30,7 @@ logger = logging.getLogger("materials.registry")
 MATERIALS_ROOT = DATA_DIR / "session_materials"
 TTL_DAYS = 14
 KEEP_SCRATCH = 50
+_SESSION_OWNER = object()
 
 ORIGINS = frozenset({"upload", "import", "generated", "export", "tool"})
 STATUSES = frozenset({"scratch", "pinned", "promoted", "deleted"})
@@ -69,7 +76,7 @@ def abs_from_rel(rel_path: str) -> Path:
 
 
 def _expires_at(days: int = TTL_DAYS) -> str:
-    return (datetime.now() + timedelta(days=days)).isoformat()
+    return (wall_now() + timedelta(days=days)).isoformat()
 
 
 def _row_to_dict(row: Any) -> Dict[str, Any]:
@@ -84,6 +91,33 @@ def _row_to_dict(row: Any) -> Dict[str, Any]:
         d["metadata"] = {}
     d["file_url"] = d.get("public_url") or _file_api_url(d)
     return d
+
+
+def _markdown_links(rows) -> str:
+    parts = []
+    for i, rec in enumerate(rows, 1):
+        if not rec or rec["status"] == "deleted":
+            continue
+        url = rec.get("file_url") or rec.get("public_url") or rec.get("rel_path")
+        name = rec.get("name") or f"素材{i}"
+        prefix = "!" if (rec.get("mime") or "").startswith("image/") else ""
+        parts.append(f"{prefix}[{name}]({url})")
+    return ("\n\n" + "\n\n".join(parts)) if parts else ""
+
+
+async def requirement_links_in_transaction(conn, project_id, session_id, ids, requirement_id, stamp):
+    rows = []
+    for mid in dict.fromkeys(ids):
+        async with conn.execute(
+            "SELECT * FROM session_materials WHERE id=? AND project_id=? AND status!='deleted' "
+            "AND (? IS NULL OR session_id=?)", (mid, project_id, session_id, session_id),
+        ) as cursor:
+            row = await cursor.fetchone()
+        if row:
+            rows.append(_row_to_dict(row))
+            await conn.execute("UPDATE session_materials SET status='promoted',promoted_sink='requirement',"
+                               "promoted_id=?,expires_at=NULL,updated_at=? WHERE id=?", (requirement_id, stamp, mid))
+    return _markdown_links(rows)
 
 
 def _file_api_url(d: Dict[str, Any]) -> str:
@@ -124,6 +158,11 @@ class MaterialRegistry:
             raise ValueError("attach 需要 src_path 或 content")
 
         pid = None if (not project_id or project_id == "__global__") else project_id
+        if Path(session_id).name != session_id or session_id in {".", ".."} or any(c in session_id for c in "/\\\\:"):
+            raise ValueError("会话 ID 无效")
+        folder = (MATERIALS_ROOT / session_id).resolve()
+        if not folder.is_relative_to(MATERIALS_ROOT.resolve()):
+            raise ValueError("会话素材目录无效")
         mid = generate_id("SM")
         display = _display_name(name)
         safe = _safe_filename(display)
@@ -131,7 +170,7 @@ class MaterialRegistry:
         mime = mime or _guess_mime(display) or _guess_mime(safe)
 
         if content is not None:
-            dest = MATERIALS_ROOT / session_id / f"{mid}_{safe}"
+            dest = folder / f"{mid}_{safe}"
             dest.parent.mkdir(parents=True, exist_ok=True)
             dest.write_bytes(content)
             rel_path = rel_to_base(dest)
@@ -141,7 +180,7 @@ class MaterialRegistry:
             if not src.is_file():
                 raise FileNotFoundError(str(src))
             if copy_into_session_dir:
-                dest = MATERIALS_ROOT / session_id / f"{mid}_{safe}"
+                dest = folder / f"{mid}_{safe}"
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(src, dest)
                 rel_path = rel_to_base(dest)
@@ -171,7 +210,7 @@ class MaterialRegistry:
         }
         await db.insert("session_materials", row)
         if status == "scratch":
-            await self._trim_session(session_id)
+            await self._trim_session(session_id, pid)
         return await self.get(mid)
 
     async def attach_urls(
@@ -189,8 +228,8 @@ class MaterialRegistry:
             if not url:
                 continue
             existing = await db.fetch_one(
-                "SELECT id FROM session_materials WHERE session_id=? AND public_url=? AND status!='deleted'",
-                (session_id, url),
+                "SELECT id FROM session_materials WHERE session_id=? AND project_id IS ? AND public_url=? AND status!='deleted'",
+                (session_id, project_id, url),
             )
             if existing:
                 rec = await self.get(existing["id"])
@@ -235,8 +274,8 @@ class MaterialRegistry:
                 continue
             display = _display_name(raw_name)
             existing = await db.fetch_one(
-                "SELECT id FROM session_materials WHERE session_id=? AND name=? AND status!='deleted'",
-                (session_id, display),
+                "SELECT id FROM session_materials WHERE session_id=? AND project_id IS ? AND name=? AND status!='deleted'",
+                (session_id, project_id, display),
             )
             if existing:
                 rec = await self.get(existing["id"])
@@ -268,8 +307,8 @@ class MaterialRegistry:
         try:
             rows = await db.fetch_all(
                 "SELECT id, content FROM chat_messages "
-                "WHERE session_id=? AND role='user' AND content LIKE '%【附件%'",
-                (session_id,),
+                "WHERE session_id=? AND project_id=? AND role='user' AND content LIKE '%【附件%'",
+                (session_id, project_id or "__global__"),
             )
         except Exception as e:
             logger.debug("扫描会话附件失败: %s", e)
@@ -289,10 +328,11 @@ class MaterialRegistry:
 
     def _url_to_path(self, url: str) -> Optional[Path]:
         u = (url or "").split("?", 1)[0]
-        if u.startswith("/chat-images/"):
-            return BASE_DIR / "chat_images" / u[len("/chat-images/"):]
-        if u.startswith("/generated-images/"):
-            return BASE_DIR / "generated-images" / u[len("/generated-images/"):]
+        for prefix, folder in (("/chat-images/", "chat_images"), ("/generated-images/", "generated-images")):
+            if u.startswith(prefix):
+                root = (BASE_DIR / folder).resolve()
+                target = (root / u[len(prefix):]).resolve()
+                return target if target.is_relative_to(root) else None
         return None
 
     async def get(self, material_id: str) -> Optional[Dict[str, Any]]:
@@ -304,18 +344,17 @@ class MaterialRegistry:
         session_id: str,
         *,
         include_deleted: bool = False,
+        project_id=_SESSION_OWNER,
     ) -> List[Dict[str, Any]]:
-        if include_deleted:
-            rows = await db.fetch_all(
-                "SELECT * FROM session_materials WHERE session_id=? ORDER BY created_at DESC",
-                (session_id,),
-            )
-        else:
-            rows = await db.fetch_all(
-                "SELECT * FROM session_materials WHERE session_id=? AND status!='deleted' "
-                "ORDER BY created_at DESC",
-                (session_id,),
-            )
+        if project_id is _SESSION_OWNER:
+            owner = await db.fetch_one("SELECT project_id FROM chat_sessions WHERE id=?", (session_id,))
+            if not owner:
+                return []
+            project_id = owner["project_id"]
+        sql = "SELECT * FROM session_materials WHERE session_id=? AND project_id IS ?"
+        if not include_deleted:
+            sql += " AND status!='deleted'"
+        rows = await db.fetch_all(sql + " ORDER BY created_at DESC", (session_id, project_id))
         return [_row_to_dict(r) for r in (rows or [])]
 
     async def pin(self, material_id: str, pinned: bool = True) -> Dict[str, Any]:
@@ -338,18 +377,8 @@ class MaterialRegistry:
         return await self.get(material_id)
 
     async def markdown_links(self, material_ids: List[str]) -> str:
-        parts: List[str] = []
-        for i, mid in enumerate(material_ids or [], 1):
-            rec = await self.get(mid)
-            if not rec or rec["status"] == "deleted":
-                continue
-            url = rec.get("file_url") or rec.get("public_url") or rec.get("rel_path")
-            name = rec.get("name") or f"素材{i}"
-            if (rec.get("mime") or "").startswith("image/"):
-                parts.append(f"![{name}]({url})")
-            else:
-                parts.append(f"[{name}]({url})")
-        return ("\n\n" + "\n\n".join(parts)) if parts else ""
+        rows = [await self.get(mid) for mid in material_ids or []]
+        return _markdown_links(rows)
 
     async def mark_promoted(
         self,
@@ -408,14 +437,14 @@ class MaterialRegistry:
         else:
             raise ValueError(f"未知提升目标: {sink}")
 
-        await self.mark_promoted([material_id], sink, promoted_id)
+        if sink != "ticket":
+            await self.mark_promoted([material_id], sink, promoted_id)
         out = await self.get(material_id)
         out["promoted_id"] = promoted_id
         return out
 
     async def _promote_art(self, rec: Dict[str, Any], src: Path, scope: str) -> str:
-        from config import settings
-        art_root = Path(settings.ART_ASSETS_LOCAL_PATH) if settings.ART_ASSETS_LOCAL_PATH else None
+        art_root = Path(config.settings.ART_ASSETS_LOCAL_PATH) if config.settings.ART_ASSETS_LOCAL_PATH else None
         if not art_root or not art_root.exists():
             raise RuntimeError("未配置 ART_ASSETS_LOCAL_PATH，无法入库")
         dest_dir = art_root / "2d" / "generated"
@@ -454,38 +483,41 @@ class MaterialRegistry:
             filename = f"docs/{Path(rec['name']).stem}.md"
         else:
             filename = f"docs/{rec['name']}"
-        from git_manager import git_manager
-        project = await db.fetch_one("SELECT * FROM projects WHERE id=?", (pid,))
+        project = await project_repo.get_project(db, pid)
         if not project:
             raise RuntimeError("项目不存在")
-        if not git_manager.repo_exists(pid):
-            await git_manager.init_repo(pid, project["name"])
-        await git_manager.write_file(pid, filename, text)
-        mode = (project.get("mode") or "auto")
-        if mode != "manual":
-            await git_manager.commit(pid, f"[Doc] 会话素材: {filename}", author="ChatAssistant")
+        from git_policy import policy_for
+        await git_manager.git_manager.deliver(pid, {filename: text}, f"[Doc] 会话素材: {filename}",
+                                              author="ChatAssistant", policy=policy_for(project))
         return filename
 
     async def _promote_knowledge(self, rec: Dict[str, Any], src: Path) -> str:
         text = src.read_text(encoding="utf-8", errors="replace")
         fname = rec["name"] if rec["name"].endswith(".md") else f"{Path(rec['name']).stem}.md"
-        from api.knowledge import _get_docs_dir, _safe_filename, _upsert_knowledge_index
         pid = rec.get("project_id")
-        safe = _safe_filename(fname)
-        path = _get_docs_dir(pid) / safe
+        safe = safe_filename(fname)
+        path = docs_dir(pid) / safe
         path.write_text(text, encoding="utf-8")
-        await _upsert_knowledge_index(pid, safe, text)
+        await upsert_document(db, pid, safe, text)
         return safe
 
     async def _append_to_ticket(self, ticket_id: str, rec: Dict[str, Any]) -> None:
-        ticket = await db.fetch_one("SELECT id, description FROM tickets WHERE id=?", (ticket_id,))
-        if not ticket:
-            raise FileNotFoundError(ticket_id)
-        md = await self.markdown_links([rec["id"]])
-        if not md:
-            return
-        desc = (ticket.get("description") or "") + md
-        await db.update("tickets", {"description": desc, "updated_at": now_iso()}, "id = ?", (ticket_id,))
+        async with db.transaction() as conn:
+            async with conn.execute("SELECT status,promoted_sink,promoted_id FROM session_materials WHERE id=? AND project_id=?",
+                                    (rec["id"], rec["project_id"])) as cursor:
+                material = await cursor.fetchone()
+            if not material or material["status"] == "deleted":
+                raise FileNotFoundError(rec["id"])
+            if material["promoted_sink"] == "ticket" and material["promoted_id"] == ticket_id:
+                return
+            stamp = now_iso()
+            result = await conn.execute("UPDATE tickets SET description=COALESCE(description,'') || ?,updated_at=? "
+                                        "WHERE id=? AND project_id=?", (_markdown_links([rec]), stamp, ticket_id, rec["project_id"]))
+            if not result.rowcount:
+                raise FileNotFoundError(ticket_id)
+            await conn.execute("UPDATE session_materials SET status='promoted',promoted_sink='ticket',promoted_id=?,"
+                               "expires_at=NULL,updated_at=? WHERE id=?", (ticket_id, stamp, rec["id"]))
+
 
     async def delete_session(self, session_id: str) -> Dict[str, int]:
         rows = await db.fetch_all(
@@ -512,11 +544,11 @@ class MaterialRegistry:
         except ValueError:
             return False
 
-    async def _trim_session(self, session_id: str) -> None:
+    async def _trim_session(self, session_id: str, project_id=None) -> None:
         rows = await db.fetch_all(
-            "SELECT id FROM session_materials WHERE session_id=? AND status='scratch' "
+            "SELECT id FROM session_materials WHERE session_id=? AND project_id IS ? AND status='scratch' "
             "ORDER BY created_at DESC",
-            (session_id,),
+            (session_id, project_id),
         )
         for old in (rows or [])[KEEP_SCRATCH:]:
             await self._delete_scratch(old["id"])
@@ -529,7 +561,7 @@ class MaterialRegistry:
         if path.is_file() and self._owned_file(path):
             try:
                 path.unlink()
-            except Exception:
+            except OSError:
                 pass
         await db.execute("DELETE FROM session_materials WHERE id=?", (material_id,))
 

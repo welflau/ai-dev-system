@@ -5,21 +5,23 @@
 // 什么，得自己去「工单对话」里按时间翻。这个链接把两个视角接起来。
 //
 // 设计上只有一条硬规则：**链接只在对话里真有对应条目时才出现**。
-// 判断依据（Feed 收哪些 action）写在 backend/api/chat/__init__.py::FEED_LOG_ACTIONS，
-// 由 tickets.py 的 /timeline 直接 import 并标成 _chat_anchor，前端只认这个字段。
+// 判断依据（Feed 收哪些 action）写在 backend/services/chat/ticket_feed.py::FEED_LOG_ACTIONS，
+// 由 /timeline 的链接服务 import 并标成 _chat_anchor，前端只认这个字段。
 // 前端自己抄一份 action 白名单 = 两份判据各改各的 —— 「📟 后台记录」链接刚因为
 // 这个翻车过（判据和建表规则一致地错，测试全绿，真实 UE 工单一条链接都没有）。
 // 所以本测试的第一优先级就是钉死"前端不许自己判断 action"。
 //
-// Python 侧（锚点标注、llm_call 时间配对、零死链）由 _test_log_chat_link.py 验。
+// Python 侧（锚点标注、llm_call 时间配对、零死链）由时间轴的 SQLite 测试验证。
 
 const fs = require('fs');
 // app.js 是 CRLF，按 '\n...' 找边界的哨兵都得先归一化
 const norm = s => s.replace(/\r\n/g, '\n');
-const src = norm(fs.readFileSync('../frontend/app.js', 'utf8'));
-const css = norm(fs.readFileSync('../frontend/styles.css', 'utf8'));
-const py = norm(fs.readFileSync('api/tickets.py', 'utf8'));
-const pyChat = norm(fs.readFileSync('api/chat/__init__.py', 'utf8'));
+const src = norm(require('../scripts/frontend/sources.cjs').readModuleSource());
+const css = norm(require('../scripts/frontend/sources.cjs').readStyleSource());
+const py = norm(fs.readFileSync('api/tickets/history.py', 'utf8'));
+const timeline = norm(fs.readFileSync('services/ticket_timeline.py', 'utf8'));
+const links = norm(fs.readFileSync('services/timeline_links.py', 'utf8'));
+const pyChat = norm(fs.readFileSync('services/chat/ticket_feed.py', 'utf8'));
 
 let pass = 0, fail = 0;
 function check(name, cond, detail = '') {
@@ -51,21 +53,21 @@ for (const act of ['thought_done', 'architecture_done', 'openspec_apply', 'skill
 check('前端没有第二份 Feed action 白名单', !/FEED_LOG_ACTIONS/.test(src));
 
 // ── 2. 后端：单一来源 + 挂进 /timeline ─────────────────────────────
-check('FEED_LOG_ACTIONS 定义在 chat.py 模块级（Feed 和标注共用）',
+check('FEED_LOG_ACTIONS 定义在对话服务（Feed 和标注共用）',
     /^FEED_LOG_ACTIONS = \{/m.test(pyChat));
 check('Feed 端点用的就是这个常量，没有内联字面量',
-    /LOG_ACTIONS_SHOW = FEED_LOG_ACTIONS/.test(pyChat));
-check('tickets.py import 同一个集合，而不是复制',
-    /from api\.chat import FEED_LOG_ACTIONS/.test(py));
-check('_annotate_chat_anchors 挂进了 /timeline 返回前',
-    /items = await _annotate_chat_anchors\(ticket_id, items\)/.test(py));
-// 标注要在 sort 之后：llm_call 配对按时间取邻居，乱序会配错
-const tlFn = py.slice(py.indexOf('async def get_ticket_timeline'));
-check('锚点标注在排序之后',
-    tlFn.indexOf('items.sort(') < tlFn.indexOf('_annotate_chat_anchors(ticket_id, items)'));
-// 导入失败/查库失败都不能让整个时间轴 500
-check('标注失败时退回"没有链接"而不是抛异常',
-    /except Exception as e:[\s\S]{0,200}return items/.test(py));
+    /source\.logs\(store, project_id, FEED_LOG_ACTIONS, tid\)/.test(pyChat));
+check('链接服务导入同一份 Feed action 集合',
+    links.includes('from services.chat.ticket_feed import FEED_LOG_ACTIONS') && links.includes('if action in FEED_LOG_ACTIONS:'));
+const view = timeline.slice(timeline.indexOf('async def view('));
+const merge = view.indexOf('items = merge(logs, comments)');
+const anchors = view.indexOf('await timeline_links.chat_anchors(store, ticket_id, items)');
+check('工单时间轴调用视图并在返回前标注锚点',
+    py.includes('await ticket_timeline.view(get_store(), ticket_id)') && anchors >= 0 && view.indexOf('return {') > anchors);
+check('锚点标注在时间轴排序之后',
+    timeline.includes('items.sort(key=timeline_links.sort_time)') && merge >= 0 && anchors > merge);
+check('对话配对非空且时间足够接近才标注回复',
+    links.includes('action == "llm_call" and pairs') && /if gap <= 3:\n\s+item\["_chat_anchor"\] = f"\{key\}_resp"/.test(links));
 
 // ── 3. 对话侧有锚点可落 ───────────────────────────────────────────
 // 事件条目两种形态（compact 单行 / 详情卡）都得带 data-log-id，
@@ -82,7 +84,7 @@ check('LLM 回复气泡也带 data-log-id（llm_call 的落点）',
 const openFn = body('openChatFromLog');
 // 面板可能没开、停在别的 tab、或开着别的工单，三种都要先切过去
 check('工单不同或不在 job 模式时先切过去',
-    /chatCurrentTicketId !== ticketId\) \|\| chatMode !== 'job'/.test(openFn));
+    /chatState\.chatCurrentTicketId !== ticketId\) \|\| chatState\.chatMode !== 'job'/.test(openFn));
 check('切换走 selectTicketForChat（复用开面板+进 job+加载那套）',
     /selectTicketForChat\(ticketId/.test(openFn));
 // 这是关键：对话是异步渲染的，固定 setTimeout 在 500 条日志的工单上会赌输
@@ -106,13 +108,13 @@ check('轮询会超时退出（拿不到就不要挂着定时器）',
 // ── 5. 两个渲染器都挂上了 ─────────────────────────────────────────
 for (const fn of ['renderLogItem', '_renderLayerLogItem']) {
     const b = body(fn);
-    check(`${fn} 渲染了对话链接`, /\$\{_chatLinkHtml\(log\)\}/.test(b));
+    check(`${fn} 渲染了对话链接`, /\$\{_chatLinkHtml\(controls, log\)\}/.test(b));
     // .log-time 自带 margin-left:auto，链接必须排在它前面才会贴着时间戳
     check(`${fn} 里链接排在 .log-time 之前`,
-        b.indexOf('_chatLinkHtml(log)') < b.indexOf('class="log-time"'));
+        b.indexOf('_chatLinkHtml(controls, log)') < b.indexOf('class="log-time"'));
 }
 check('链接吃掉冒泡（否则同时触发条目自身的展开/折叠）',
-    /event\.stopPropagation\(\);openChatFromLog\(/.test(linkFn));
+    /event\.stopPropagation\(\);\s*openChatFromLog\(/.test(linkFn));
 // 分层渲染器右边已经有个 💬 是"评论此记录"，跳转链接不能也用 💬，否则两个挨着分不清
 check('图标不和"评论此记录"的 💬 撞车', !/>💬 /.test(linkFn));
 

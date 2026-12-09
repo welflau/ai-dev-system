@@ -4,6 +4,7 @@ from typing import Optional
 from fastapi import APIRouter, HTTPException
 
 from services.chat.session_trace import read_trace
+from services.chat.session_info import read_session_info
 
 project_router = APIRouter()
 global_router = APIRouter()
@@ -28,3 +29,13 @@ async def get_session_trace(session_id: str, project_id: Optional[str] = None):
 async def get_global_session_trace(session_id: str):
     """按轮次返回全局会话的轨迹。"""
     return _require_session(await read_trace(session_id, owner=None))
+
+
+@project_router.get("/sessions/{session_id}/info")
+async def get_project_session_info(project_id: str, session_id: str):
+    return _require_session(await read_session_info(session_id, project_id))
+
+
+@global_router.get("/sessions/{session_id}/info")
+async def get_global_session_info(session_id: str):
+    return _require_session(await read_session_info(session_id, None))

@@ -1,4 +1,9 @@
 """准备并保存全局 LLM 设置；主配置成功后才更新运行时，技能同步允许失败。"""
+from repositories import pack_records as pack_records_repo
+import config
+import database
+from llm.cli.adapters import cli_command_error
+from llm.public_config import model_config
 import json
 import logging
 from pathlib import Path
@@ -11,7 +16,8 @@ _SKILL_HOSTS = (".codebuddy", ".workbuddy", ".claude")
 
 
 def _client_values(client, body: dict) -> dict:
-    values = {key: getattr(client, key) for key in _CLIENT_FIELDS}
+    view = model_config(client)
+    values = {key: client.api_key if key == "api_key" else getattr(view, key) for key in _CLIENT_FIELDS}
     if "api_format" in body:
         values["api_format"] = body["api_format"] or "anthropic"
     if "base_url" in body:
@@ -23,10 +29,17 @@ def _client_values(client, body: dict) -> dict:
     for field in ("timeout", "max_retries", "cli_timeout"):
         if field in body:
             values[field] = int(body[field])
-    for field in ("cli_type", "cli_cmd"):
-        if field in body:
-            values[field] = body[field] or "claude"
-    if "cli_model" in body:
+    if "cli_type" in body:
+        values["cli_type"] = body["cli_type"] or "claude"
+    if values["cli_type"] == "agy":
+        switching = view.cli_type != "agy" or cli_command_error("agy", view.cli_cmd)
+        if "cli_cmd" in body or switching:
+            values["cli_cmd"] = body.get("cli_cmd") or "agy"
+        if "cli_model" in body or switching:
+            values["cli_model"] = body.get("cli_model") or ""
+    elif "cli_cmd" in body:
+        values["cli_cmd"] = body["cli_cmd"] or "claude"
+    if "cli_model" in body and values["cli_type"] != "agy":
         values["cli_model"] = body["cli_model"] or values["model"]
     return values
 
@@ -70,13 +83,8 @@ async def _sync_installed_skills(value: str) -> None:
     if not value:
         return
     try:
-        from database import db
 
-        rows = await db.fetch_all(
-            "SELECT p.git_repo_path FROM projects p "
-            "JOIN project_packs pp ON pp.project_id = p.id "
-            "WHERE pp.pack_name = 'ue5-dev' AND p.git_repo_path IS NOT NULL AND p.git_repo_path != ''"
-        )
+        rows = await pack_records_repo.ue_workspaces(database.db)
         for row in rows:
             repo = Path(row["git_repo_path"])
             for suffix in ("packs/ue5-dev/scripts/env.json", "scripts/env.json"):
@@ -89,8 +97,7 @@ async def _sync_installed_skills(value: str) -> None:
 
 
 async def save_global_config(body: dict) -> dict:
-    from config import BASE_DIR, settings
-    from llm_client import llm_client
+    from llm_client import _invalidate_agent_client, llm_client
 
     client_values = _client_values(llm_client, body)
     changes = {f"LLM_{key.upper()}": value for key, value in client_values.items()}
@@ -99,15 +106,17 @@ async def save_global_config(body: dict) -> dict:
     if client_values["api_format"] == "cli":
         # 主模型属于 API：保留文件中原有的一行，原来没有也不要创建。
         del disk_values["LLM_MODEL"]
-    _write_env(BASE_DIR / ".env", disk_values)
+    _write_env(config.BASE_DIR / ".env", disk_values)
 
     for key, value in client_values.items():
         setattr(llm_client, key, value)
     for key, value in changes.items():
-        setattr(settings, key, value)
+        setattr(config.settings, key, value)
+    _invalidate_agent_client()
 
+    view = model_config(llm_client)
     result = {"status": "ok", "configured": llm_client.is_configured,
-              "api_format": llm_client.api_format, "model": llm_client.model,
-              "lightai_configured": bool(settings.LIGHTAI_API_KEY)}
-    await _sync_installed_skills(settings.LIGHTAI_API_KEY)
+              "api_format": view.api_format, "model": view.model,
+              "lightai_configured": bool(config.settings.LIGHTAI_API_KEY)}
+    await _sync_installed_skills(config.settings.LIGHTAI_API_KEY)
     return result

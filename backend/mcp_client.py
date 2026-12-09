@@ -25,6 +25,7 @@ ChatAssistant 调工具时：
 
 详见 docs/20260421_02_MCP客户端实现方案.md
 """
+import re
 import asyncio
 import json
 import logging
@@ -33,6 +34,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from config import settings
+from project_launch import detect_launch_entries
 
 logger = logging.getLogger("mcp_client")
 
@@ -208,8 +210,7 @@ def _collect_candidate_mcp_ports(repo_path: str) -> List[int]:
         return ports
 
     try:
-        from actions.chat.propose_project_icebreak import _detect_launch_entries
-        info = _detect_launch_entries(root)
+        info = detect_launch_entries(root)
         for entry in info.get("launch_entries") or []:
             p = int(entry.get("port") or 0)
             if p > 0 and p != settings.PORT and p not in ports:
@@ -218,7 +219,6 @@ def _collect_candidate_mcp_ports(repo_path: str) -> List[int]:
         logger.debug("提取项目 launch_entries 端口失败: %s", e)
 
     # 扫描源码 / 脚本中的 BAGINS_MCP_URL / MCP_URL 或显式 http://127.0.0.1:xxxx/mcp
-    import re
     candidate_files = [
         root / "vite.config.ts",
         root / "vite.config.js",
@@ -292,7 +292,7 @@ async def probe_http_mcp_endpoint(url: str, timeout: float = 0.6) -> Optional[Di
                             try:
                                 data = json.loads(payload_str)
                                 break
-                            except Exception:
+                            except (TypeError, ValueError):
                                 pass
             else:
                 try:

@@ -1,6 +1,8 @@
 """
 GetCIBuildsAction — 查询项目 CI 构建记录
 """
+import database
+from datetime import datetime
 import logging
 from typing import Any, Dict
 
@@ -63,7 +65,6 @@ class GetCIBuildsAction(ActionBase):
         limit = min(int(context.get("limit") or 10), 30)
 
         try:
-            from database import db
 
             conditions = ["project_id = ?"]
             params: list = [project_id]
@@ -76,7 +77,7 @@ class GetCIBuildsAction(ActionBase):
                 params.append(build_type)
 
             where = " AND ".join(conditions)
-            rows = await db.fetch_all(
+            rows = await database.db.fetch_all(
                 f"""SELECT id, build_type, branch, status, trigger,
                            commit_hash, error_message,
                            started_at, completed_at, created_at
@@ -100,12 +101,11 @@ class GetCIBuildsAction(ActionBase):
                 duration = ""
                 if r["started_at"] and r["completed_at"]:
                     try:
-                        from datetime import datetime
                         s = datetime.fromisoformat(r["started_at"].replace("Z", ""))
                         e = datetime.fromisoformat(r["completed_at"].replace("Z", ""))
                         secs = int((e - s).total_seconds())
                         duration = f"{secs // 60}分{secs % 60}秒" if secs >= 60 else f"{secs}秒"
-                    except Exception:
+                    except (ValueError, TypeError, AttributeError, OverflowError):
                         pass
                 builds.append({
                     "id": r["id"][-8:],

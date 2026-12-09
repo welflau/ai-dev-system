@@ -6,6 +6,7 @@ SOP 规则能接，于是一直挂着。
 """
 from __future__ import annotations
 
+from ticket_stages import running_stage_id, stage_is_ready, stage_is_running
 from typing import Any, Dict, Iterable, List, Optional, Set
 
 _SOFTWARE_UNBLOCK = [
@@ -59,8 +60,10 @@ def build_unblock_targets(
 
     labels = status_labels or {}
     allowed = set(triggers) | {"pending"}
+    running_id = running_stage_id(blocked_from or "")
+    entry = next((s.get("trigger_on") for s in stages if running_id and s.get("id") == running_id), blocked_from)
     rec = (
-        blocked_from if blocked_from in allowed
+        entry if entry in allowed
         else next((t for t in triggers if t and t != "pending"), "pending")
     )
     rec_label = labels.get(rec, rec)
@@ -69,6 +72,12 @@ def build_unblock_targets(
         "label": f"重跑卡住的阶段（推荐）— 回到「{rec_label}」",
         "recommended": True,
     }]
+    # 下游因上游文件缺失阻塞时，也允许重做直接前一阶段，而不必把整套素材从头再生成。
+    if rec in triggers and triggers.index(rec) > 1:
+        previous = triggers[triggers.index(rec) - 1]
+        stage = next((s for s in stages if s.get("trigger_on") == previous), {})
+        targets.append({"status": previous, "label": f"重做前一阶段 — {stage.get('name') or previous}",
+                        "recommended": False})
     if rec != "pending":
         targets.append({
             "status": "pending",
@@ -93,13 +102,13 @@ def restore_target_from_cancelled_status(
     _, triggers, successes = _ids_and_triggers(stages)
     if s == "pending" or s in triggers:
         return s
-    if s.endswith("_in_progress"):
-        stage_id = s[: -len("_in_progress")]
+    stage_id = running_stage_id(s)
+    if stage_id is not None:
         for stage in stages:
             if stage.get("id") == stage_id:
                 return stage.get("trigger_on") or "pending"
         return "pending"
-    if s.endswith("_ready") or s in successes:
+    if stage_is_ready(s) or s in successes:
         return s
     return "pending"
 
@@ -162,7 +171,7 @@ def next_status_if_outside_sop(
     """
     if not status or status in ("blocked", "cancelled", "pending"):
         return None
-    if status.endswith("_in_progress") or status.endswith("_ready"):
+    if stage_is_running(status) or stage_is_ready(status):
         return None
     ids, triggers, successes = _ids_and_triggers(stages)
     if has_software_stages(ids):

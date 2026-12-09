@@ -20,19 +20,25 @@
 
 新增步骤时接到 `STEPS` 里，元组的顺序就是执行顺序。
 """
+from repositories import requirements as requirements_repo
+from llm.context import dispatch_scope
+from repositories import ticket_comments as ticket_comments_repo
 import asyncio
 import json
 import logging
 import time
 from dataclasses import dataclass
+from functools import partial
 from typing import Any, Dict, Optional
 from uuid import uuid4
 
+from repositories import tickets as ticket_repo, ticket_assignment
+from orchestration import rewind
+from orchestration.dispatch_state import record as record_dispatch
 from events import event_manager
 from git_manager import git_manager
 from llm_client import clear_llm_context, set_llm_context
 from models import TicketStatus
-from utils import now_iso
 
 logger = logging.getLogger("orchestrator")
 
@@ -83,9 +89,7 @@ async def load_ticket(run: TicketRun) -> Optional[str]:
     except Exception:
         pass
     # 取到就登记到 run：process_ticket 的 except / finally 要读它。
-    ticket = run.ticket = await db.fetch_one(
-        "SELECT * FROM tickets WHERE id = ?", (ticket_id,)
-    )
+    ticket = run.ticket = await ticket_repo.get_for_project(db, ticket_id=ticket_id, project_id=project_id)
     if not ticket:
         return "ticket_not_found"
 
@@ -129,10 +133,7 @@ async def check_entry_gates(run: TicketRun) -> Optional[str]:
         pass
 
     # 检查需求是否被暂停或取消
-    requirement = await db.fetch_one(
-        "SELECT status FROM requirements WHERE id = ?",
-        (ticket["requirement_id"],),
-    )
+    requirement = await requirements_repo.status_row(db, ticket["requirement_id"])
     if requirement and requirement["status"] in ("paused", "cancelled"):
         logger.info(
             "⏸️ 需求 %s 处于 %s 状态，跳过工单 %s 的流转",
@@ -145,7 +146,6 @@ async def check_entry_gates(run: TicketRun) -> Optional[str]:
 async def check_global_circuit_breaker(run: TicketRun) -> Optional[str]:
     """全局止损：累计打回次数或同因连续失败达到上限，改 blocked 并起诊断。"""
     orch = run.orch
-    db = run.db
     project_id = run.project_id
     ticket_id = run.ticket_id
     ticket = run.ticket
@@ -176,34 +176,14 @@ async def check_global_circuit_breaker(run: TicketRun) -> Optional[str]:
             )
         from_status = ticket["status"]
         logger.warning("🛑 工单 %s 止损 blocked：%s", ticket_id[:12], block_msg[:120])
-        await db.update("tickets", {
-            "status": TicketStatus.BLOCKED.value,
-            "updated_at": now_iso(),
-        }, "id = ?", (ticket_id,))
-        await orch._log(
-            project_id, ticket.get("requirement_id"), ticket_id, "Orchestrator",
-            "blocked", from_status, TicketStatus.BLOCKED.value,
-            block_msg,
-            "warning",
-            detail_data={
-                "reject_count": reject_cnt_global,
-                "max_retries": MAX_RETRIES,
-                "consecutive_same_failure": same_cnt,
-                "consecutive_failure_limit": CONSECUTIVE_FAILURE_LIMIT,
-                "failure_fingerprint": fingerprint[:120],
-                "reason": block_reason,
-                "legacy_action": "force_pass",
-            },
-        )
-        await event_manager.publish_to_project(
-            project_id, "ticket_blocked",
-            {
-                "ticket_id": ticket_id,
-                "from": from_status,
-                "to": TicketStatus.BLOCKED.value,
-                "reason": block_reason,
-            },
-        )
+        if not await record_dispatch(
+            run, target="blocked", agent="Orchestrator", action="blocked", message=block_msg,
+            level="warning", detail={"reject_count": reject_cnt_global, "max_retries": MAX_RETRIES,
+                                    "consecutive_same_failure": same_cnt, "consecutive_failure_limit": CONSECUTIVE_FAILURE_LIMIT,
+                                    "failure_fingerprint": fingerprint[:120], "reason": block_reason, "legacy_action": "force_pass"},
+            event="ticket_blocked", event_fields={"reason": block_reason},
+        ):
+            return "ticket_changed"
         asyncio.create_task(orch._diagnose_blocked_ticket(
             project_id=project_id,
             ticket_id=ticket_id,
@@ -239,9 +219,7 @@ async def check_dependencies(run: TicketRun) -> Optional[str]:
         DONE_STATUSES = {TicketStatus.TESTING_DONE.value, TicketStatus.DEPLOYED.value}
         pending_deps = []
         for dep_id in dep_ids:
-            dep_ticket = await db.fetch_one(
-                "SELECT id, title, status FROM tickets WHERE id = ?", (dep_id,)
-            )
+            dep_ticket = await ticket_repo.dependency_summary(db, dep_id)
             if dep_ticket and dep_ticket["status"] not in DONE_STATUSES:
                 pending_deps.append(dep_ticket)
 
@@ -290,7 +268,6 @@ async def match_rule(run: TicketRun) -> Optional[str]:
 async def check_stage_retry_limit(run: TicketRun) -> Optional[str]:
     """阶段级止损：返工规则的连续失败次数达到 max_retries，改 blocked 并起诊断。"""
     orch = run.orch
-    db = run.db
     project_id = run.project_id
     ticket_id = run.ticket_id
     ticket = run.ticket
@@ -311,25 +288,16 @@ async def check_stage_retry_limit(run: TicketRun) -> Optional[str]:
                 "🛑 工单 %s 在 %s 已 reject %d 次（≥max_retries=%d），blocked 止损",
                 ticket_id[:12], current_status, reject_cnt, max_retries,
             )
-            await db.update("tickets", {
-                "status": TicketStatus.BLOCKED.value,
-                "updated_at": now_iso(),
-            }, "id = ?", (ticket_id,))
-            await orch._log(
-                project_id, ticket["requirement_id"], ticket_id, "Orchestrator",
-                "blocked", current_status, TicketStatus.BLOCKED.value,
-                f"「{current_status}」已连续失败 {reject_cnt} 次（上限 {max_retries}），"
-                f"停止自动重试，转人工介入。反复重试同一失败通常是环境/需求问题，"
-                f"继续重试只会空转烧 token。",
-                "warning",
-                detail_data={"reject_count": reject_cnt, "max_retries": max_retries,
-                             "source_stage": rework_source, "failed_status": current_status},
-            )
-            await event_manager.publish_to_project(
-                project_id, "ticket_blocked",
-                {"ticket_id": ticket_id, "from": current_status,
-                 "to": TicketStatus.BLOCKED.value, "reason": "max_retries_exceeded"},
-            )
+            if not await record_dispatch(
+                run, target="blocked", agent="Orchestrator", action="blocked", level="warning",
+                message=(f"「{current_status}」已连续失败 {reject_cnt} 次（上限 {max_retries}），"
+                         "停止自动重试，转人工介入。反复重试同一失败通常是环境/需求问题，"
+                         "继续重试只会空转烧 token。"),
+                detail={"reject_count": reject_cnt, "max_retries": max_retries,
+                        "source_stage": rework_source, "failed_status": current_status},
+                event="ticket_blocked", event_fields={"reason": "max_retries_exceeded"},
+            ):
+                return "ticket_changed"
             asyncio.create_task(orch._diagnose_blocked_ticket(
                 project_id=project_id,
                 ticket_id=ticket_id,
@@ -369,11 +337,9 @@ async def select_agent(run: TicketRun) -> Optional[str]:
 async def skip_inapplicable_stage(run: TicketRun) -> Optional[str]:
     """跳过不适用的阶段：非代码工单的编译类阶段，无界面工单的 UX 和美术设计。"""
     orch = run.orch
-    db = run.db
     project_id = run.project_id
     ticket_id = run.ticket_id
     ticket = run.ticket
-    current_status = run.current_status
     agent_name = run.agent_name
     action = run.action
     # ── P1：片段声明 skip_when: noncode_ticket 的阶段 ──────────
@@ -415,24 +381,14 @@ async def skip_inapplicable_stage(run: TicketRun) -> Optional[str]:
 
     if _skip_reason:
         reason_code, skip_to, skip_msg = _skip_reason
-        await db.update("tickets", {
-            "status": skip_to,
-            "assigned_agent": agent_name,
-            "updated_at": now_iso(),
-        }, "id = ?", (ticket_id,))
-        await orch._log(
-            project_id, ticket["requirement_id"], ticket_id, "Orchestrator",
-            "skip", current_status, skip_to, skip_msg, "info",
-            detail_data={"skipped_action": action,
-                         "reason": reason_code,
-                         "module": ticket.get("module"),
-                         "title": ticket.get("title", "")[:80]},
-        )
-        await event_manager.publish_to_project(
-            project_id, "ticket_status_changed",
-            {"ticket_id": ticket_id, "from": current_status, "to": skip_to,
-             "agent": "Orchestrator"},
-        )
+        if not await record_dispatch(
+            run, target=skip_to, agent="Orchestrator", action="skip", message=skip_msg,
+            detail={"skipped_action": action, "reason": reason_code, "module": ticket.get("module"),
+                    "title": ticket.get("title", "")[:80]}, event="ticket_status_changed",
+            event_fields={"agent": "Orchestrator"},
+            write_related=partial(ticket_assignment.skip, ticket_id=ticket_id, agent=agent_name),
+        ):
+            return "ticket_changed"
         logger.info("⏭ 工单 %s 跳过 %s（%s）→ %s",
                     ticket_id[:12], action, reason_code, skip_to)
         # 先释放再续跑，避免事件侧撞 claim
@@ -445,11 +401,7 @@ async def skip_inapplicable_stage(run: TicketRun) -> Optional[str]:
 async def ensure_agent_registered(run: TicketRun) -> Optional[str]:
     """SOP 点名的 Agent 没有注册时改 blocked。"""
     orch = run.orch
-    db = run.db
-    project_id = run.project_id
     ticket_id = run.ticket_id
-    ticket = run.ticket
-    current_status = run.current_status
     agent_name = run.agent_name
     action = run.action
     agent = orch.agents.get(agent_name)
@@ -461,24 +413,14 @@ async def ensure_agent_registered(run: TicketRun) -> Optional[str]:
             "Agent %s 不存在（SOP 配置错误），工单 %s 标记 blocked",
             agent_name, ticket_id[:12],
         )
-        await db.update("tickets", {
-            "status": TicketStatus.BLOCKED.value,
-            "updated_at": now_iso(),
-        }, "id = ?", (ticket_id,))
-        await orch._log(
-            project_id, ticket["requirement_id"], ticket_id, agent_name,
-            "blocked", current_status, TicketStatus.BLOCKED.value,
-            f"SOP 声明的 Agent「{agent_name}」未在 agent_registry 注册，"
-            f"无法派单。请修正 SOP fragment 或实现该 Agent 后解除阻塞。",
-            "error",
-            detail_data={"missing_agent": agent_name, "action": action},
-        )
-        await event_manager.publish_to_project(
-            project_id, "ticket_blocked",
-            {"ticket_id": ticket_id, "from": current_status,
-             "to": TicketStatus.BLOCKED.value, "reason": "agent_not_registered",
-             "agent": agent_name},
-        )
+        if not await record_dispatch(
+            run, target="blocked", agent=agent_name, action="blocked", level="error",
+            message=(f"SOP 声明的 Agent「{agent_name}」未在 agent_registry 注册，"
+                     "无法派单。请修正 SOP fragment 或实现该 Agent 后解除阻塞。"),
+            detail={"missing_agent": agent_name, "action": action}, event="ticket_blocked",
+            event_fields={"reason": "agent_not_registered", "agent": agent_name},
+        ):
+            return "ticket_changed"
         return "agent_not_registered"
     return CONTINUE
 
@@ -501,34 +443,22 @@ async def assign_ticket(run: TicketRun) -> Optional[str]:
         current_status, agent_name, action,
     )
 
-    # 标记 Agent 忙碌
+    run_id = uuid4().hex
+    if next_status:
+        accepted = await record_dispatch(
+            run, target=next_status, agent=agent_name, action="assign", message=f"{agent_name} 接单开始处理",
+            detail={"dispatch_run_id": run_id, "task_action": action},
+            event="ticket_status_changed", event_fields={"agent": agent_name},
+            write_related=partial(ticket_assignment.assign, ticket_id=ticket_id, agent=agent_name,
+                                  owner=orch._agent_to_owner(agent_name), run_id=run_id),
+        )
+    else:
+        accepted = await ticket_assignment.reserve_run(db, project_id, ticket_id, current_status,
+                                                       ticket.get("active_run_id"), run_id)
+    if not accepted:
+        return "ticket_changed"
+    run.run_id = run_id
     orch._set_agent_busy(agent_name, ticket_id, ticket["title"][:50], action)
-
-    # 无中间态的 SOP 也须登记批次；有中间态时，状态和批次一并生效。
-    run.run_id = uuid4().hex
-    changes = {"active_run_id": run.run_id}
-    if next_status:
-        changes.update({
-            "status": next_status,
-            "assigned_agent": agent_name,
-            "current_owner": orch._agent_to_owner(agent_name),
-            "started_at": ticket["started_at"] or now_iso(),
-            "updated_at": now_iso(),
-        })
-    await db.update("tickets", changes, "id = ?", (ticket_id,))
-
-    if next_status:
-        await orch._log(
-            project_id, ticket["requirement_id"], ticket_id, agent_name,
-            "assign", current_status, next_status,
-            f"{agent_name} 接单开始处理"
-        )
-
-        await event_manager.publish_to_project(
-            project_id,
-            "ticket_status_changed",
-            {"ticket_id": ticket_id, "from": current_status, "to": next_status, "agent": agent_name},
-        )
     return CONTINUE
 
 
@@ -537,12 +467,12 @@ async def switch_to_feature_branch(run: TicketRun) -> Optional[str]:
     db = run.db
     project_id = run.project_id
     ticket = run.ticket
+    from git_policy import project_policy
+    if not (await project_policy(db, project_id)).managed:
+        return CONTINUE
     # 切换到需求对应的 feat 分支（确保文件提交到正确分支）
     try:
-        req = await db.fetch_one(
-            "SELECT branch_name FROM requirements WHERE id = ?",
-            (ticket["requirement_id"],),
-        )
+        req = await requirements_repo.branch_row(db, ticket["requirement_id"])
         feat_branch = req.get("branch_name") if req else None
         if feat_branch and git_manager.repo_exists(project_id):
             current_br = await git_manager.get_current_branch(project_id)
@@ -578,6 +508,8 @@ async def build_agent_context(run: TicketRun) -> Optional[str]:
     # DevAgent._do_fix_issues 去查数据库只会读到 `development_in_progress`，永远走兜底 `testing_failed`！
     context = await orch._build_context(ticket, agent_name=agent_name)
     context["trigger_status"] = current_status
+    if run.action and run.action.startswith("skill_"):
+        context["dispatch_run_id"] = run.run_id
 
     # 注入 SOP 阶段配置到 context
     sop_config = rule.get("config", {})
@@ -585,11 +517,7 @@ async def build_agent_context(run: TicketRun) -> Optional[str]:
         context["sop_config"] = sop_config
 
     # ===== 注入人工评论（最高优先级指令）=====
-    human_comments = await db.fetch_all(
-        "SELECT author, content, created_at FROM ticket_comments "
-        "WHERE ticket_id = ? AND author_type = 'human' ORDER BY created_at ASC",
-        (ticket_id,),
-    )
+    human_comments = await ticket_comments_repo.human_history(db, ticket_id)
     if human_comments:
         lines = "\n".join(
             f"- [{c['created_at'][:16]}] {c['content']}"
@@ -653,9 +581,13 @@ async def run_agent(run: TicketRun) -> Optional[str]:
         # skill stage 必须经 SkillRunner。SOP 上的 agent 只是宿主 Role
         # （时间轴 / LLM agent_type / inject_to），不能直接调
         # PlannerAgent.execute("skill_xxx")——那会落到「未知任务」。
-        result = await orch._execute_assigned_agent(
-            agent_name, action, context,
-        )
+        with dispatch_scope(project_id, ticket_id, agent_name, action, run.run_id):
+            execute = orch._execute_assigned_agent(agent_name, action, context)
+            if context.get("dispatch_run_id"):
+                from services.lightai_pause import run_until_paused
+                result = await run_until_paused(run.db,project_id,ticket_id,run.run_id,execute,event_manager.publish_to_project)
+            else:
+                result = await execute
     finally:
         hb_task.cancel()
         try:
@@ -737,9 +669,7 @@ async def _index_reflection(run: TicketRun, last_reflection: Dict[str, Any]) -> 
     ticket_id = run.ticket_id
     # tickets_fts：reflection 后将根因加入搜索索引（让历史检索能找到错误类型）
     try:
-        ticket_base = await db.fetch_one(
-            "SELECT title, description FROM tickets WHERE id = ?", (ticket_id,)
-        )
+        ticket_base = await ticket_repo.brief(db, ticket_id)
         if ticket_base:
             root_cause = (last_reflection.get("root_cause") or "").strip()
             errors_str = " ".join(
@@ -810,6 +740,14 @@ async def handle_result(run: TicketRun) -> Optional[str]:
         assigned_status=run.next_status or run.current_status, run_id=run.run_id,
     )
     if not applied:
+        # CLI tools may have committed the pause from their own process/event bus.
+        if run.run_id and run.action and run.action.startswith("skill_") and not result.get("pause_announced"):
+            row = await run.db.fetch_one("""SELECT 1 AS hit FROM tickets t JOIN ticket_logs l ON l.ticket_id=t.id
+                AND l.project_id=t.project_id WHERE t.id=? AND t.project_id=? AND t.status='blocked' AND l.action='blocked'
+                AND json_valid(l.detail) AND json_extract(l.detail,'$.provider_pause')='lightai'
+                AND json_extract(l.detail,'$.dispatch_run_id')=?""",(ticket_id,project_id,run.run_id))
+            if row:
+                await event_manager.publish_to_project(project_id,"ticket_status_changed",{"ticket_id":ticket_id,"to":"blocked","provider_pause":"lightai"})
         return "stale_result"
 
     # Checkpoint：成功跑完一轮后打阶段边界（可供时间轴「还原到此」）
@@ -837,31 +775,8 @@ async def apply_pending_restart(run: TicketRun) -> Optional[str]:
     # 评论触发的 tweak/partial 在工单执行中登记到 _pending_restart，
     # 这里应用才不会被刚写完的 Agent 结果覆盖。
     pending = orch._pending_restart.pop(ticket_id, None)
-    if pending:
-        cur = await db.fetch_one("SELECT status FROM tickets WHERE id = ?", (ticket_id,))
-        cur_status = (cur or {}).get("status") or ""
-        if cur_status in orch._HARD_TERMINAL:
-            logger.info(
-                "⏭ 工单 %s 已终态 %s，放弃排队中的阶段回退",
-                ticket_id[:12], cur_status,
-            )
-        elif await orch._is_forward_jump(
-            project_id, cur_status, pending["status"], ticket.get("type"),
-        ):
-            # 刚收尾的这一跑可能已经把工单退得比回退目标更靠前（如 rework
-            # 把状态打回 development_done，而排队目标是 acceptance_passed），
-            # 此时应用回退反而会跳过中间阶段。评论已注入，让它自然往下跑。
-            logger.info(
-                "⏭ 工单 %s 收尾后已在 %s，排队的回退目标 %s 会前跳，放弃改写",
-                ticket_id[:12], cur_status, pending["status"],
-            )
-        else:
-            orch._release_ticket(ticket_id)
-            await orch._apply_status_rewind(
-                ticket_id, project_id, cur_status,
-                pending["status"], pending["reason"],
-            )
-            return "status_rewound"
+    if pending and await rewind.apply_queued(orch, db, project_id, ticket_id, run, pending, release=True):
+        return "status_rewound"
     return CONTINUE
 
 
@@ -873,7 +788,7 @@ async def publish_next_stage(run: TicketRun) -> Optional[str]:
     ticket_id = run.ticket_id
     ticket = run.ticket
     # === 事件驱动：触发后续阶段立即处理 ===
-    updated = await db.fetch_one("SELECT status FROM tickets WHERE id = ?", (ticket_id,))
+    updated = await ticket_repo.status_row(db, ticket_id)
     if updated:
         project_rules = await orch._get_rules_for_project(
             project_id, ticket_type=ticket.get("type"),

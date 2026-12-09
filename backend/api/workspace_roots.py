@@ -14,6 +14,7 @@ from pathlib import Path
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import FileResponse
 
+from repositories import projects as project_repo
 from api.repos import _MAX_ENTRIES, _has_children, _safe_join
 from database import db
 from plugins.registry import collect_workspace_roots
@@ -28,7 +29,7 @@ _TEXT_LIMIT = 5 * 1024 * 1024
 
 
 async def _project_roots(project_id: str) -> list:
-    project = await db.fetch_one("SELECT * FROM projects WHERE id = ?", (project_id,))
+    project = await project_repo.get_project(db, project_id)
     if not project:
         raise HTTPException(404, "项目不存在")
     return await collect_workspace_roots(project)

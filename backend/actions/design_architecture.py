@@ -5,7 +5,6 @@ from typing import Any, Dict
 from actions.base import ActionBase, ActionResult
 from actions.action_node import ActionNode
 from actions.schemas import ArchitectureOutput
-from llm_client import llm_client
 
 logger = logging.getLogger("action.architecture")
 
@@ -65,7 +64,7 @@ class DesignArchitectureAction(ActionBase):
             temp = float(sop_cfg.get("consistency_temperature", 0.8) or 0.8)
             try:
                 best_node, all_nodes, judge_info = await fill_with_consistency(
-                    _new_node, req=req_context, llm=llm_client,
+                    _new_node, req=req_context, llm=self.model_client,
                     n=n, temperature=temp, max_tokens=2000,
                     task_desc=f"为「{ticket_title}」设计增量架构方案",
                 )
@@ -81,10 +80,10 @@ class DesignArchitectureAction(ActionBase):
             except Exception as e:
                 logger.warning("Self-Consistency 失败，降级到单次调用: %s", e)
                 node = _new_node()
-                await node.fill(req=req_context, llm=llm_client, max_tokens=2000)
+                await node.fill(req=req_context, llm=self.model_client, max_tokens=2000)
         else:
             node = _new_node()
-            await node.fill(req=req_context, llm=llm_client, max_tokens=2000)
+            await node.fill(req=req_context, llm=self.model_client, max_tokens=2000)
 
         arch = node.instruct_content
         arch_dict = arch.model_dump() if arch else {}

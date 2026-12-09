@@ -146,6 +146,12 @@ kinds:
     mime: application/json
     storage: file
 
+  video_master:
+    description: 按委托合成的整片（可选，保留原始片段）
+    mime: video/mp4
+    storage: file
+    binary: true
+
   video_cover:
     description: Animated Explainer 发布封面（可选）
     mime: image/png

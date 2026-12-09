@@ -15,10 +15,20 @@
 - 状态都放在 `orch` 上，这个模块自己不存状态。
 - 函数内的延迟导入保持原样，测试的打桩打在这些源模块上。
 """
+from repositories import artifacts as artifacts_repo
+from repositories import conversations as conversations_repo
+from repositories import ticket_logs as ticket_logs_repo
+from optional_effects import best_effort
+import utils
+import json as _json
+from datetime import datetime
 import asyncio
 import json
 import logging
 
+from repositories import requirements as requirement_repo
+from repositories import tickets as ticket_repo
+from repositories import projects as project_repo
 from events import event_manager
 from git_manager import git_manager
 from models import RequirementStatus, TicketStatus
@@ -29,20 +39,13 @@ logger = logging.getLogger("orchestrator")
 
 async def check_requirement_completion(orch, db, project_id: str, requirement_id: str):
     """检查需求下所有工单是否都已测试通过或部署完成"""
-    tickets = await db.fetch_all(
-        "SELECT status FROM tickets WHERE requirement_id = ? AND status != 'cancelled'",
-        (requirement_id,),
-    )
+    tickets = await ticket_repo.active_requirement_statuses(db, requirement_id)
 
     DONE_STATUSES = {TicketStatus.TESTING_DONE.value, TicketStatus.DEPLOYED.value}
     all_done = all(t["status"] in DONE_STATUSES for t in tickets)
 
     if all_done and tickets:
-        await db.update("requirements", {
-            "status": RequirementStatus.COMPLETED.value,
-            "completed_at": now_iso(),
-            "updated_at": now_iso(),
-        }, "id = ?", (requirement_id,))
+        await requirement_repo.complete(db, RequirementStatus.COMPLETED.value, now_iso(), now_iso(), requirement_id=requirement_id)
 
         await orch._log(
             project_id, requirement_id, None, "Orchestrator",
@@ -56,25 +59,19 @@ async def check_requirement_completion(orch, db, project_id: str, requirement_id
             {"requirement_id": requirement_id},
         )
         # 同時推 log_added，讓操作日誌面板也能看到
-        try:
-            from utils import now_iso as _now_iso
-            import json as _json
+        with best_effort("requirement completion log_added"):
             req_title = ""
-            try:
-                _req = await db.fetch_one("SELECT title FROM requirements WHERE id=?", (requirement_id,))
+            with best_effort("requirement title for completion log"):
+                _req = await requirement_repo.title_row(db, requirement_id)
                 req_title = f"「{_req['title'][:30]}」" if _req else ""
-            except Exception:
-                pass
             await event_manager.publish_to_project(project_id, "log_added", {
                 "id":         f"req-done-{requirement_id[-8:]}",
                 "agent_type": "Orchestrator",
                 "action":     "requirement_completed",
                 "detail":     _json.dumps({"message": f"🎉 需求{req_title}已全部完成！所有工单测试通过"}, ensure_ascii=False),
                 "level":      "info",
-                "created_at": _now_iso(),
+                "created_at": utils.now_iso(),
             })
-        except Exception:
-            pass
 
         # 生成需求完成报告
         try:
@@ -83,21 +80,24 @@ async def check_requirement_completion(orch, db, project_id: str, requirement_id
             logger.warning("生成需求报告失败(非致命): %s", rpt_err)
 
         # 写入 Agent Memory（需求完成记录）
-        try:
+        with best_effort("requirement completion memory"):
             await orch._write_memory(
                 project_id=project_id,
                 mem_type="project_status",
-                title=f"需求完成: {requirement.get('title','') if (requirement := await db.fetch_one('SELECT title FROM requirements WHERE id=?',(requirement_id,))) else requirement_id}",
+                title=f"需求完成: {requirement.get('title','') if (requirement := await requirement_repo.title_row(db, requirement_id)) else requirement_id}",
                 content=f'{{"requirement_id":"{requirement_id}","ticket_count":{len(tickets)},"status":"completed"}}',
                 agent_type="Orchestrator",
                 requirement_id=requirement_id,
             )
-        except Exception:
-            pass
+
+        from git_policy import project_policy
+        policy = await project_policy(db, project_id)
+        if not policy.managed:
+            return
 
         # === 规范合并：先拉 develop 最新到 feat → 确认无冲突 → 再合入 develop ===
         try:
-            req_data = await db.fetch_one("SELECT branch_name FROM requirements WHERE id = ?", (requirement_id,))
+            req_data = await requirement_repo.branch_row(db, requirement_id)
             branch_name = req_data.get("branch_name") if req_data else None
             if branch_name:
                 # 确保 develop 分支存在
@@ -108,7 +108,7 @@ async def check_requirement_completion(orch, db, project_id: str, requirement_id
                 logger.info("🔀 Step 1: merge develop → %s（拉最新）", branch_name)
                 pre_merge = await git_manager.merge_branch(
                     project_id, "develop", branch_name,
-                    message=f"merge: develop → {branch_name} (合入最新代码)"
+                    message=f"merge: develop → {branch_name} (合入最新代码)", push=policy.push,
                 )
                 if not pre_merge["success"]:
                     logger.error("❌ develop → %s 合并冲突: %s", branch_name, pre_merge.get("error"))
@@ -124,7 +124,7 @@ async def check_requirement_completion(orch, db, project_id: str, requirement_id
                 logger.info("🔀 Step 2: merge %s → develop（合入功能）", branch_name)
                 merge_result = await git_manager.merge_branch(
                     project_id, branch_name, "develop",
-                    message=f"merge: {branch_name} → develop (需求完成)"
+                    message=f"merge: {branch_name} → develop (需求完成)", push=policy.push,
                 )
                 if merge_result["success"]:
                     await orch._log(
@@ -143,10 +143,7 @@ async def check_requirement_completion(orch, db, project_id: str, requirement_id
 
                     # === develop → 主分支：检查该项目所有需求是否都已完成，若是则合入主分支 ===
                     try:
-                        all_reqs = await db.fetch_all(
-                            "SELECT status FROM requirements WHERE project_id = ? AND status != 'cancelled'",
-                            (project_id,),
-                        )
+                        all_reqs = await requirement_repo.active_statuses(db, project_id)
                         all_reqs_done = all_reqs and all(
                             r["status"] == RequirementStatus.COMPLETED.value for r in all_reqs
                         )
@@ -154,7 +151,7 @@ async def check_requirement_completion(orch, db, project_id: str, requirement_id
                             primary_branch = await git_manager.get_primary_branch(project_id)
                             main_merge = await git_manager.merge_branch(
                                 project_id, "develop", primary_branch,
-                                message=f"merge: develop → {primary_branch} (所有需求已完成，发布版本)"
+                                message=f"merge: develop → {primary_branch} (所有需求已完成，发布版本)", push=policy.push,
                             )
                             if main_merge["success"]:
                                 await orch._log(
@@ -186,48 +183,18 @@ async def check_requirement_completion(orch, db, project_id: str, requirement_id
             logger.warning("分支合并失败(非致命): %s", merge_err)
 
 
-async def generate_requirement_report(orch, db, project_id: str, requirement_id: str):
-    """需求完成后生成汇总报告 Markdown，保存到 Git 仓库 + artifacts 表"""
-    req = await db.fetch_one("SELECT * FROM requirements WHERE id = ?", (requirement_id,))
-    if not req:
-        return
-
-    project = await db.fetch_one("SELECT * FROM projects WHERE id = ?", (project_id,))
-    req_short = requirement_id[-6:]
-
-    # 获取所有工单
-    tickets = await db.fetch_all(
-        "SELECT * FROM tickets WHERE requirement_id = ? ORDER BY sort_order, created_at",
-        (requirement_id,),
-    )
-
-    # 获取所有产物
-    artifacts = await db.fetch_all(
-        "SELECT * FROM artifacts WHERE requirement_id = ? ORDER BY created_at",
-        (requirement_id,),
-    )
-
-    # 获取 LLM 会话统计
-    llm_stats = await db.fetch_one(
-        "SELECT COUNT(*) as count, SUM(input_tokens) as input_tokens, SUM(output_tokens) as output_tokens, SUM(duration_ms) as total_ms FROM llm_conversations WHERE requirement_id = ?",
-        (requirement_id,),
-    )
-
-    # 获取日志
-    logs = await db.fetch_all(
-        "SELECT * FROM ticket_logs WHERE requirement_id = ? ORDER BY created_at",
-        (requirement_id,),
-    )
-
-    # 获取 Git 提交记录
-    git_commits = []
+def _report_screenshots(project_id, req_short):
     try:
-        git_commits = await git_manager.get_log(project_id, limit=50)
-    except Exception:
-        pass
+        root = git_manager._repo_path(project_id) / "docs" / req_short
+        return [img.relative_to(root).as_posix() for folder in sorted(root.glob("*/Medias"))
+                for img in sorted(folder.glob("*.png"))]
+    except (OSError, TypeError, ValueError) as exc:
+        logger.debug("需求报告跳过不可读取的截图: %s", exc)
+        return []
 
+
+def _report_markdown(req, project, requirement_id, tickets, artifacts, llm_stats, logs, git_commits, screenshots):
     # === 构建报告 Markdown ===
-    from datetime import datetime
 
     duration_str = ""
     if req.get("created_at") and req.get("completed_at"):
@@ -237,8 +204,8 @@ async def generate_requirement_report(orch, db, project_id: str, requirement_id:
             delta = t2 - t1
             hours = delta.total_seconds() / 3600
             duration_str = f"{hours:.1f} 小时"
-        except Exception:
-            pass
+        except (TypeError, ValueError):
+            duration_str = ""
 
     md = f"# 📋 需求完成报告\n\n"
     md += f"## 基本信息\n\n"
@@ -277,25 +244,9 @@ async def generate_requirement_report(orch, db, project_id: str, requirement_id:
             md += f"- **{a.get('name', a['type'])}** ({a['type']}) — 工单 #{ticket_short} — {a.get('created_at', '')[:16]}\n"
         md += "\n"
 
-    # 截图预览（收集各工单 Medias 目录下的图片）
-    try:
-        from git_manager import git_manager as _gm
-        repo_dir = _gm._repo_path(project_id)
-        req_short_path = req_short  # 需求短码
-        screenshot_entries = []
-        # 扫描 docs/<req_short>/<ticket_short>/Medias/ 目录
-        docs_root = repo_dir / "docs" / req_short_path
-        if docs_root.exists():
-            for medias_dir in docs_root.glob("*/Medias"):
-                for img in sorted(medias_dir.glob("*.png")):
-                    rel = img.relative_to(repo_dir / "docs" / req_short_path)
-                    screenshot_entries.append(str(rel).replace("\\", "/"))
-        if screenshot_entries:
-            md += f"## 测试截图\n\n"
-            for s in screenshot_entries:
-                md += f"![{s}](./{s})\n\n"
-    except Exception:
-        pass
+    if screenshots:
+        md += "## 测试截图\n\n"
+        md += "".join(f"![{path}](./{path})\n\n" for path in screenshots)
 
     # AI 会话统计
     if llm_stats and llm_stats.get("count"):
@@ -321,7 +272,7 @@ async def generate_requirement_report(orch, db, project_id: str, requirement_id:
             try:
                 d = json.loads(l.get("detail", "{}"))
                 detail = d.get("message", "")[:60]
-            except Exception:
+            except (TypeError, ValueError, AttributeError):
                 detail = str(l.get("detail", ""))[:60]
             md += f"| {l.get('created_at', '')[:16]} | {l.get('agent_type', '-')} | {l.get('action', '-')} | {detail} |\n"
         md += "\n"
@@ -335,24 +286,53 @@ async def generate_requirement_report(orch, db, project_id: str, requirement_id:
 
     md += f"\n---\n*报告由 AI Dev System 自动生成 — {now_iso()[:16]}*\n"
 
+    return md
+
+
+async def generate_requirement_report(orch, db, project_id: str, requirement_id: str):
+    """需求完成后生成汇总报告 Markdown，保存到 Git 仓库 + artifacts 表"""
+    req = await requirement_repo.get_by_id(db, requirement_id)
+    if not req:
+        return
+
+    project = await project_repo.get_project(db, project_id)
+    req_short = requirement_id[-6:]
+
+    # 获取所有工单
+    tickets = await ticket_repo.list_for_requirement(db, requirement_id)
+
+    # 获取所有产物
+    artifacts = await artifacts_repo.chronological_for_requirement(db, requirement_id)
+
+    # 获取 LLM 会话统计
+    llm_stats = await conversations_repo.requirement_totals(db, requirement_id)
+
+    # 获取日志
+    logs = await ticket_logs_repo.chronological_for_requirement(db, requirement_id)
+
+    # 获取 Git 提交记录
+    git_commits = []
+    try:
+        git_commits = await git_manager.get_log(project_id, limit=50)
+    except Exception as exc:
+        logger.warning("需求报告缺少 Git 记录: %s", exc)
+
+    md = _report_markdown(req, project, requirement_id, tickets, artifacts, llm_stats, logs,
+                          git_commits, _report_screenshots(project_id, req_short))
+
     # === 保存报告 ===
     report_path = f"docs/{req_short}/REPORT.md"
 
     # 写入 Git 仓库
     try:
-        await git_manager.write_file(project_id, report_path, md)
-        commit_hash = await git_manager.commit(
-            project_id,
-            f"[Report] 需求完成报告: {req['title'][:30]}",
-            author="AI Dev System",
-        )
-        await git_manager.push(project_id)
-        logger.info("📊 需求报告已生成: %s (commit: %s)", report_path, commit_hash)
+        from git_policy import policy_for
+        await git_manager.deliver(project_id, {report_path: md}, f"[Report] 需求完成报告: {req['title'][:30]}",
+                                  author="AI Dev System", policy=policy_for(project))
     except Exception as git_err:
         logger.warning("报告写入 Git 失败: %s", git_err)
 
     # 保存到 artifacts 表
-    await db.insert("artifacts", {
+    await artifacts_repo.add(db, {
         "id": generate_id("ART"),
         "project_id": project_id,
         "requirement_id": requirement_id,
@@ -397,10 +377,7 @@ async def generate_requirement_report(orch, db, project_id: str, requirement_id:
 async def trigger_dependents(orch, db, project_id: str, completed_ticket_id: str):
     """工单完成后，触发依赖它的后续工单流转"""
     # 查找同项目下所有 pending 且 dependencies 包含此工单 ID 的工单
-    pending_tickets = await db.fetch_all(
-        "SELECT * FROM tickets WHERE project_id = ? AND status = ? AND dependencies IS NOT NULL AND dependencies != '[]'",
-        (project_id, TicketStatus.PENDING.value),
-    )
+    pending_tickets = await ticket_repo.pending_with_dependencies(db, project_id, TicketStatus.PENDING.value)
 
     for pt in pending_tickets:
         try:
@@ -415,9 +392,7 @@ async def trigger_dependents(orch, db, project_id: str, completed_ticket_id: str
         DONE_STATUSES = {TicketStatus.TESTING_DONE.value, TicketStatus.DEPLOYED.value}
         all_deps_done = True
         for dep_id in deps:
-            dep_ticket = await db.fetch_one(
-                "SELECT status FROM tickets WHERE id = ?", (dep_id,)
-            )
+            dep_ticket = await ticket_repo.status_row(db, dep_id)
             if not dep_ticket or dep_ticket["status"] not in DONE_STATUSES:
                 all_deps_done = False
                 break

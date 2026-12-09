@@ -19,6 +19,7 @@ UEEditorAgent — UE 內容創作 Agent（B-3）
   - ue_level_gen：關卡布局生成
   - ue_run_python：自定義 Python 執行
 """
+import re
 import logging
 from typing import Any, Dict
 
@@ -127,8 +128,7 @@ class UEEditorAgent(BaseAgent):
 
     async def _do_import_asset(self, context: Dict[str, Any]) -> Dict[str, Any]:
         """資產導入：從 context 提取 asset_id 列表，批量調 ue_import_asset"""
-        import re
-        from ue_mcp_server import _ue_import_asset_impl
+        from engines.ue_assets import import_asset as _ue_import_asset_impl
 
         project_id = context.get("project_id", "")
         asset_ids = context.get("asset_ids") or []

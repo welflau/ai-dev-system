@@ -12,10 +12,10 @@ SessionLogger — 每个需求一个会话目录，落可读 transcript + 结构
 
 详见 docs/20260420_03_Session_Transcript实现方案.md
 """
+from time_utils import utc_now
 import asyncio
 import json
 import logging
-from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, Optional
 
@@ -48,7 +48,7 @@ def _sanitize_req_id(req_id: str) -> str:
 
 
 def _now_parts():
-    now = datetime.now(timezone.utc)
+    now = utc_now()
     return now.isoformat(timespec="seconds"), now.strftime("%H:%M:%S")
 
 

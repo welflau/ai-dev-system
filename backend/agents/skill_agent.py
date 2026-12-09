@@ -21,6 +21,7 @@ v0.20 产物总线接入：
 
 方案文档：docs/20261015_01_能力自描述与动态组装框架方案.md §3.6
 """
+from optional_effects import best_effort
 import logging
 from dataclasses import asdict
 from typing import Any, Dict, List
@@ -89,7 +90,7 @@ class SkillAgent(BaseAgent):
         if not skill:
             return {"status": "error", "message": f"skill 未找到: {skill_id}"}
 
-        runner = SkillRunner(skill)
+        runner = self.with_model(SkillRunner(skill))
         if not await runner.is_available({"project_id": project_id, "repo_path": repo_path}):
             logger.info("SkillAgent 跳过：skill %s 不可用（availability 未满足）", skill_id)
             return self._skipped(sop, skill_id, f"skill {skill_id} 当前不可用")
@@ -122,24 +123,22 @@ class SkillAgent(BaseAgent):
                     "不能跳过人审或假装已生成。"
                 ),
             }
-        if repo_path and not run_ctx.get("work_slug"):
-            try:
-                from plugins.director.work_package import find_existing_slug
-                slug = find_existing_slug(repo_path)
-                if slug:
-                    run_ctx["work_slug"] = slug
-            except Exception:
-                pass
+        if repo_path and skill_id.startswith("director-") and ticket_id:
+            from work_package import ticket_slug
+            slug = ticket_slug(repo_path, ticket_id)
+            if slug:
+                run_ctx["work_slug"] = slug
+            elif skill_id != "director-brief":
+                return {"status": "error", "skill_status": "missing_ticket_package", "skill_id": skill_id,
+                        "sop_config": sop, "message": "未找到属于本工单的制片简报。请先建本单工作包，或明确复用已有试片。"}
 
         async def on_tool(ev):
-            try:
+            with best_effort("skill tool progress"):
                 await self._emit_react_tool(
                     project_id, context.get("requirement_id"), ticket_id,
                     ev.tool, ev.args_hint, ev.duration_ms,
                     output_summary=(ev.result or "")[:500], summary=ev.summary or "",
                 )
-            except Exception:
-                pass
 
         logger.info("⚙️ SkillAgent 执行 skill=%s (ticket=%s)", skill_id, ticket_id[:12] if ticket_id else "-")
         result = await runner.execute(run_ctx, on_tool=on_tool)
@@ -152,6 +151,24 @@ class SkillAgent(BaseAgent):
         )
 
         ready_status = sop.get("_ready_status") or ""
+        if skill_id == "director-batch-gen" and result.status in ("success", "partial", "budget_exceeded", "waiting_human"):
+            from plugins.director.mode_check import check_gate
+            report = check_gate("batch", repo_path, run_ctx.get("work_slug") or "")
+            if not report["ok"]:
+                gaps = "；".join(g["message"] for g in report["gaps"])
+                return {"status": "error", "skill_id": skill_id, "skill_status": "incomplete_batch",
+                        "artifacts": artifacts, "outputs": result.output_paths, "sop_config": sop,
+                        "message": f"批量制作未齐，保留已完成片段，不进入交付：{gaps}"}
+        if skill_id == "director-clip-trial" and result.status in ("success", "partial", "waiting_human"):
+            if not any(a.get("kind") == "clip_trial" and a.get("size", 0) > 0 for a in artifacts):
+                return {"status": "error", "skill_id": skill_id, "skill_status": "missing_trial",
+                        "artifacts": artifacts, "outputs": result.output_paths,
+                        "message": "片段 1 未登记非空 MP4，不能确认试片或启动批量生成。"}
+        if (skill_id.startswith("director-") and ready_status.endswith("_ready")
+                and result.status in ("success", "partial")):
+            return {"status": "error", "skill_id": skill_id, "skill_status": "missing_gate",
+                    "artifacts": artifacts, "outputs": result.output_paths,
+                    "message": "制片产物已保留，但没有本轮确认卡；不能跳过复核进入下一阶段。"}
         if result.status == "waiting_human":
             return {
                 "status": "waiting_human",

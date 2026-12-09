@@ -4,6 +4,7 @@ OpenProjectAction — 打开已有项目（前端跳转）
 用户说"打开 xxx 项目"/"进入 xxx"/"切换到 xxx"时调用。
 不做任何后端操作，直接返回 action 让前端调 showProjectDetail()。
 """
+import database
 from typing import Any, Dict
 from actions.base import ActionBase, ActionResult
 
@@ -42,19 +43,18 @@ class OpenProjectAction(ActionBase):
         }
 
     async def run(self, params: Dict[str, Any]) -> ActionResult:
-        from database import db
 
         project_id = (params.get("project_id") or "").strip()
         project_name = (params.get("project_name") or "").strip()
 
         # 按 ID 查
         if project_id:
-            row = await db.fetch_one(
+            row = await database.db.fetch_one(
                 "SELECT id, name FROM projects WHERE id = ?", (project_id,)
             )
         elif project_name:
             # 模糊匹配名称
-            row = await db.fetch_one(
+            row = await database.db.fetch_one(
                 "SELECT id, name FROM projects WHERE name LIKE ? ORDER BY created_at DESC LIMIT 1",
                 (f"%{project_name}%",),
             )

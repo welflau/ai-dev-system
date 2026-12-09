@@ -19,7 +19,10 @@ Pack 目录约定：
   claude/          → 仅安装到 .claude/（Claude Code 专有格式）
   codebuddy/       → 仅安装到 .codebuddy/（Codebuddy 专有格式）
 """
+from dataclasses import dataclass, field
 import json
+from repositories import pack_catalog
+from repositories.pack_catalog import get_recommended_packs
 import logging
 import re
 from pathlib import Path
@@ -49,55 +52,8 @@ ALL_CLI_TARGETS = ("claude", "codebuddy", "cursor", "workbuddy")
 # 模板变量白名单，只替换这些占位符
 _TEMPLATE_VARS = {"project_name", "repo_path", "tech_stack", "git_remote"}
 
-# traits → pack 名称映射
-_TRAIT_PACK_MAP: Dict[str, List[str]] = {
-    "engine:ue5":       ["ue5-dev", "ue5-prod-skills"],
-    "engine:ue4":       ["ue5-dev", "ue5-prod-skills"],
-    "engine:godot":     ["godot-dev"],
-    "engine:unity":     ["unity-dev"],
-    "platform:web":     ["web-dev"],
-    "framework:react":  ["web-dev", "typescript-quality"],
-    "framework:vue":    ["web-dev", "typescript-quality"],
-    "lang:typescript":  ["typescript-quality"],
-    "vcs:git":          ["git-workflow", "code-quality", "vibe-workflow"],
-    "category:game":    ["game-dev", "git-workflow", "vibe-workflow"],
-    "category:app":     ["git-workflow", "vibe-workflow", "ai-workflow"],
-    "category:ai":      ["ai-workflow"],
-    "category:content": ["content-creation"],
-}
-
-
 def list_packs() -> List[Dict[str, Any]]:
-    """返回所有可用 Pack 的元数据列表。"""
-    packs = []
-    if not _PACKS_DIR.exists():
-        return packs
-    for pack_dir in sorted(_PACKS_DIR.iterdir()):
-        meta_file = pack_dir / "pack.json"
-        if pack_dir.is_dir() and meta_file.exists():
-            try:
-                meta = json.loads(meta_file.read_text(encoding="utf-8"))
-                meta["_dir"] = str(pack_dir)
-                packs.append(meta)
-            except Exception as e:
-                logger.warning("读取 pack.json 失败 %s: %s", pack_dir, e)
-    return packs
-
-
-def get_recommended_packs(traits: List[str]) -> List[str]:
-    """根据 traits 返回推荐 pack 名称（去重、保序）。"""
-    traits = traits or []
-    is_video = "category:video" in traits or "pipeline:video" in traits
-    seen: set = set()
-    result: List[str] = []
-    for trait in traits:
-        for pack_name in _TRAIT_PACK_MAP.get(trait, []):
-            if is_video and pack_name == "web-dev":
-                continue
-            if pack_name not in seen:
-                seen.add(pack_name)
-                result.append(pack_name)
-    return result
+    return pack_catalog.list_packs(_PACKS_DIR)
 
 
 def score_pack(pack_meta: Dict, project_traits: List[str]) -> Dict:
@@ -161,10 +117,9 @@ def _merge_json(dst: Path, new_data: Dict) -> None:
     """深度 merge JSON：只往里加新 key，已有 key 保留原值。"""
     existing: Dict = {}
     if dst.exists():
-        try:
-            existing = json.loads(dst.read_text(encoding="utf-8"))
-        except Exception:
-            existing = {}
+        existing = json.loads(dst.read_text(encoding="utf-8"))
+    if not isinstance(existing, dict) or not isinstance(new_data, dict):
+        raise ValueError("合并设置需要 JSON 对象")
 
     def _deep_merge(base: dict, extra: dict) -> dict:
         for k, v in extra.items():
@@ -177,6 +132,72 @@ def _merge_json(dst: Path, new_data: Dict) -> None:
     merged = _deep_merge(existing, new_data)
     dst.parent.mkdir(parents=True, exist_ok=True)
     dst.write_text(json.dumps(merged, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+@dataclass
+class _PackFiles:
+    name: str
+    description: str
+    scope: str
+    context: dict
+    copied: list[str] = field(default_factory=list)
+    errors: list[str] = field(default_factory=list)
+
+    def install(self, source, root, target, shared=False):
+        try:
+            root.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            self.errors.append(f".{target}/: 创建目录失败 ({exc})")
+            return False
+        before = len(self.copied)
+        for src in sorted(source.rglob("*")):
+            if src.is_dir():
+                continue
+            rel = src.relative_to(source)
+            try:
+                content = src.read_text(encoding="utf-8")
+                if self.scope == "project":
+                    content = _render_template(content, self.context)
+                self.copied.append(self.write(rel, content, root, target, shared))
+            except (OSError, ValueError) as exc:
+                self.errors.append(f".{target}/{rel}: 安装失败 ({exc})")
+        return len(self.copied) > before
+
+    def write(self, rel, content, root, target, shared):
+        prefix = ("~/" if self.scope == "user" else "") + f".{target}/"
+        if shared and rel.parts == ("rules.md",):
+            if target == "claude":
+                _append_to_main_md(root / "CLAUDE.md", self.name, content)
+                return prefix + "CLAUDE.md [追加]"
+            if not content.startswith("---"):
+                content = (f"---\nname: {self.name}\ndescription: {self.description}\n"
+                           f"type: always\n---\n\n" + content)
+            dst = root / "rules" / f"{self.name}.md"
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            dst.write_text(content, encoding="utf-8")
+            return prefix + f"rules/{self.name}.md"
+
+        section = {"mcps": "mcpServers", "hooks": "hooks"}.get(rel.parts[0])
+        shared_json = shared and section and len(rel.parts) >= 2 and rel.suffix == ".json"
+        if shared_json and target == "claude":
+            _merge_json(root / "settings.json", {section: json.loads(content)})
+            label = f"mcpServers.{rel.stem}" if section == "mcpServers" else section
+            return prefix + f"settings.json [merge {label}]"
+
+        if self.scope == "project" and not shared_json:
+            root = root / "packs" / self.name
+            prefix += f"packs/{self.name}/"
+        dst = root / rel
+        display = prefix + str(rel)
+        if not shared_json and rel.name in ("CLAUDE.md", "CODEBUDDY.md"):
+            _append_to_main_md(dst, self.name, content)
+            return display + " [追加]"
+        if not shared_json and rel.name in ("settings.json", "mcp.json"):
+            _merge_json(dst, json.loads(content))
+            return display + " [merge]"
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        dst.write_text(content, encoding="utf-8")
+        return display
 
 
 def install_pack(
@@ -232,8 +253,10 @@ def install_pack(
 
     try:
         meta = json.loads(meta_file.read_text(encoding="utf-8"))
-    except Exception as e:
+    except (OSError, ValueError) as e:
         return {"success": False, "errors": [f"pack.json 解析失败: {e}"]}
+    if not isinstance(meta, dict):
+        return {"success": False, "errors": ["pack.json 应为 JSON 对象"]}
 
     declared_targets = meta.get("targets", list(ALL_CLI_TARGETS))
     # 用户级安装的目的是「一次装好、任意 CLI 后端都能用」，因此强制覆盖全部 4 个 CLI，
@@ -245,123 +268,7 @@ def install_pack(
 
     installed_targets: List[str] = []
     skipped: List[str] = []
-    errors: List[str] = []
-    copied_files: List[str] = []  # 记录实际操作的文件，供日志展示
-
-    def _install_files(src_dir: Path, dst_root: Path, target: str, is_shared: bool = False) -> None:
-        """将 src_dir 下的文件安装到 dst_root，处理 copy/追加/merge 三种操作。
-
-        shared/ 分发规则：
-          rules.md       → claude: 追加到 CLAUDE.md；codebuddy: rules/{pack}.md（自动补 frontmatter）
-          rules/*.md     → claude: .claude/rules/；codebuddy: .codebuddy/rules/（直接 copy）
-          commands/      → 两端直接 copy
-          skills/        → 两端直接 copy
-          agents/        → 两端直接 copy
-          scripts/       → 两端直接 copy
-          mcps/*.json    → claude: merge 到 settings.json；codebuddy: .codebuddy/mcps/ 直接 copy
-          hooks/*.json   → claude: merge 到 settings.json hooks 节；codebuddy: .codebuddy/hooks/ 直接 copy
-        """
-        try:
-            dst_root.mkdir(parents=True, exist_ok=True)
-        except Exception as e:
-            errors.append(f".{target}/: 创建目录失败 ({e})")
-            return
-        for src_file in sorted(src_dir.rglob("*")):
-            if src_file.is_dir():
-                continue
-            try:
-                content = src_file.read_text(encoding="utf-8")
-            except Exception as e:
-                errors.append(f"{src_file.name}: 读取失败 ({e})")
-                continue
-
-            # 模板变量（{{project_name}} 等）是项目上下文；用户级安装没有项目，
-            # 不做替换以免把占位符静默抹成空串，保留原文更可追溯。
-            if scope == "project":
-                content = _render_template(content, ctx)
-            rel = src_file.relative_to(src_dir)
-            parts = rel.parts  # e.g. ('mcps', 'ue-mcp.json') or ('rules.md',)
-
-            # ── shared/rules.md（单文件规则） ──────────────────────────
-            _prefix = "~/" if scope == "user" else ""
-            if is_shared and src_file.name == "rules.md" and len(parts) == 1:
-                if target == "claude":
-                    dst = dst_root / "CLAUDE.md"
-                    _append_to_main_md(dst, pack_name, content)
-                    copied_files.append(f"{_prefix}.claude/CLAUDE.md [追加]")
-                else:
-                    dst = dst_root / "rules" / f"{pack_name}.md"
-                    dst.parent.mkdir(parents=True, exist_ok=True)
-                    if not content.startswith("---"):
-                        content = (
-                            f"---\nname: {pack_name}\n"
-                            f"description: {meta.get('description', pack_name)}\n"
-                            f"type: always\n---\n\n"
-                        ) + content
-                    dst.write_text(content, encoding="utf-8")
-                    copied_files.append(f"{_prefix}.{target}/rules/{pack_name}.md")
-                continue
-
-            # ── shared/mcps/*.json ─────────────────────────────────────
-            if is_shared and len(parts) >= 2 and parts[0] == "mcps" and src_file.suffix == ".json":
-                if target == "claude":
-                    # Claude Code 通过 settings.json 的 mcpServers 注册 MCP
-                    settings_dst = dst_root / "settings.json"
-                    try:
-                        mcp_data = json.loads(content)
-                        _merge_json(settings_dst, {"mcpServers": mcp_data})
-                        copied_files.append(f"{_prefix}.claude/settings.json [merge mcpServers.{src_file.stem}]")
-                    except Exception as e:
-                        errors.append(f"mcps/{src_file.name}: JSON 解析失败 ({e})")
-                else:
-                    dst = dst_root / rel
-                    dst.parent.mkdir(parents=True, exist_ok=True)
-                    dst.write_text(content, encoding="utf-8")
-                    copied_files.append(f"{_prefix}.{target}/{rel}")
-                continue
-
-            # ── shared/hooks/*.json ────────────────────────────────────
-            if is_shared and len(parts) >= 2 and parts[0] == "hooks" and src_file.suffix == ".json":
-                if target == "claude":
-                    # Claude Code hooks 在 settings.json 的 hooks 节
-                    settings_dst = dst_root / "settings.json"
-                    try:
-                        hook_data = json.loads(content)
-                        _merge_json(settings_dst, {"hooks": hook_data})
-                        copied_files.append(f"{_prefix}.claude/settings.json [merge hooks]")
-                    except Exception as e:
-                        errors.append(f"hooks/{src_file.name}: JSON 解析失败 ({e})")
-                else:
-                    dst = dst_root / rel
-                    dst.parent.mkdir(parents=True, exist_ok=True)
-                    dst.write_text(content, encoding="utf-8")
-                    copied_files.append(f"{_prefix}.{target}/{rel}")
-                continue
-
-            # ── 其余文件（commands / skills / agents / scripts / rules/子目录）
-            # project：装到 .{target}/packs/{pack_name}/ 子目录，与用户自己的文件分开
-            # user   ：装到 .{target}/ 顶层原生目录（skills/、commands/ ...），
-            #          这样 CodeBuddy / Claude / Cursor / WorkBuddy 才会原生自扫到
-            if scope == "user":
-                dst = dst_root / rel
-                display = f"~/.{target}/{rel}"
-            else:
-                dst = dst_root / "packs" / pack_name / rel
-                display = f".{target}/packs/{pack_name}/{rel}"
-
-            if src_file.name in ("CLAUDE.md", "CODEBUDDY.md"):
-                _append_to_main_md(dst, pack_name, content)
-                copied_files.append(f"{display} [追加]")
-            elif src_file.name in ("settings.json", "mcp.json"):
-                _merge_json(dst, json.loads(content))
-                copied_files.append(f"{display} [merge]")
-            else:
-                try:
-                    dst.parent.mkdir(parents=True, exist_ok=True)
-                    dst.write_text(content, encoding="utf-8")
-                    copied_files.append(display)
-                except Exception as e:
-                    errors.append(f"{display}: 写入失败 ({e})")
+    files = _PackFiles(pack_name, meta.get("description", pack_name), scope, ctx)
 
     base_root = Path(install_root)
 
@@ -370,8 +277,7 @@ def install_pack(
     if shared_dir.exists():
         for target in targets:
             dst_root = base_root / f".{target}"
-            _install_files(shared_dir, dst_root, target, is_shared=True)
-            if target not in installed_targets:
+            if files.install(shared_dir, dst_root, target, shared=True) and target not in installed_targets:
                 installed_targets.append(target)
 
     # 2. 安装 CLI 特有目录（claude/ codebuddy/ cursor/ workbuddy/）
@@ -382,13 +288,12 @@ def install_pack(
                 skipped.append(f"{target}: Pack 未提供该 CLI 的配置")
             continue
         dst_root = base_root / f".{target}"
-        _install_files(src_dir, dst_root, target)
-        if target not in installed_targets:
+        if files.install(src_dir, dst_root, target) and target not in installed_targets:
             installed_targets.append(target)
 
     success = len(installed_targets) > 0
-    if errors:
-        logger.warning("pack install %s partial errors: %s", pack_name, errors)
+    if files.errors:
+        logger.warning("pack install %s partial errors: %s", pack_name, files.errors)
     if success:
         logger.info("pack '%s' -> %s  scope=%s targets=%s", pack_name, install_root, scope, installed_targets)
 
@@ -398,9 +303,9 @@ def install_pack(
         "scope": scope,
         "install_root": install_root,
         "installed_targets": installed_targets,
-        "copied_files": copied_files,
+        "copied_files": files.copied,
         "skipped": skipped,
-        "errors": errors,
+        "errors": files.errors,
     }
 
 
@@ -412,3 +317,25 @@ def install_packs(
 ) -> List[Dict[str, Any]]:
     """批量安装多个 Pack，返回每个 Pack 的安装结果列表。"""
     return [install_pack(name, project_path, project_ctx, scope) for name in pack_names]
+
+
+class PackManager:
+    """为 API 提供固定的操作面；每次使用宿主当前的目录和安装实现。"""
+    @property
+    def root(self):
+        return _PACKS_DIR
+
+    def list(self):
+        return list_packs()
+
+    def score(self, meta, traits):
+        return score_pack(meta, traits)
+
+    def valid_name(self, name):
+        return is_valid_pack_name(name)
+
+    def install(self, name, project_path, project_ctx, scope="project"):
+        return install_pack(name, project_path, project_ctx, scope=scope)
+
+
+manager = PackManager()

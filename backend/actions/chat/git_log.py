@@ -1,6 +1,7 @@
 """
 GitLogAction — 查看当前分支最近的提交记录
 """
+import git_manager
 import logging
 from typing import Any, Dict
 
@@ -38,7 +39,6 @@ class GitLogAction(ActionBase):
         }
 
     async def run(self, context: Dict[str, Any]) -> ActionResult:
-        from git_manager import git_manager
 
         project_id = context.get("project_id")
         if not project_id:
@@ -51,7 +51,7 @@ class GitLogAction(ActionBase):
         limit = min(int(context.get("limit") or 10), 20)
 
         try:
-            logs = await git_manager.get_log(project_id, limit)
+            logs = await git_manager.git_manager.get_log(project_id, limit)
         except Exception as e:
             logger.error("git_log 失败: %s", e)
             return ActionResult(

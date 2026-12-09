@@ -14,6 +14,7 @@
 - 状态都放在 `orch` 上，这个模块自己不存状态。
 - 函数内的延迟导入保持原样，测试的打桩打在这些源模块上。
 """
+from repositories import ticket_logs as ticket_logs_repo
 import json
 from typing import Optional
 
@@ -28,12 +29,7 @@ async def last_reset_at(orch, db, ticket_id: str) -> Optional[str]:
     防无限续命不靠「限制清零次数」，而靠解除后重新累计的止损闸门：
     连续 3 次同因失败 / 5 次 reject 会再次熔断，自动循环最多烧 3 次 LLM 即停。
     """
-    row = await db.fetch_one(
-        """SELECT created_at FROM ticket_logs
-               WHERE ticket_id = ? AND action IN ('unblock', 'reject_reset')
-               ORDER BY created_at DESC LIMIT 1""",
-        (ticket_id,),
-    )
+    row = await ticket_logs_repo.latest_retry_reset(db, ticket_id)
     return (row or {}).get("created_at")
 
 
@@ -50,17 +46,7 @@ async def reject_count_since_reset(
     """
     since = await orch._last_reset_at(ticket_id)
 
-    sql = "SELECT COUNT(*) AS c FROM ticket_logs WHERE ticket_id = ? AND action = 'reject'"
-    params: list = [ticket_id]
-    if to_status:
-        sql += " AND to_status = ?"
-        params.append(to_status)
-    if since:
-        sql += " AND created_at > ?"
-        params.append(since)
-
-    row = await db.fetch_one(sql, tuple(params))
-    return (row or {}).get("c", 0) or 0
+    return await ticket_logs_repo.count_rejections(db, ticket_id, to_status, since)
 
 
 def failure_fingerprint(detail: str) -> str:
@@ -94,14 +80,7 @@ async def consecutive_same_failure(orch, db, ticket_id: str) -> tuple:
     解除后若又连续出现同一原因失败，重新累计到 3 次即再次熔断（防烧 token）。
     """
     since = await orch._last_reset_at(ticket_id)
-    sql = """SELECT detail, to_status FROM ticket_logs
-                 WHERE ticket_id = ? AND action = 'reject'"""
-    params: list = [ticket_id]
-    if since:
-        sql += " AND created_at > ?"
-        params.append(since)
-    sql += " ORDER BY created_at DESC LIMIT 20"
-    rows = await db.fetch_all(sql, tuple(params))
+    rows = await ticket_logs_repo.recent_rejections(db, ticket_id, since)
     count, fingerprint = 0, ""
     for row in rows:
         # 验收打回与 development_failed 交替出现，若计入会把连续链切断
@@ -128,11 +107,4 @@ async def acceptance_retry_count(orch, db, ticket_id: str) -> int:
     MAX_RETRIES / 同因熔断 / Failure Library，也不触发返工链。
     """
     since = await orch._last_reset_at(ticket_id)
-    sql = ("SELECT COUNT(*) AS c FROM ticket_logs "
-           "WHERE ticket_id = ? AND action = 'acceptance_retry'")
-    params: list = [ticket_id]
-    if since:
-        sql += " AND created_at > ?"
-        params.append(since)
-    row = await db.fetch_one(sql, tuple(params))
-    return (row or {}).get("c", 0) or 0
+    return await ticket_logs_repo.count_acceptance_retries(db, ticket_id, since)

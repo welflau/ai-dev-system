@@ -13,6 +13,7 @@ TK-20261110-48b6af 实测 344 次 LLM 调用 / 25 reject。
 """
 from __future__ import annotations
 
+import database
 import json
 import logging
 from typing import Any, Dict
@@ -65,8 +66,7 @@ async def is_scaffold_ticket(context: Dict[str, Any]) -> bool:
     # C. 拆单 DAG 根节点：sort_order==0、无前置依赖、且被同需求其它工单依赖。
     #    这三条组合才能区分「脚手架首单」与「独立 bug 单 / 老项目无依赖单」。
     try:
-        from database import db
-        row = await db.fetch_one(
+        row = await database.db.fetch_one(
             "SELECT type, sort_order, dependencies FROM tickets WHERE id = ?",
             (ticket_id,),
         )
@@ -78,7 +78,7 @@ async def is_scaffold_ticket(context: Dict[str, Any]) -> bool:
             return False
         if _as_list(row.get("dependencies")):
             return False
-        siblings = await db.fetch_all(
+        siblings = await database.db.fetch_all(
             "SELECT dependencies FROM tickets WHERE requirement_id = ? AND id != ?",
             (requirement_id, ticket_id),
         )

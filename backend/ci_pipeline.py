@@ -2,19 +2,23 @@
 AI 自动开发系统 - CI/CD Pipeline 引擎
 项目级构建、测试、合并、部署自动化
 """
+from time_utils import elapsed_seconds
+from app_runtime.background_commands import run_background
+from runtime_facade import agents_deploy, new_merge_conflict_action
 import asyncio
 import json
 import logging
 import subprocess
-from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from database import db
+from repositories import ci_builds
 from models import CIBuildStatus, CIBuildType
 from utils import generate_id, now_iso
 from events import event_manager
 from git_manager import git_manager
+from git_policy import policy_for, project_policy
 from checkpoint import push_checkpoint_context, pop_checkpoint_context
 
 logger = logging.getLogger("ci_pipeline")
@@ -52,9 +56,11 @@ class CIPipelineRunner:
     async def _scheduler_tick(self):
         """单次调度检查"""
         projects = await db.fetch_all(
-            "SELECT id FROM projects WHERE status = 'active' AND (mode IS NULL OR mode != 'manual')"
+            "SELECT id, mode, git_workflow, git_auto_push FROM projects WHERE status = 'active'"
         )
         for project in projects:
+            if not policy_for(project).managed:
+                continue
             project_id = project["id"]
             # 这是**项目级**后台轮询，压根没有工单 —— 所以 ticket_id 留空是对的，
             # 硬塞一个会是伪造归属。但 project_id 我们是知道的：不设的话
@@ -121,14 +127,13 @@ class CIPipelineRunner:
 
         if last_build:
             try:
-                last_time = datetime.fromisoformat(last_build["created_at"].replace("Z", "+00:00"))
-                if datetime.now(last_time.tzinfo) - last_time < timedelta(seconds=MASTER_BUILD_INTERVAL):
+                if elapsed_seconds(last_build["created_at"]) < MASTER_BUILD_INTERVAL:
                     return  # 未到构建间隔
-            except Exception:
-                pass
+            except (ValueError, TypeError, OverflowError):
+                logger.debug("忽略无效的历史构建时间", exc_info=True)
 
         # 检查 main 是否有内容（是否有过 develop→main 合并）
-        head = await self._get_branch_head(project_id, "main")
+        head = await self._get_branch_head(project_id, await git_manager.get_primary_branch(project_id))
         if not head:
             return
 
@@ -148,12 +153,10 @@ class CIPipelineRunner:
 
     async def trigger_build(self, project_id: str, build_type: str, trigger: str = "manual") -> Dict:
         """触发一次构建，返回 build 记录"""
-        # 手动挡项目不参与 CI（不自动创建分支、不自动构建）
-        proj = await db.fetch_one("SELECT mode FROM projects WHERE id = ?", (project_id,))
-        if proj and proj.get("mode") == "manual":
-            return {"error": "手动挡项目不启用 CI 流水线"}
-
-        if build_type in (CIBuildType.MASTER_BUILD.value, CIBuildType.DEPLOY.value):
+        policy = await project_policy(db, project_id)
+        if not policy.managed:
+            branch = (await git_manager.get_current_branch(project_id) if git_manager.repo_exists(project_id) else None) or "workspace"
+        elif build_type in (CIBuildType.MASTER_BUILD.value, CIBuildType.DEPLOY.value):
             branch = await git_manager.get_primary_branch(project_id)
         else:
             branch = "develop"
@@ -187,12 +190,13 @@ class CIPipelineRunner:
         lock = self._get_lock(project_id)
         async with lock:
             try:
-                await db.update("ci_builds", {
-                    "status": CIBuildStatus.RUNNING.value,
-                    "started_at": now_iso(),
-                }, "id = ?", (build_id,))
+                if not await ci_builds.claim(db, project_id, build_id):
+                    return
 
-                if build_type == CIBuildType.DEVELOP_BUILD.value:
+                policy = await project_policy(db, project_id)
+                if not policy.managed:
+                    await self._run_workspace_build(build_id, project_id, build_type)
+                elif build_type == CIBuildType.DEVELOP_BUILD.value:
                     await self._run_develop_build(build_id, project_id)
                 elif build_type == CIBuildType.MASTER_BUILD.value:
                     await self._run_master_build(build_id, project_id)
@@ -202,6 +206,28 @@ class CIPipelineRunner:
             except Exception as e:
                 logger.error("构建异常 %s: %s", build_id[:8], e, exc_info=True)
                 await self._fail_build(build_id, project_id, str(e))
+
+    async def _run_workspace_build(self, build_id, project_id, build_type):
+        """验证当前工作树（含未提交文件），不切分支或发布。"""
+        root = git_manager._repo_path(project_id)
+        if not root.is_dir():
+            return await self._fail_build(build_id, project_id, "项目工作目录不存在", [])
+        logs = []
+        for step, check in (("syntax", self._check_syntax), ("smoke", self._smoke_test), ("tests", self._run_tests)):
+            ok, msg = await check(str(root))
+            logs.append({"step": step, "msg": msg, "passed": ok})
+            if not ok:
+                return await self._fail_build(build_id, project_id, f"工作区检查失败：{step}", logs)
+        if build_type == CIBuildType.DEPLOY.value:
+            url = await agents_deploy().DeployAgent.deploy_env(project_id, "dev")
+            if not url:
+                return await self._fail_build(build_id, project_id, "工作区预览未启动", logs)
+            logs.append({"step":"preview", "msg":url, "passed":True})
+        if await ci_builds.update_running(db, project_id, build_id, {
+            "status":"success", "build_log":json.dumps(logs, ensure_ascii=False), "completed_at":now_iso(),
+        }):
+            await event_manager.publish_to_project(project_id, "ci_build_completed", {
+                "build_id":build_id, "build_type":build_type, "status":"success", "workspace":True})
 
     async def _run_develop_build(self, build_id: str, project_id: str):
         """Develop 构建: 语法检查 + 冒烟测试 → 通过则合入主分支（main 或 master）"""
@@ -216,9 +242,11 @@ class CIPipelineRunner:
             primary = await git_manager.get_primary_branch(project_id)
 
             # 切到 develop 分支
-            await git_manager.switch_branch(project_id, "develop")
+            if not await git_manager.switch_branch(project_id, "develop"):
+                return await self._fail_build(build_id, project_id, "无法切换到 develop，未执行构建或合并", logs)
             head = await self._get_branch_head(project_id, "develop")
-            await db.update("ci_builds", {"commit_hash": head}, "id = ?", (build_id,))
+            if not await ci_builds.update_running(db, project_id, build_id, {"commit_hash": head}):
+                return
             logs.append({"step": "checkout", "msg": f"切换到 develop 分支 (HEAD: {head})"})
 
             # 模拟构建: 语法检查
@@ -241,15 +269,21 @@ class CIPipelineRunner:
                                        "Develop 构建失败: 语法检查或冒烟测试未通过", logs)
                 return
 
+            if not await ci_builds.running(db, project_id, build_id):
+                return
+
             # 构建通过 → 合入主分支
             logs.append({"step": "merge", "msg": f"构建通过，开始合并 develop → {primary}"})
 
             # 确保主分支存在
             await git_manager.ensure_branch(project_id, primary)
 
+            if not await ci_builds.running(db, project_id, build_id):
+                return
             merge_result = await git_manager.merge_branch(
                 project_id, "develop", primary,
                 message=f"ci: develop → {primary} (build {build_id[:12]})",
+                push=(await project_policy(db, project_id)).push,
                 keep_conflict=True,  # 冲突时保留现场，下面尝试自动解决
             )
 
@@ -259,22 +293,23 @@ class CIPipelineRunner:
                     build_id, project_id, merge_result, logs,
                 )
         finally:
-            if orig_branch and orig_branch.startswith("feat/"):
+            if orig_branch and orig_branch != "HEAD":
                 try:
                     await git_manager.switch_branch(project_id, orig_branch)
                 except Exception:
-                    pass
+                    logger.warning("构建结束后还原分支失败：%s", orig_branch, exc_info=True)
 
         if merge_result["success"]:
             merge_commit = merge_result.get("commit", "")
             logs.append({"step": "merge", "msg": f"合并成功 (commit: {merge_commit})", "passed": True})
 
-            await db.update("ci_builds", {
+            if not await ci_builds.update_running(db, project_id, build_id, {
                 "status": CIBuildStatus.SUCCESS.value,
                 "merge_commit": merge_commit,
                 "build_log": json.dumps(logs, ensure_ascii=False),
                 "completed_at": now_iso(),
-            }, "id = ?", (build_id,))
+            }):
+                return
 
             await event_manager.publish_to_project(project_id, "ci_build_completed", {
                 "build_id": build_id,
@@ -295,8 +330,7 @@ class CIPipelineRunner:
 
             # 自动部署 test 环境
             try:
-                from agents.deploy import DeployAgent
-                url = await DeployAgent.deploy_env(project_id, "test", branch="develop")
+                url = await agents_deploy().DeployAgent.deploy_env(project_id, "test", branch="develop")
                 if url:
                     logger.info("Test 环境已自动部署: %s", url)
             except Exception as te:
@@ -315,8 +349,11 @@ class CIPipelineRunner:
 
         # 切到主分支
         ok = await git_manager.switch_branch(project_id, primary)
+        if not ok:
+            return await self._fail_build(build_id, project_id, f"无法切换到 {primary}，未部署", logs)
         head = await self._get_branch_head(project_id, primary)
-        await db.update("ci_builds", {"commit_hash": head}, "id = ?", (build_id,))
+        if not await ci_builds.update_running(db, project_id, build_id, {"commit_hash": head}):
+            return
         logs.append({"step": "checkout", "msg": f"切换到 {primary} 分支 (HEAD: {head})"})
 
         # 模拟集成测试
@@ -341,11 +378,12 @@ class CIPipelineRunner:
         # 构建通过
         logs.append({"step": "complete", "msg": f"{primary} 构建 + 测试全部通过", "passed": True})
 
-        await db.update("ci_builds", {
+        if not await ci_builds.update_running(db, project_id, build_id, {
             "status": CIBuildStatus.SUCCESS.value,
             "build_log": json.dumps(logs, ensure_ascii=False),
             "completed_at": now_iso(),
-        }, "id = ?", (build_id,))
+        }):
+            return
 
         await event_manager.publish_to_project(project_id, "ci_build_completed", {
             "build_id": build_id,
@@ -361,8 +399,7 @@ class CIPipelineRunner:
 
         # 自动部署 prod 环境
         try:
-            from agents.deploy import DeployAgent
-            url = await DeployAgent.deploy_env(project_id, "prod", branch="main")
+            url = await agents_deploy().DeployAgent.deploy_env(project_id, "prod", branch=primary)
             if url:
                 logger.info("Prod 环境已自动部署: %s", url)
         except Exception as pe:
@@ -377,7 +414,8 @@ class CIPipelineRunner:
 
         repo_path = str(git_manager._repo_path(project_id))
         head = await self._get_branch_head(project_id, primary)
-        await db.update("ci_builds", {"commit_hash": head}, "id = ?", (build_id,))
+        if not await ci_builds.update_running(db, project_id, build_id, {"commit_hash": head}):
+            return
 
         logs.append({"step": "prepare", "msg": f"准备部署 (commit: {head})"})
 
@@ -407,12 +445,11 @@ class CIPipelineRunner:
             ),
         }
 
-        written = await git_manager.write_files(project_id, deploy_files)
-        commit_hash = await git_manager.commit(
-            project_id,
-            f"ci: deploy config generated (build {build_id[:12]})",
-            author="CI Pipeline",
-        )
+        if not await ci_builds.running(db, project_id, build_id):
+            return
+        delivery = await git_manager.deliver(project_id, deploy_files, f"ci: deploy config generated (build {build_id[:12]})",
+                                             policy=policy_for({"git_workflow":"local"}), author="CI Pipeline")
+        commit_hash = delivery["commit_hash"]
         logs.append({"step": "deploy_config", "msg": f"部署配置已生成 ({len(deploy_files)} 文件)", "passed": True})
 
         # 模拟部署过程
@@ -425,12 +462,13 @@ class CIPipelineRunner:
         logs.append({"step": "health_check", "msg": "健康检查通过 (HTTP 200)", "passed": True})
 
         # 部署成功
-        await db.update("ci_builds", {
+        if not await ci_builds.update_running(db, project_id, build_id, {
             "status": CIBuildStatus.SUCCESS.value,
             "merge_commit": commit_hash,
             "build_log": json.dumps(logs, ensure_ascii=False),
             "completed_at": now_iso(),
-        }, "id = ?", (build_id,))
+        }):
+            return
 
         await event_manager.publish_to_project(project_id, "ci_build_completed", {
             "build_id": build_id,
@@ -523,7 +561,6 @@ class CIPipelineRunner:
 
         # ---- 代码类：读文件内容 → 调 LLM Action ----
         if code_files:
-            from actions.resolve_merge_conflict import ResolveMergeConflictAction
 
             file_entries = []
             for f in code_files:
@@ -541,7 +578,7 @@ class CIPipelineRunner:
                     "theirs_label": "develop (source)",
                 })
 
-            action = ResolveMergeConflictAction()
+            action = new_merge_conflict_action()
             result = await action.run({"files": file_entries})
             data = result.data or {}
             resolved = data.get("resolved") or {}
@@ -575,7 +612,7 @@ class CIPipelineRunner:
             f"(build {build_id[:12]}, auto-resolved: "
             f"{len(report_files)} reports + {len(code_files)} code files)"
         )
-        finalize = await git_manager.finalize_merge(project_id, message=commit_msg)
+        finalize = await git_manager.finalize_merge(project_id, message=commit_msg, push=(await project_policy(db, project_id)).push)
         if not finalize.get("success"):
             await git_manager.abort_merge(project_id)
             return merge_result
@@ -593,12 +630,13 @@ class CIPipelineRunner:
         build = await db.fetch_one("SELECT build_type FROM ci_builds WHERE id = ?", (build_id,))
         build_type = build["build_type"] if build else "unknown"
 
-        await db.update("ci_builds", {
+        if not await ci_builds.update_running(db, project_id, build_id, {
             "status": CIBuildStatus.FAILED.value,
             "error_message": error,
             "build_log": json.dumps(logs or [], ensure_ascii=False),
             "completed_at": now_iso(),
-        }, "id = ?", (build_id,))
+        }):
+            return
 
         await event_manager.publish_to_project(project_id, "ci_build_failed", {
             "build_id": build_id,
@@ -626,7 +664,7 @@ class CIPipelineRunner:
         py_ok = 0
         for f in py_files[:20]:  # 限制数量
             try:
-                result = subprocess.run(
+                result = run_background(
                     ["python", "-c", f"import py_compile; py_compile.compile(r'{f}', doraise=True)"],
                     capture_output=True, text=True, timeout=10,
                 )
@@ -634,7 +672,7 @@ class CIPipelineRunner:
                     py_ok += 1
                 else:
                     errors.append(f"Python 语法错误: {f.name}")
-            except Exception:
+            except (OSError, subprocess.SubprocessError, UnicodeError):
                 pass
 
         # JS 文件语法检查
@@ -642,7 +680,7 @@ class CIPipelineRunner:
         js_ok = 0
         for f in js_files[:20]:
             try:
-                result = subprocess.run(
+                result = run_background(
                     ["node", "--check", str(f)],
                     capture_output=True, text=True, timeout=10,
                 )
@@ -650,7 +688,7 @@ class CIPipelineRunner:
                     js_ok += 1
                 else:
                     errors.append(f"JS 语法错误: {f.name}")
-            except Exception:
+            except (OSError, subprocess.SubprocessError, UnicodeError):
                 pass
 
         total = len(py_files[:20]) + len(js_files[:20])
@@ -694,7 +732,7 @@ class CIPipelineRunner:
             return True, "无测试文件，跳过"
 
         try:
-            result = subprocess.run(
+            result = run_background(
                 ["python", "-m", "pytest", "tests/", "-v", "--tb=short", "--timeout=30"],
                 cwd=repo_path,
                 capture_output=True, text=True,
@@ -778,25 +816,16 @@ class CIPipelineRunner:
             if result.get("build_log"):
                 try:
                     result["build_log"] = json.loads(result["build_log"])
-                except Exception:
+                except (TypeError, ValueError):
                     pass
             return result
         return None
 
-    async def cancel_build(self, build_id: str) -> bool:
-        """取消构建"""
-        build = await db.fetch_one(
-            "SELECT status, project_id FROM ci_builds WHERE id = ?", (build_id,)
-        )
-        if not build or build["status"] not in ("pending", "running"):
+    async def cancel_build(self, project_id: str, build_id: str) -> bool:
+        """只有所属项目能取消仍在排队或运行的构建。"""
+        if not await ci_builds.cancel(db, project_id, build_id):
             return False
-
-        await db.update("ci_builds", {
-            "status": CIBuildStatus.CANCELLED.value,
-            "completed_at": now_iso(),
-        }, "id = ?", (build_id,))
-
-        await event_manager.publish_to_project(build["project_id"], "ci_build_completed", {
+        await event_manager.publish_to_project(project_id, "ci_build_completed", {
             "build_id": build_id,
             "status": "cancelled",
         })

@@ -4,10 +4,13 @@ BUG 流程：open → in_dev → in_test → fixed
 跳过 PM / 架构设计，直接 DevAgent → TestAgent
 """
 import logging
+import asyncio
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
-from typing import Optional, List
+from typing import Optional
 
+from repositories import projects as project_repo
+from repositories import bugs as bug_repo
 from database import db
 from utils import generate_id, now_iso
 from events import event_manager
@@ -62,16 +65,7 @@ class BugUpdate(BaseModel):
 async def list_bugs(project_id: str, status: Optional[str] = None):
     """获取项目 BUG 列表"""
     await _check_project_exists(project_id)
-    if status:
-        bugs = await db.fetch_all(
-            "SELECT * FROM bugs WHERE project_id = ? AND status = ? ORDER BY created_at DESC",
-            (project_id, status),
-        )
-    else:
-        bugs = await db.fetch_all(
-            "SELECT * FROM bugs WHERE project_id = ? ORDER BY created_at DESC",
-            (project_id,),
-        )
+    bugs = await bug_repo.for_project(db, project_id, status)
     return {"bugs": bugs, "total": len(bugs)}
 
 
@@ -84,7 +78,7 @@ async def create_bug(project_id: str, req: BugCreate):
 
     bug_id = generate_id("bug")
     now = now_iso()
-    await db.insert("bugs", {
+    bug = await bug_repo.create(db, {
         "id": bug_id,
         "project_id": project_id,
         "requirement_id": req.requirement_id,
@@ -98,8 +92,9 @@ async def create_bug(project_id: str, req: BugCreate):
         "updated_at": now,
         "fixed_at": None,
     })
-    bug = await db.fetch_one("SELECT * FROM bugs WHERE id = ?", (bug_id,))
-    await event_manager.emit("bug_created", {"project_id": project_id, "bug": bug})
+    if bug is None:
+        raise HTTPException(404, "需求不存在")
+    await event_manager.publish_to_project(project_id, "bug_created", {"project_id": project_id, "bug": bug})
     logger.info("BUG 已创建: %s [%s]", req.title, bug_id)
     return bug
 
@@ -114,7 +109,7 @@ async def get_bug(project_id: str, bug_id: str):
 @router.patch("/{bug_id}")
 async def update_bug(project_id: str, bug_id: str, req: BugUpdate):
     """更新 BUG 信息"""
-    bug = await _get_bug_or_404(project_id, bug_id)
+    await _get_bug_or_404(project_id, bug_id)
 
     update_data = {"updated_at": now_iso()}
     if req.title is not None:
@@ -136,17 +131,18 @@ async def update_bug(project_id: str, bug_id: str, req: BugUpdate):
     if req.fix_notes is not None:
         update_data["fix_notes"] = req.fix_notes
 
-    await db.update("bugs", update_data, "id = ?", (bug_id,))
-    bug = await db.fetch_one("SELECT * FROM bugs WHERE id = ?", (bug_id,))
-    await event_manager.emit("bug_updated", {"project_id": project_id, "bug": bug})
+    bug = await bug_repo.update(db, project_id, bug_id, update_data)
+    if not bug:
+        raise HTTPException(404, "BUG 不存在")
+    await event_manager.publish_to_project(project_id, "bug_updated", {"project_id": project_id, "bug": bug})
     return bug
 
 
 @router.delete("/{bug_id}")
 async def delete_bug(project_id: str, bug_id: str):
     """删除 BUG"""
-    await _get_bug_or_404(project_id, bug_id)
-    await db.delete("bugs", "id = ?", (bug_id,))
+    if not await bug_repo.delete(db, project_id, bug_id):
+        raise HTTPException(404, "BUG 不存在")
     return {"status": "ok", "message": "BUG 已删除"}
 
 
@@ -158,17 +154,14 @@ async def start_bug_fix(project_id: str, bug_id: str):
         raise HTTPException(400, f"BUG 当前状态为 {bug['status']}，只有 open 状态才能触发修复")
 
     # 更新状态为 in_dev
-    await db.update("bugs", {
-        "status": "in_dev",
-        "updated_at": now_iso(),
-    }, "id = ?", (bug_id,))
+    if not await bug_repo.claim_open(db, project_id, bug_id):
+        raise HTTPException(409, "BUG 状态已变化，请刷新后重试")
 
     # 异步触发 orchestrator
-    import asyncio
     from orchestrator import orchestrator
     asyncio.create_task(orchestrator.run_bug_fix(project_id, bug_id))
 
-    bug = await db.fetch_one("SELECT * FROM bugs WHERE id = ?", (bug_id,))
+    bug = await bug_repo.get(db, project_id, bug_id)
     logger.info("BUG 修复工作流已触发: %s", bug_id)
     return {"status": "ok", "message": "修复工作流已启动", "bug": bug}
 
@@ -176,17 +169,14 @@ async def start_bug_fix(project_id: str, bug_id: str):
 # ==================== 内部工具 ====================
 
 async def _check_project_exists(project_id: str):
-    project = await db.fetch_one("SELECT id FROM projects WHERE id = ?", (project_id,))
+    project = await project_repo.get_identity(db, project_id)
     if not project:
         raise HTTPException(404, "项目不存在")
     return project
 
 
 async def _get_bug_or_404(project_id: str, bug_id: str) -> dict:
-    bug = await db.fetch_one(
-        "SELECT * FROM bugs WHERE id = ? AND project_id = ?",
-        (bug_id, project_id),
-    )
+    bug = await bug_repo.get(db, project_id, bug_id)
     if not bug:
         raise HTTPException(404, "BUG 不存在")
     return bug

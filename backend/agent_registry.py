@@ -2,9 +2,11 @@
 Agent 注册中心 — 自动发现和注册 Agent
 支持：装饰器注册 + 自动扫描 agents/custom/ 目录
 """
+import sys
 import importlib
 import logging
 from pathlib import Path
+from llm.calls import ModelClient, bind_model
 from typing import Dict, Type, Optional
 
 logger = logging.getLogger("agent_registry")
@@ -54,7 +56,7 @@ def discover_agents():
     return _REGISTRY
 
 
-def instantiate_agents() -> Dict[str, object]:
+def instantiate_agents(*, llm_client: ModelClient | None = None) -> Dict[str, object]:
     """实例化所有注册的 Agent，返回 {name: instance}"""
     if not _REGISTRY:
         discover_agents()
@@ -62,7 +64,7 @@ def instantiate_agents() -> Dict[str, object]:
     agents = {}
     for name, cls in _REGISTRY.items():
         try:
-            agents[name] = cls()
+            agents[name] = bind_model(cls(), llm_client)
         except Exception as e:
             logger.error("Agent 实例化失败: %s → %s", name, e)
     return agents
@@ -106,7 +108,6 @@ def _register_builtin_agents():
 
 def _scan_custom_agents(custom_dir: Path):
     """扫描 agents/custom/ 目录，自动加载自定义 Agent"""
-    import sys
 
     for py_file in custom_dir.glob("*.py"):
         if py_file.name.startswith("_"):

@@ -3,12 +3,15 @@ Agent 健康检测 API — 供聊天框 /test 命令使用
 
 每个 Agent 运行一个最小化测试用例，10 秒超时，返回 pass/fail/timeout/error
 """
+import config
+from runtime_facade import registered_agents
 import asyncio
 import logging
 import time
 from typing import Any, Dict
 
 from fastapi import APIRouter, HTTPException
+from repositories import projects as project_repo
 from database import db
 
 logger = logging.getLogger("api.agent_test")
@@ -31,21 +34,19 @@ async def _run_with_timeout(coro, timeout: float = 10.0):
 
 # ==================== 各 Agent 测试函数 ====================
 
+def _new_probe_agent(name):
+    factory = registered_agents().get(name)
+    if factory is None:
+        raise RuntimeError(f"{name} 未注册")
+    return factory()
+
+
 async def _test_chat_assistant(project_id: str) -> Dict:
     """ChatAssistant：发一条简短消息，检查能否返回回复"""
-    from agents.chat_assistant import ChatAssistantAgent
-    import agent_registry as _ar
-    registry = _ar.get_registry() or {}
-    if not registry:
-        _ar.discover_agents()
-        registry = _ar.get_registry()
-    agent_cls = registry.get("ChatAssistant")
-    if not agent_cls:
-        raise RuntimeError("ChatAssistant 未注册")
-    project = await db.fetch_one("SELECT * FROM projects WHERE id=?", (project_id,))
+    project = await project_repo.get_project(db, project_id)
     if not project:
         raise RuntimeError("项目不存在")
-    agent = agent_cls()
+    agent = _new_probe_agent("ChatAssistant")
     result = await agent.chat(
         user_message="你好，简单回复一个字",
         images=None, history=[], project=project, project_context="",
@@ -57,8 +58,7 @@ async def _test_chat_assistant(project_id: str) -> Dict:
 
 async def _test_product_agent(project_id: str) -> Dict:
     """ProductAgent：分析一个最简需求"""
-    from agents.product import ProductAgent
-    agent = ProductAgent()
+    agent = _new_probe_agent("ProductAgent")
     context = {
         "project_id": project_id,
         "requirement_id": "TEST-REQ",
@@ -69,15 +69,15 @@ async def _test_product_agent(project_id: str) -> Dict:
         "existing_code": "",
         "traits": [],
     }
-    result = await agent.execute("develop", context)
+    result = await agent.execute("analyze_and_decompose", context)
     assert result.get("status") != "error", result.get("message", "未知错误")
-    return {"status": result.get("status", "?"), "files": len(result.get("files", {}))}
+    return {"status": result.get("status", "?"), "files": len(result.get("files", {})),
+            "tickets": len(result.get("tickets") or [])}
 
 
 async def _test_architect_agent(project_id: str) -> Dict:
     """ArchitectAgent：对简单需求做架构设计"""
-    from agents.architect import ArchitectAgent
-    agent = ArchitectAgent()
+    agent = _new_probe_agent("ArchitectAgent")
     context = {
         "project_id": project_id,
         "requirement_id": "TEST-REQ",
@@ -94,8 +94,7 @@ async def _test_architect_agent(project_id: str) -> Dict:
 
 async def _test_dev_agent(project_id: str) -> Dict:
     """DevAgent：生成一个最简单的文件"""
-    from agents.dev import DevAgent
-    agent = DevAgent()
+    agent = _new_probe_agent("DevAgent")
     context = {
         "project_id": project_id,
         "requirement_id": "TEST-REQ",
@@ -114,8 +113,7 @@ async def _test_dev_agent(project_id: str) -> Dict:
 
 async def _test_review_agent(project_id: str) -> Dict:
     """ReviewAgent：审查一行代码"""
-    from agents.review import ReviewAgent
-    agent = ReviewAgent()
+    agent = _new_probe_agent("ReviewAgent")
     context = {
         "project_id": project_id,
         "requirement_id": "TEST-REQ",
@@ -126,13 +124,12 @@ async def _test_review_agent(project_id: str) -> Dict:
     }
     result = await agent.execute("code_review", context)
     assert result.get("status") != "error", result.get("message", "未知错误")
-    return {"status": result.get("status", "?"), "passed": result.get("passed")}
+    return {"status": result.get("status", "?"), "score": result.get("score")}
 
 
 async def _test_test_agent(project_id: str) -> Dict:
-    """TestAgent：对简单代码做验收测试"""
-    from agents.test import TestAgent
-    agent = TestAgent()
+    """TestAgent：用注册的审查动作检查样本代码，不构建或运行用户项目。"""
+    agent = _new_probe_agent("TestAgent")
     context = {
         "project_id": project_id,
         "requirement_id": "TEST-REQ",
@@ -141,20 +138,19 @@ async def _test_test_agent(project_id: str) -> Dict:
         "dev_result": {"files": {"hello.py": 'print("Hello World")'}},
         "traits": [],
     }
-    result = await agent.execute("acceptance_review", context)
+    result = await agent.run_action("code_review", context)
     assert result.get("status") != "error", result.get("message", "未知错误")
-    return {"status": result.get("status", "?"), "passed": result.get("passed")}
+    return {"status": result.get("status", "?"), "score": result.get("score")}
 
 
 async def _test_image_processor(project_id: str) -> Dict:
     """image_processor：检查 LightAI API 配置是否可达"""
     import httpx
-    from config import settings
-    if not settings.LIGHTAI_API_BASE:
+    if not config.settings.LIGHTAI_API_BASE:
         return {"status": "skip", "reason": "LIGHTAI_API_BASE 未配置"}
-    url = f"{settings.LIGHTAI_API_BASE.rstrip('/')}/api/lightai/engines"
+    url = f"{config.settings.LIGHTAI_API_BASE.rstrip('/')}/api/lightai/engines"
     async with httpx.AsyncClient(timeout=5) as client:
-        resp = await client.get(url, headers={"Authorization": f"Bearer {settings.LIGHTAI_API_KEY or ''}"})
+        resp = await client.get(url, headers={"Authorization": f"Bearer {config.settings.LIGHTAI_API_KEY or ''}"})
     assert resp.status_code < 500, f"HTTP {resp.status_code}"
     return {"status": "reachable", "http": resp.status_code, "engines": len(resp.json() if resp.status_code == 200 else [])}
 
@@ -179,8 +175,7 @@ AVAILABLE_AGENTS = list(_AGENT_TESTS.keys())
 @router.post("/{agent_name}")
 async def test_agent(project_id: str, agent_name: str):
     """运行指定 Agent 的功能测试（10s 超时）"""
-    project = await db.fetch_one("SELECT id FROM projects WHERE id=?", (project_id,))
-    if not project:
+    if not await project_repo.project_exists(db, project_id):
         raise HTTPException(404, "项目不存在")
 
     if agent_name == "all":
@@ -208,9 +203,7 @@ async def list_agents(project_id: str):
 
 async def _get_any_project_id() -> str:
     """获取任意一个可用项目 ID，用于全局测试"""
-    row = await db.fetch_one(
-        "SELECT id FROM projects WHERE id != '__global__' ORDER BY created_at DESC LIMIT 1"
-    )
+    row = await project_repo.latest_workspace_id(db)
     if row:
         return row["id"]
     raise HTTPException(400, "没有可用项目，请先创建一个项目再运行 Agent 测试")

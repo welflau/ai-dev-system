@@ -19,14 +19,19 @@
 """
 from __future__ import annotations
 
+import database
+import utils
 import json
 import logging
 import mimetypes
 import shutil
+from repositories import projects as project_repo
+from repositories import requirements as requirement_repo
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Union
 
+from repositories import tickets as ticket_repo
 from artifacts.kinds import KindRegistryError, get_kind, validate_kind
 
 logger = logging.getLogger("artifacts.store")
@@ -135,8 +140,6 @@ class ArtifactStore:
 
         kind 未注册直接 raise（第 2 道闸，见 kinds.py）。
         """
-        from database import db
-        from utils import generate_id, now_iso
 
         spec = validate_kind(kind)          # 闸门：未注册 → KindRegistryError
         if spec.is_inline:
@@ -186,7 +189,7 @@ class ArtifactStore:
             ) from None
 
         size = target.stat().st_size
-        artifact_id = generate_id("ART")
+        artifact_id = utils.generate_id("ART")
         row = {
             "id": artifact_id,
             "project_id": project_id,
@@ -203,9 +206,9 @@ class ArtifactStore:
             "size_bytes": size,
             "produced_by": produced_by or None,
             "metadata": json.dumps(metadata, ensure_ascii=False) if metadata else None,
-            "created_at": now_iso(),
+            "created_at": utils.now_iso(),
         }
-        await db.insert("artifacts", row)
+        await database.db.insert("artifacts", row)
         logger.info("📦 artifact 登记: %s kind=%s size=%d path=%s",
                     artifact_id, kind, size, rel)
 
@@ -219,8 +222,7 @@ class ArtifactStore:
         )
 
     async def get(self, artifact_id: str, *, repo_path: str = "") -> Optional[ArtifactRef]:
-        from database import db
-        row = await db.fetch_one("SELECT * FROM artifacts WHERE id = ?", (artifact_id,))
+        row = await database.db.fetch_one("SELECT * FROM artifacts WHERE id = ?", (artifact_id,))
         return _row_to_ref(row, repo_path) if row else None
 
     async def list(
@@ -239,7 +241,6 @@ class ArtifactStore:
         include_legacy=True 时也返回老 Agent 写的 inline 产物
         （kind 列为 NULL，靠 COALESCE(kind, type) 取语义）。
         """
-        from database import db
 
         where, params = [], []
         if ticket_id:
@@ -260,7 +261,7 @@ class ArtifactStore:
         if not include_legacy:
             where.append("kind IS NOT NULL")
 
-        rows = await db.fetch_all(
+        rows = await database.db.fetch_all(
             f"SELECT * FROM artifacts WHERE {' AND '.join(where)} "
             f"ORDER BY created_at DESC, id DESC",
             tuple(params),
@@ -318,17 +319,14 @@ class ArtifactStore:
         if existing:
             return existing[0]
 
-        from database import db
-        ticket = await db.fetch_one("SELECT * FROM tickets WHERE id = ?", (ticket_id,))
+        ticket = await ticket_repo.get_by_id(database.db, ticket_id)
         if not ticket:
             logger.warning("put_ticket_brief: 工单不存在 %s", ticket_id)
             return None
 
-        project = await db.fetch_one(
-            "SELECT traits FROM projects WHERE id = ?", (project_id,)
-        )
+        project = await project_repo.find_trait_column(database.db, project_id)
         try:
-            traits = json.loads((project or {}).get("traits") or "[]")
+            traits = project_repo.decode_trait_json((project or {}).get("traits") or "[]")
         except Exception:
             traits = []
 
@@ -342,6 +340,12 @@ class ArtifactStore:
             "project_traits": traits,
             **(extra or {}),
         }
+        if "pipeline:video" in traits and brief["requirement_id"]:
+            # 制片工单的简短描述常省略原稿路径、叙事模式和画风；导演仍需读到作品委托。
+            request = await requirement_repo.get_for_project(database.db, project_id=project_id,
+                                                              requirement_id=brief["requirement_id"])
+            if request:
+                brief["production_request"] = {key: request.get(key) or "" for key in ("title", "description")}
         return await self.put(
             project_id=project_id, ticket_id=ticket_id,
             requirement_id=requirement_id or ticket.get("requirement_id") or "",

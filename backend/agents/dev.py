@@ -9,19 +9,93 @@ rework / fix_issues 会先调用 ReflectionAction 做结构化反思，反思结
 后续代码生成 Action 的 prompt（见 plan_code_change.py / write_code.py）。
 详见 docs/20260419_01_Reflexion反思框架实现方案.md
 """
+from ticket_stages import stage_is_running
+from uuid import uuid4
+from optional_effects import best_effort
+import database
+import git_manager
+import utils
+import json as _json
 import json
 import logging
 import time
+from repositories import projects as project_repo
 from pathlib import Path
 from typing import Any, Dict
+from repositories import ticket_logs as log_repo
 from agents.base import BaseAgent, ReactMode
 from actions.write_code import WriteCodeAction
 from actions.plan_code_change import PlanCodeChangeAction
 from actions.self_test import SelfTestAction
+from actions.candidate_tree import delivery_scope, recheckable_candidate
 from actions.reflection import ReflectionAction
 from plugins.registry import require_action, require_action_class
 
 logger = logging.getLogger("dev_agent")
+
+
+async def _finish_openspec_apply(orch, project_id, ticket_id, change_id, result, files):
+    # 无任何落盘且 runner 报错/超预算 → 硬失败；all_done 未改文件仍算成功
+    is_fail = (result.status in ("error", "budget_exceeded") and not files)
+    is_partial = (result.status not in ("success",)) and bool(files)
+
+    if is_fail:
+        await orch._add_layer_log(
+            ticket_id, project_id, action="openspec_apply_failed", layer="spec",
+            level="warning",
+            detail={"change_id": change_id, "status": result.status,
+                    "message": (result.message or "")[:400], "rounds": result.rounds},
+        )
+        await orch.post_milestone_comment(
+            ticket_id, project_id,
+            f"📐 [规范层] **OpenSpec Apply 失败** — {result.status}: {(result.message or '')[:300]}",
+            level="error",
+        )
+        return {
+            "status": "error",
+            "_openspec_apply_failed": True,
+            "message": f"OpenSpec Apply 失败（{result.status}）: {result.message or ''}",
+            "files": files,
+            "openspec_apply": {"change_id": change_id, "status": result.status},
+            "dev_result": {"files": files, "notes": result.message or ""},
+        }
+
+    await database.db.execute(
+        "UPDATE tickets SET openspec_stage='applied', updated_at=? WHERE id=?",
+        (utils.now_iso(), ticket_id),
+    )
+    action = "openspec_apply_partial" if is_partial and result.status != "success" else "openspec_apply"
+    evidence_id = uuid4().hex
+    await orch._add_layer_log(
+        ticket_id, project_id, action=action, layer="spec",
+        level="warning" if action.endswith("partial") else "info",
+        detail={"change_id": change_id, "status": result.status, "rounds": result.rounds, "evidence_id": evidence_id,
+                "files": list(files.keys())[:40], "message": (result.message or "")[:400]},
+    )
+    await orch.post_milestone_comment(
+        ticket_id, project_id,
+        f"📐 [规范层] **OpenSpec Apply "
+        f"{'部分完成' if action.endswith('partial') else '完成'}** — "
+        f"change `{change_id}`，写入 {len(files)} 个文件（{result.rounds} 轮）。",
+    )
+    logger.info("📐 OpenSpec Apply %s（ticket=%s, files=%d, status=%s）",
+                "部分完成" if action.endswith("partial") else "成功",
+                ticket_id[:12], len(files), result.status)
+
+    notes = result.message or f"OpenSpec Apply {change_id}"
+    return {
+        "status": "success",
+        "files": files,
+        "dev_result": {"files": files, "notes": notes},
+        "openspec_apply": {
+            "evidence_id": evidence_id,
+            "change_id": change_id,
+            "status": result.status,
+            "rounds": result.rounds,
+            "files_count": len(files),
+        },
+        "estimated_hours": 4,
+    }
 
 
 class DevAgent(BaseAgent):
@@ -55,7 +129,7 @@ class DevAgent(BaseAgent):
 
     async def _do_write_html_prototype(self, context: Dict[str, Any]) -> Dict[str, Any]:
         """HTML 原型验证阶段：生成单文件 HTML 原型验证核心玩法循环。"""
-        action = require_action("write_html_prototype")
+        action = self.with_model(require_action("write_html_prototype"))
         result = await action.run(context)
         if result.success:
             return result.data or {"status": "success"}
@@ -68,7 +142,7 @@ class DevAgent(BaseAgent):
         （Action 内部已把所有失败路径收敛成 success + warnings）。
         编不过的生成结果会在 Action 里就地回滚，不会留到下游 engine_compile。
         """
-        result = await require_action("ue_test_gen").run(context)
+        result = await self.with_model(require_action("ue_test_gen")).run(context)
         return result.to_dict()
 
     async def _do_run_engine_compile(self, context: Dict[str, Any]) -> Dict[str, Any]:
@@ -100,8 +174,7 @@ class DevAgent(BaseAgent):
             logger.debug("compile_log 跳过：缺 project_id/ticket_id")
             return
         try:
-            from git_manager import git_manager
-            repo_path = git_manager._repo_path(project_id)
+            repo_path = git_manager.git_manager._repo_path(project_id)
             if not repo_path or not Path(repo_path).is_dir():
                 logger.debug("compile_log 跳过：仓库路径无效")
                 return
@@ -138,7 +211,7 @@ class DevAgent(BaseAgent):
         ctx.setdefault("agent_type", self.agent_type)
         t0 = time.monotonic()
         await self.emit_step(
-            "H5 类型检查（tsc --noEmit）", ctx, phase="start",
+            "H5 源码检查", ctx, phase="start",
             step_index=1, step_total=1,
         )
         result = await action.run(ctx)
@@ -147,12 +220,12 @@ class DevAgent(BaseAgent):
         task_id = str(d.get("task_id") or "")
         if result.success or d.get("status") == "success":
             await self.emit_step(
-                "H5 类型检查（tsc --noEmit）", ctx, phase="done",
+                "H5 源码检查", ctx, phase="done",
                 step_index=1, step_total=1, duration_ms=dur, task_id=task_id,
             )
         else:
             await self.emit_step(
-                "H5 类型检查（tsc --noEmit）", ctx, phase="error",
+                "H5 源码检查", ctx, phase="error",
                 step_index=1, step_total=1, duration_ms=dur,
                 reason=result.message or d.get("message") or "",
                 task_id=task_id,
@@ -205,8 +278,13 @@ class DevAgent(BaseAgent):
         elif scaffold_result is not None:
             code_result = scaffold_result
             logger.info("🧩 开发走确定性脚手架（files=%d）", len(code_result.get("files") or {}))
-        elif existing_code:
-            logger.info("📋 检测到已有代码，使用 PlanCodeChange 精准增量")
+        elif (retry_output := recheckable_candidate(context)) is not None:
+            code_result = retry_output
+            await self.emit_step("复验本工单上次生成的候选", context, phase="done",
+                                 files=list(code_result["files"]), duration_ms=0)
+        elif (existing_code or context.get("failure_type") == "development_failed" or
+              {"platform:web", "category:game"} <= set(context.get("traits") or [])):
+            logger.info("按文件规划实现和依赖，再生成完整代码")
             code_result = await self.run_action("plan_code_change", context)
         else:
             logger.info("📝 空项目，使用 WriteCode 全新生成")
@@ -224,8 +302,6 @@ class DevAgent(BaseAgent):
             fail_reason = code_result.get("message") or code_result.get("error") or "代码生成失败"
         elif not code_files:
             fail_reason = "未产出任何代码文件"
-        # 只有 WriteCodeAction 的降级模板产物才以 "[降级]" 开头、且最多 1 个文件
-        # （见 write_code.py 的 _fallback：仅生成 index.html / main.py）。
         # 不能用子串判断：TK-20261110-48b6af 的 PlanAndChange 明明产出 7 个真实骨架文件，
         # 只因 LLM 摘要写了「禁止降级占位」就被判「仅产出降级模板」→ development_failed
         # → fix_issues 反思重开发，而反思 prompt 反复强调别造空壳，下一轮摘要又写「降级」，
@@ -277,12 +353,13 @@ class DevAgent(BaseAgent):
             if sp not in st_files:
                 st_files.append(sp)
         st_lines = [st.get("summary") or ""]
-        failed_checks = []
+        failed_checks = ([test_result.get("error") or test_result.get("message") or "未获得自测结果"]
+                         if test_result.get("status") == "error" or not st else [])
         for ck in st_checks:
             if isinstance(ck, dict):
                 mark = "✓" if ck.get("passed") else "✗"
                 st_lines.append(f"  {mark} {ck.get('name', '?')}: {ck.get('detail', '')}")
-                if not ck.get("passed") and ck.get("name") in ("语法检查", "代码非空", "磁盘落地"):
+                if not ck.get("passed") and ck.get("name") in ("语法检查", "代码非空", "磁盘落地", "入口依赖"):
                     failed_checks.append(f"{ck.get('name')}: {ck.get('detail', '')}")
         st_summary = "\n".join(x for x in st_lines if x).strip()
         st_dur = int((time.monotonic() - t1) * 1000)
@@ -297,6 +374,7 @@ class DevAgent(BaseAgent):
             return {
                 "status": "development_failed",
                 "message": f"自测未通过（{fail_detail}）",
+                "candidate_scope": delivery_scope(context),
                 "files": files,
                 "self_test": st,
                 "dev_result": code_result.get("dev_result") or {"files": files, "notes": fail_detail},
@@ -316,6 +394,8 @@ class DevAgent(BaseAgent):
         # 合并结果
         result = {**code_result}
         result.setdefault("files", {}).update(test_result.get("files", {}))
+        if test_result.get("_media_files"):
+            result.setdefault("_media_files", {}).update(test_result["_media_files"])
         result["self_test"] = test_result.get("self_test", {})
         if "dev_result" not in result:
             result["dev_result"] = {"files": files, "notes": ""}
@@ -366,7 +446,7 @@ class DevAgent(BaseAgent):
                     "message": "项目已有 OpenSpec change，但 openspec-apply skill 未找到",
                     "files": {},
                 }
-            runner = SkillRunner(skill)
+            runner = self.with_model(SkillRunner(skill))
             if not await runner.is_available({"project_id": project_id, "repo_path": repo_path}):
                 return None
 
@@ -375,17 +455,15 @@ class DevAgent(BaseAgent):
             if not cli or not change_id:
                 return None
 
-            from database import db
-            from utils import now_iso
             # P2 拆主环：经 L0 叶子门面取单例，不再反向 import orchestrator。
             from runtime_facade import get_orchestrator
             orch = get_orchestrator()
 
             project_traits = []
             try:
-                row = await db.fetch_one("SELECT traits FROM projects WHERE id=?", (project_id,))
+                row = await project_repo.find_trait_column(database.db, project_id)
                 if row and row.get("traits"):
-                    project_traits = json.loads(row["traits"])
+                    project_traits = project_repo.decode_trait_json(row["traits"])
             except Exception:
                 pass
 
@@ -423,14 +501,12 @@ class DevAgent(BaseAgent):
             )
 
             async def on_tool(ev):
-                try:
+                with best_effort("OpenSpec apply tool progress"):
                     await self._emit_react_tool(
                         project_id, context.get("requirement_id"), ticket_id,
                         ev.tool, ev.args_hint, ev.duration_ms,
                         output_summary=(ev.result or "")[:500], summary=ev.summary or "",
                     )
-                except Exception:
-                    pass
 
             result = await runner.execute(run_ctx, on_tool=on_tool)
             files = dict(run_ctx.get("_skill_written_files") or {})
@@ -441,68 +517,10 @@ class DevAgent(BaseAgent):
                 if tp.is_file():
                     rel = tp.relative_to(Path(repo_path)).as_posix()
                     files.setdefault(rel, tp.read_text(encoding="utf-8", errors="replace"))
-            except Exception:
+            except (OSError, ValueError):
                 pass
 
-            # 无任何落盘且 runner 报错/超预算 → 硬失败；all_done 未改文件仍算成功
-            is_fail = (result.status in ("error", "budget_exceeded") and not files)
-            is_partial = (result.status not in ("success",)) and bool(files)
-
-            if is_fail:
-                await orch._add_layer_log(
-                    ticket_id, project_id, action="openspec_apply_failed", layer="spec",
-                    level="warning",
-                    detail={"change_id": change_id, "status": result.status,
-                            "message": (result.message or "")[:400], "rounds": result.rounds},
-                )
-                await orch.post_milestone_comment(
-                    ticket_id, project_id,
-                    f"📐 [规范层] **OpenSpec Apply 失败** — {result.status}: {(result.message or '')[:300]}",
-                    level="error",
-                )
-                return {
-                    "status": "error",
-                    "_openspec_apply_failed": True,
-                    "message": f"OpenSpec Apply 失败（{result.status}）: {result.message or ''}",
-                    "files": files,
-                    "openspec_apply": {"change_id": change_id, "status": result.status},
-                    "dev_result": {"files": files, "notes": result.message or ""},
-                }
-
-            await db.execute(
-                "UPDATE tickets SET openspec_stage='applied', updated_at=? WHERE id=?",
-                (now_iso(), ticket_id),
-            )
-            action = "openspec_apply_partial" if is_partial and result.status != "success" else "openspec_apply"
-            await orch._add_layer_log(
-                ticket_id, project_id, action=action, layer="spec",
-                level="warning" if action.endswith("partial") else "info",
-                detail={"change_id": change_id, "status": result.status, "rounds": result.rounds,
-                        "files": list(files.keys())[:40], "message": (result.message or "")[:400]},
-            )
-            await orch.post_milestone_comment(
-                ticket_id, project_id,
-                f"📐 [规范层] **OpenSpec Apply "
-                f"{'部分完成' if action.endswith('partial') else '完成'}** — "
-                f"change `{change_id}`，写入 {len(files)} 个文件（{result.rounds} 轮）。",
-            )
-            logger.info("📐 OpenSpec Apply %s（ticket=%s, files=%d, status=%s）",
-                        "部分完成" if action.endswith("partial") else "成功",
-                        ticket_id[:12], len(files), result.status)
-
-            notes = result.message or f"OpenSpec Apply {change_id}"
-            return {
-                "status": "success",
-                "files": files,
-                "dev_result": {"files": files, "notes": notes},
-                "openspec_apply": {
-                    "change_id": change_id,
-                    "status": result.status,
-                    "rounds": result.rounds,
-                    "files_count": len(files),
-                },
-                "estimated_hours": 4,
-            }
+            return await _finish_openspec_apply(orch, project_id, ticket_id, change_id, result, files)
         except Exception as e:
             logger.warning("_run_openspec_apply 异常: %s", e, exc_info=True)
             return {
@@ -523,7 +541,6 @@ class DevAgent(BaseAgent):
         v0.18 Phase D：支持 engine_compile_failed 场景 —— 从最近一条 reject 日志读
         结构化编译 errors，注入 context 供 reflect + write_code 用。
         """
-        from database import db
 
         ticket_id = context.get("ticket_id")
         failure_type = "testing_failed"   # 默认兜底
@@ -535,8 +552,8 @@ class DevAgent(BaseAgent):
             # 改成了 `development_in_progress`！所以必须优先读 context["trigger_status"]，
             # 兜底再查最近一条 reject 日志的 to_status，最后才看 tickets.status。
             cur_status = str(context.get("trigger_status") or "")
-            if not cur_status or cur_status.endswith("_in_progress"):
-                last_rej = await db.fetch_one(
+            if not cur_status or stage_is_running(cur_status):
+                last_rej = await database.db.fetch_one(
                     """SELECT to_status FROM ticket_logs
                        WHERE ticket_id = ? AND action = 'reject'
                        ORDER BY created_at DESC LIMIT 1""",
@@ -545,7 +562,7 @@ class DevAgent(BaseAgent):
                 if last_rej and last_rej.get("to_status"):
                     cur_status = str(last_rej["to_status"])
             if not cur_status:
-                cur = await db.fetch_one("SELECT status FROM tickets WHERE id = ?", (ticket_id,))
+                cur = await database.db.fetch_one("SELECT status FROM tickets WHERE id = ?", (ticket_id,))
                 cur_status = (cur or {}).get("status") or ""
 
             if is_plugin_failure_type(cur_status):
@@ -560,13 +577,8 @@ class DevAgent(BaseAgent):
 
             # 插件级失败上下文提取（plugins/<id>/reflection.py）
             if is_plugin_failure_type(failure_type):
-                log = await db.fetch_one(
-                    """SELECT detail FROM ticket_logs
-                       WHERE ticket_id = ? AND action = 'reject'
-                       ORDER BY created_at DESC LIMIT 1""",
-                    (ticket_id,),
-                )
-                t_row = await db.fetch_one(
+                log = await log_repo.latest_rejection(database.db, ticket_id)
+                t_row = await database.db.fetch_one(
                     "SELECT result FROM tickets WHERE id = ?", (ticket_id,)
                 )
                 if t_row and t_row.get("result"):
@@ -591,12 +603,7 @@ class DevAgent(BaseAgent):
 
             # 代码生成失败：从最近一条 reject 日志读失败原因，注入反思
             if failure_type == "development_failed":
-                log = await db.fetch_one(
-                    """SELECT detail FROM ticket_logs
-                       WHERE ticket_id = ? AND action = 'reject'
-                       ORDER BY created_at DESC LIMIT 1""",
-                    (ticket_id,),
-                )
+                log = await log_repo.latest_rejection(database.db, ticket_id)
                 if log and log.get("detail"):
                     try:
                         det = json.loads(log["detail"])
@@ -739,7 +746,6 @@ class DevAgent(BaseAgent):
 
     async def _enrich_retry_context(self, context: Dict[str, Any]):
         """从 DB 拉取重试所需上下文：retry_count + previous_reflections + previous_code"""
-        from database import db
 
         ticket_id = context.get("ticket_id")
         if not ticket_id:
@@ -750,7 +756,7 @@ class DevAgent(BaseAgent):
 
         # 重试次数：历史上这个工单被 reject 过几次，本次就是第 N+1 次
         try:
-            row = await db.fetch_one(
+            row = await database.db.fetch_one(
                 "SELECT COUNT(*) AS c FROM ticket_logs WHERE ticket_id = ? AND action = 'reject'",
                 (ticket_id,),
             )
@@ -761,7 +767,7 @@ class DevAgent(BaseAgent):
 
         # 历次反思（按时间正序，最多 3 条）
         try:
-            refl_logs = await db.fetch_all(
+            refl_logs = await database.db.fetch_all(
                 """SELECT detail FROM ticket_logs
                    WHERE ticket_id = ? AND action = 'reflection'
                    ORDER BY created_at DESC LIMIT 3""",
@@ -775,7 +781,7 @@ class DevAgent(BaseAgent):
                     refl = parsed.get("reflection", parsed) if isinstance(parsed, dict) else {}
                     if refl:
                         prevs.append(refl)
-                except Exception:
+                except (AttributeError, TypeError, ValueError):
                     pass
             context["previous_reflections"] = prevs
         except Exception as e:
@@ -888,12 +894,9 @@ class DevAgent(BaseAgent):
             # 写时间轴日志（layer=discipline）
             ticket_id = context.get("ticket_id", "")
             if ticket_id:
-                try:
-                    import json as _json
-                    from database import db
-                    from utils import generate_id, now_iso
-                    await db.insert("ticket_logs", {
-                        "id": generate_id("LOG"),
+                with best_effort("development skill log"):
+                    await database.db.insert("ticket_logs", {
+                        "id": utils.generate_id("LOG"),
                         "ticket_id": ticket_id,
                         "project_id": project_id,
                         "agent_type": "discipline",
@@ -905,9 +908,7 @@ class DevAgent(BaseAgent):
                         }, ensure_ascii=False),
                         "level": "info",
                         "layer": "discipline",
-                        "created_at": now_iso(),
+                        "created_at": utils.now_iso(),
                     })
-                except Exception:
-                    pass
         except Exception as e:
             logger.debug("_inject_superpowers 失败（忽略）: %s", e)

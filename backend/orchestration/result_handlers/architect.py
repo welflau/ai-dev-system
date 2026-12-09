@@ -1,16 +1,19 @@
-"""ArchitectAgent 的结果处理器。
-
-从 `TicketOrchestrator._handle_agent_result` 原样搬出（重构方案 R2 第 1 步），逻辑未改。
-和原文的差别只有三处：`self` 写成 `orch`；共享的局部变量从 `ctx` 取；
-`return` 写成 `return HANDLED`，落到函数尾部的路径写成 `return new_status`。
-"""
+"""架构结果通过派单校验后一起提交估时、投票、产物和日志。"""
+from time_utils import wall_now
 import json
-from datetime import datetime, timedelta
+import logging
+from datetime import timedelta
 from typing import Optional
 
 from models import TicketStatus
 from orchestration.result_handlers.context import ResultContext
-from utils import generate_id, now_iso
+from orchestration.result_flow import StaleAgentResult
+from orchestration.ticket_log import mirror_log
+from repositories.architecture_result import complete
+from repositories.artifacts import StageArtifact
+from repositories.ticket_state import publish_log
+
+logger = logging.getLogger(__name__)
 
 
 async def handle_architect(ctx: ResultContext) -> Optional[str]:
@@ -30,38 +33,36 @@ async def handle_architect(ctx: ResultContext) -> Optional[str]:
     # 架构完成
     new_status = TicketStatus.ARCHITECTURE_DONE.value
     est_hours = result.get("estimated_hours", 4)
-    est_completion = (datetime.now() + timedelta(hours=est_hours)).isoformat()
+    est_completion = (wall_now() + timedelta(hours=est_hours)).isoformat()
 
-    await db.update("tickets", {
-        "status": new_status,
-        "result": result_json,
-        "estimated_hours": est_hours,
-        "estimated_completion": est_completion,
-        "updated_at": now_iso(),
-    }, "id = ?", (ticket_id,))
-
-    # Self-Consistency 投票留痕（如果开启）
     vote = result.get("_consistency_vote")
+    vote_detail = None
     if vote:
-        await orch._log(
-            project_id, requirement_id, ticket_id, agent_name,
-            "consistency_vote", None, None,
-            f"🗳️ 架构投票: {vote['n_candidates']} 候选 → 选 #{vote['best_index']}"
-            f"{' (judge fallback)' if vote.get('fallback') else ''} | {vote.get('reasoning', '')[:150]}",
-            "info", detail_data={"consistency_vote": vote},
-        )
-
-    await orch._log(
-        project_id, requirement_id, ticket_id, agent_name,
-        "complete", current_status, new_status,
-        f"架构设计完成，预计开发 {est_hours} 小时",
-        detail_data={
-            "estimated_hours": est_hours,
-            "result_summary": str(result.get("architecture", ""))[:500],
-            "git_commit": git_result.get("commit_hash") if git_result else None,
-            "git_files": git_result.get("files", []) if git_result else [],
-        },
+        vote_detail = {
+            "message": f"🗳️ 架构投票: {vote['n_candidates']} 候选 → 选 #{vote['best_index']}"
+                       f"{' (judge fallback)' if vote.get('fallback') else ''} | {vote.get('reasoning', '')[:150]}",
+            "consistency_vote": vote,
+        }
+    detail = {
+        "message": f"架构设计完成，预计开发 {est_hours} 小时",
+        "estimated_hours": est_hours, "result_summary": str(result.get("architecture", ""))[:500],
+        "git_commit": git_result.get("commit_hash") if git_result else None,
+        "git_files": git_result.get("files", []) if git_result else [],
+    }
+    logs = await complete(
+        db, pid=project_id, tid=ticket_id, expected=current_status, target=new_status, run=ctx.run_id, agent=agent_name,
+        hours=est_hours, due=est_completion, result_json=result_json, vote=vote_detail, detail=detail,
+        artifact=StageArtifact("architecture", f"架构设计 - {ticket['title']}", result_json,
+                               json.dumps({"git": git_result}) if git_result else None),
     )
+    if not logs:
+        raise StaleAgentResult
+    for log in logs:
+        await publish_log(project_id, log)
+        payload = json.loads(log["detail"])
+        message = payload.pop("message")
+        await mirror_log(requirement_id, ticket_id, agent_name, log["action"], log["from_status"], log["to_status"],
+                         message, payload)
     await orch._write_phase_comment(
         project_id, ticket_id, agent_name,
         f"✅ 架构设计完成，预计开发 {est_hours} 小时。"
@@ -85,20 +86,6 @@ async def handle_architect(ctx: ResultContext) -> Optional[str]:
                 tags=["architecture", "decision"],
             )
     except Exception:
-        pass
-
-    # 保存架构产物
-    await db.insert("artifacts", {
-        "id": generate_id("ART"),
-        "project_id": project_id,
-        "requirement_id": requirement_id,
-        "ticket_id": ticket_id,
-        "type": "architecture",
-        "name": f"架构设计 - {ticket['title']}",
-        "path": None,
-        "content": result_json,
-        "metadata": json.dumps({"git": git_result}) if git_result else None,
-        "created_at": now_iso(),
-    })
+        logger.warning("架构结果已提交，写决策记忆失败: %s", ticket_id, exc_info=True)
 
     return new_status

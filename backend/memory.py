@@ -3,6 +3,8 @@ Agent Memory — 统一记忆接口
 整合 artifacts / ticket_logs / llm_conversations / git 文件
 Agent 通过 Memory 获取历史信息，不直接查数据库
 """
+import database
+import git_manager
 import json
 import logging
 from typing import Dict, List, Optional, Any
@@ -30,7 +32,6 @@ class AgentMemory:
 
     async def get_recent(self, k: int = 5, ticket_id: str = None) -> List[MemoryItem]:
         """获取最近 k 条记忆（跨 artifacts + logs + conversations）"""
-        from database import db
 
         items = []
 
@@ -41,7 +42,7 @@ class AgentMemory:
             where += " AND ticket_id = ?"
             params.append(ticket_id)
 
-        artifacts = await db.fetch_all(
+        artifacts = await database.db.fetch_all(
             f"SELECT type, name, content, created_at FROM artifacts WHERE {where} ORDER BY created_at DESC LIMIT ?",
             (*params, k),
         )
@@ -54,7 +55,7 @@ class AgentMemory:
             ))
 
         # 最近的 ticket_logs
-        logs = await db.fetch_all(
+        logs = await database.db.fetch_all(
             f"SELECT agent_type, action, detail, created_at FROM ticket_logs WHERE {where} ORDER BY created_at DESC LIMIT ?",
             (*params, k),
         )
@@ -82,12 +83,11 @@ class AgentMemory:
 
     async def get_code_context(self) -> Dict[str, Any]:
         """获取项目代码上下文（已有文件列表 + 入口代码）"""
-        from git_manager import git_manager
 
-        if not git_manager.repo_exists(self.project_id):
+        if not git_manager.git_manager.repo_exists(self.project_id):
             return {"file_list": [], "code": {}}
 
-        tree = await git_manager.get_file_tree(self.project_id)
+        tree = await git_manager.git_manager.get_file_tree(self.project_id)
         children = tree.get("children", [])
 
         # 扁平化文件列表
@@ -121,7 +121,7 @@ class AgentMemory:
             if not should_read:
                 continue
 
-            content = await git_manager.get_file_content(self.project_id, fp)
+            content = await git_manager.git_manager.get_file_content(self.project_id, fp)
             if content:
                 if len(content) <= MAX_PER_FILE:
                     code[fp] = content
@@ -139,7 +139,6 @@ class AgentMemory:
 
     async def get_sibling_tickets(self, requirement_id: str, exclude_ticket_id: str = None) -> List[Dict]:
         """获取同需求下的其他工单"""
-        from database import db
 
         where = "requirement_id = ? AND status NOT IN ('pending', 'cancelled')"
         params = [requirement_id]
@@ -147,7 +146,7 @@ class AgentMemory:
             where += " AND id != ?"
             params.append(exclude_ticket_id)
 
-        tickets = await db.fetch_all(
+        tickets = await database.db.fetch_all(
             f"SELECT id, title, status, module FROM tickets WHERE {where} ORDER BY created_at",
             tuple(params),
         )
@@ -155,13 +154,12 @@ class AgentMemory:
 
     async def search(self, query: str, limit: int = 10) -> List[MemoryItem]:
         """关键词搜索历史记忆"""
-        from database import db
 
         items = []
         query_like = f"%{query}%"
 
         # 搜索 artifacts
-        arts = await db.fetch_all(
+        arts = await database.db.fetch_all(
             "SELECT type, name, content, created_at FROM artifacts WHERE project_id = ? AND (name LIKE ? OR content LIKE ?) LIMIT ?",
             (self.project_id, query_like, query_like, limit),
         )
@@ -169,7 +167,7 @@ class AgentMemory:
             items.append(MemoryItem(source="artifact", content=f"[{a['type']}] {a['name']}", created_at=a["created_at"]))
 
         # 搜索 ticket_logs
-        logs = await db.fetch_all(
+        logs = await database.db.fetch_all(
             "SELECT agent_type, action, detail, created_at FROM ticket_logs WHERE project_id = ? AND detail LIKE ? LIMIT ?",
             (self.project_id, query_like, limit),
         )
@@ -200,7 +198,6 @@ class AgentMemory:
 
     async def load_index_from_db(self, ticket_id: str = None):
         """从数据库加载历史记忆并建立索引"""
-        from database import db
 
         where = "project_id = ?"
         params = [self.project_id]
@@ -209,7 +206,7 @@ class AgentMemory:
             params.append(ticket_id)
 
         # 从 artifacts 加载
-        artifacts = await db.fetch_all(
+        artifacts = await database.db.fetch_all(
             f"SELECT type, name, created_at FROM artifacts WHERE {where} ORDER BY created_at",
             tuple(params),
         )
@@ -218,7 +215,7 @@ class AgentMemory:
             self.add(item)
 
         # 从 ticket_logs 加载
-        logs = await db.fetch_all(
+        logs = await database.db.fetch_all(
             f"SELECT agent_type, action, detail, created_at FROM ticket_logs WHERE {where} ORDER BY created_at",
             tuple(params),
         )
@@ -227,7 +224,7 @@ class AgentMemory:
             try:
                 d = json.loads(l["detail"]) if l["detail"] else {}
                 detail = d.get("message", "")
-            except Exception:
+            except (ValueError, AttributeError, TypeError):
                 pass
             item = MemoryItem(
                 source="log", content=detail[:100],

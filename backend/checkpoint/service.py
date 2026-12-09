@@ -4,11 +4,17 @@ Checkpoint 服务：写前快照 / 还原 / 列表。
 P0：ticket_start 标记 + before_write 增量；取消还原到 ticket_start 之后的差集。
 """
 from __future__ import annotations
+import git_manager
+from datetime import timedelta
+import json as _json
+import shutil
+from time_utils import utc_now
 
 import logging
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set
 
+from repositories import projects as project_repo
 from database import db
 from utils import generate_id, now_iso
 
@@ -90,10 +96,9 @@ class CheckpointService:
 
     async def gc_expired(self, *, ttl_days: int = 14, keep_active_writes: int = 50) -> Dict[str, Any]:
         """清理终态工单过期 Checkpoint + 进行中工单过多的 before_write；并扫孤儿 blob。"""
-        from datetime import datetime, timedelta, timezone
         stats = {"checkpoints_deleted": 0, "files_deleted": 0, "blobs_deleted": 0, "errors": []}
         try:
-            cutoff = (datetime.now(timezone.utc) - timedelta(days=ttl_days)).strftime("%Y-%m-%dT%H:%M:%S")
+            cutoff = (utc_now() - timedelta(days=ttl_days)).strftime("%Y-%m-%dT%H:%M:%S")
             # 终态工单的旧快照
             expired = await db.fetch_all(
                 """
@@ -164,7 +169,7 @@ class CheckpointService:
                     try:
                         blob.unlink()
                         deleted += 1
-                    except Exception:
+                    except OSError:
                         pass
         return deleted
 
@@ -414,7 +419,6 @@ class CheckpointService:
                     # 拍快照时不存在 → 删除现今文件/目录
                     if abs_p.exists():
                         if abs_p.is_dir():
-                            import shutil
                             shutil.rmtree(abs_p)
                         else:
                             abs_p.unlink()
@@ -435,17 +439,10 @@ class CheckpointService:
         commit_hash = None
         if commit and (restored or deleted):
             try:
-                from git_manager import git_manager
-                # 让 git 跟踪变更
-                repo_dir = str(repo)
-                for p in restored + deleted:
-                    await git_manager._run_git(repo_dir, "add", "--", p)
-                    if p in deleted:
-                        await git_manager._run_git(repo_dir, "rm", "-rf", "--ignore-unmatch", "--", p, allow_destructive=True)
-                commit_hash = await git_manager.commit(
+                commit_hash = await git_manager.git_manager.commit(
                     project_id,
                     message or f"[Operator] restore checkpoint {checkpoint_id[-8:]}",
-                    author="Operator",
+                    author="Operator", paths=[*restored, *deleted],
                 )
             except Exception as e:
                 errors.append(f"commit: {e}")
@@ -500,8 +497,7 @@ class CheckpointService:
             if p.is_dir():
                 return p.resolve()
         try:
-            from git_manager import git_manager
-            rp = git_manager._repo_path(project_id)
+            rp = git_manager.git_manager._repo_path(project_id)
             if rp.exists():
                 return rp.resolve()
         except Exception:
@@ -513,7 +509,7 @@ class CheckpointService:
         if p:
             return p
         try:
-            row = await db.fetch_one("SELECT git_repo_path FROM projects WHERE id=?", (project_id,))
+            row = await project_repo.find_repo_location(db, project_id)
             if row and row.get("git_repo_path"):
                 from git_manager import git_manager, PROJECTS_DIR
                 custom = row["git_repo_path"]
@@ -584,7 +580,6 @@ class CheckpointService:
     ) -> None:
         """把可还原锚点写入 ticket_logs，供进展时间轴展示。"""
         try:
-            import json as _json
             req = await db.fetch_one("SELECT requirement_id FROM tickets WHERE id=?", (ticket_id,))
             trigger_label = {
                 "ticket_start": "工单起点",

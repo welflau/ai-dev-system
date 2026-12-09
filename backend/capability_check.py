@@ -5,10 +5,12 @@ capability_check.py — 三层融合能力检测
 返回 bool，供 Agent 决定是否启用对应增强。
 所有检测均为可选，失败只返回 False，不抛异常。
 """
+import database
 import shutil
 import logging
 from pathlib import Path
 from typing import Optional
+from repositories import projects as project_repo
 
 logger = logging.getLogger("capability_check")
 
@@ -148,10 +150,7 @@ def load_superpowers_skills(repo_path: str, skills: list[str]) -> str:
 async def _get_repo_path(project_id: str) -> Optional[str]:
     """从 DB 获取项目 git_repo_path"""
     try:
-        from database import db
-        row = await db.fetch_one(
-            "SELECT git_repo_path FROM projects WHERE id = ?", (project_id,)
-        )
+        row = await project_repo.find_repo_location(database.db, project_id)
         return (row or {}).get("git_repo_path") or None
     except Exception:
         return None

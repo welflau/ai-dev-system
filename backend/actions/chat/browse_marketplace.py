@@ -164,7 +164,7 @@ class BrowseMarketplaceAction(ActionBase):
                     "- `fetch_url` 会返回页面内容，从中提取搜索结果\n"
                     "- 全局聊天模式下 `fetch_url` 工具可用，可直接调用"
                 )
-            except Exception:
+            except (OSError, UnicodeError):
                 pass
             return ActionResult(
                 success=True,
@@ -194,7 +194,7 @@ class BrowseMarketplaceAction(ActionBase):
                 "- 全局聊天模式下 `fetch_url` 工具可用，可直接调用"
             )
             skill_content += adapter_note
-        except Exception:
+        except (OSError, UnicodeError):
             pass
 
         scope = "项目" if project_id else "系统"

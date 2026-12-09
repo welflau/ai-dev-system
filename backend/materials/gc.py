@@ -1,8 +1,9 @@
 """会话素材 GC：TTL（会话空闲 14 天）+ 每会话 keep-N scratch。"""
 from __future__ import annotations
+from time_utils import wall_now
 
 import logging
-from datetime import datetime, timedelta
+from datetime import timedelta
 from typing import Any, Dict
 
 from database import db
@@ -14,7 +15,7 @@ logger = logging.getLogger("materials.gc")
 async def gc_expired(*, ttl_days: int = TTL_DAYS, keep_scratch: int = KEEP_SCRATCH) -> Dict[str, Any]:
     stats = {"expired": 0, "trimmed": 0, "errors": []}
     try:
-        cutoff = (datetime.now() - timedelta(days=ttl_days)).isoformat()
+        cutoff = (wall_now() - timedelta(days=ttl_days)).isoformat()
         expired = await db.fetch_all(
             """
             SELECT m.id FROM session_materials m

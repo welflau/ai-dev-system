@@ -3,6 +3,7 @@ HookRegistry — 全局单例，支持注册/反注册 Hook 函数，并在 emit
 
 单个 Hook 抛错不影响主流程（fail-open）。
 """
+from time_utils import utc_now
 import asyncio
 import inspect
 import logging
@@ -15,8 +16,7 @@ logger = logging.getLogger("hooks.registry")
 
 
 def _now_iso() -> str:
-    from datetime import datetime, timezone
-    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
+    return utc_now().strftime("%Y-%m-%dT%H:%M:%S")
 
 
 class HookRegistry:

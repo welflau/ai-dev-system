@@ -49,6 +49,18 @@ from typing import Any, Dict
 
 _ORCHESTRATOR_MODULE = "orchestrator"
 _CHAT_API_MODULE = "api.chat"
+_PLUGIN_ACCEPTANCE_MODULE = "plugins.acceptance"
+_AGENT_REGISTRY_MODULE = "agent_registry"
+_QUERY_RUNTIME_MODULE = "query_engine"
+_CI_STRATEGIES_MODULE = "ci.loader"
+_CI_PIPELINE_MODULE = "ci_pipeline"
+_MERGE_ACTION_MODULE = "actions.resolve_merge_conflict"
+_MODEL_MODULE = "llm_client"
+_REVIEW_MODULE = "aicr"
+_MILESTONE_MODULE = "services.milestone_planning"
+_SKILLS_MODULE = "skills"
+_PACK_INSTALLER_MODULE = "pack_installer"
+_SKILL_AUDIT_MODULE = "scripts.skill_audit"
 _AGENTS_TEST_MODULE = "agents.test"
 _AGENTS_DEPLOY_MODULE = "agents.deploy"
 _ACTIONS_DIAGNOSE_TICKET_MODULE = "actions.diagnose_ticket"
@@ -88,6 +100,13 @@ def chat_api():
     return _resolve("api.chat", _CHAT_API_MODULE)
 
 
+async def plan_project_milestones(project_id, name, description, *, store):
+    """为项目创建动作装配可替换的后台规划服务。"""
+    plan = _resolve("milestones.plan", _MILESTONE_MODULE, "generate_roadmap")
+    if plan is not None:
+        await plan(project_id, name, description, store=store)
+
+
 def agents_test():
     """返回 agents.test 模块对象（TestAgent 所在）；调用方动态取属性。"""
     return _resolve(_AGENTS_TEST_MODULE, _AGENTS_TEST_MODULE)
@@ -111,3 +130,119 @@ def actions_knowledge_distill():
 def actions_ue_editor_control():
     """返回 actions.ue_editor_control 模块对象；调用方动态取属性。"""
     return _resolve(_ACTIONS_UE_EDITOR_CONTROL_MODULE, _ACTIONS_UE_EDITOR_CONTROL_MODULE)
+
+
+def plugin_acceptance_builder():
+    """已有插件注册表公开名的兼容适配；可注册替代的证据生成函数。"""
+    return _resolve("plugin.acceptance_builder", _PLUGIN_ACCEPTANCE_MODULE, "build_plugin_acceptance_evidence")
+
+
+def registered_agents(*, refresh=False) -> dict:
+    """供内核查询已登记的 Agent 类；仅在首次查询或明确刷新时扫描。"""
+    registry = _resolve("agent.registry", _AGENT_REGISTRY_MODULE)
+    if registry is None:
+        return {}
+    classes = {} if refresh else registry.get_registry()
+    if not classes:
+        registry.discover_agents()
+        classes = registry.get_registry()
+    return classes
+
+
+def instantiate_agents() -> dict:
+    registry = _resolve("agent.registry", _AGENT_REGISTRY_MODULE)
+    return registry.instantiate_agents() if registry is not None else {}
+
+
+def agent_runtime_statuses() -> dict:
+    """只在安装的注册中心提供运行状态时读取；内建类目录没有该可选能力。"""
+    registry = _resolve("agent.registry", _AGENT_REGISTRY_MODULE)
+    status_reader = getattr(getattr(registry, "agent_registry", None), "get_all_status", None)
+    return status_reader() if callable(status_reader) else {}
+
+
+def create_query_loop(**options):
+    """为 Agent/Skill 创建本轮工具循环；应用可独立注册循环实现。"""
+    build = _resolve("query.loop_factory", _QUERY_RUNTIME_MODULE, "QueryEngine")
+    if build is None:
+        raise RuntimeError("未装配工具调用循环")
+    return build(**options)
+
+
+def create_query_budget(**limits):
+    build = _resolve("query.budget_factory", _QUERY_RUNTIME_MODULE, "Budget")
+    if build is None:
+        raise RuntimeError("未装配工具调用预算")
+    return build(**limits)
+
+
+def ci_strategies():
+    """CI 策略目录（可按项目选择或列出支持的策略）。"""
+    return _resolve("ci.strategies", _CI_STRATEGIES_MODULE, "ci_loader")
+
+
+async def trigger_ci_build(project_id: str, build_type: str, *, trigger: str):
+    pipeline = _resolve("ci.pipeline", _CI_PIPELINE_MODULE, "ci_pipeline")
+    if pipeline is None:
+        raise RuntimeError("未装配 CI 构建服务")
+    return await pipeline.trigger_build(project_id, build_type, trigger=trigger)
+
+
+def new_merge_conflict_action():
+    factory = _resolve("ci.conflict_action", _MERGE_ACTION_MODULE, "ResolveMergeConflictAction")
+    if factory is None:
+        raise RuntimeError("未装配冲突解决动作")
+    return factory()
+
+
+def default_model_client():
+    """返回宿主已有的默认客户端；不选择供应商或更改模型策略。"""
+    client = _resolve("model.default", _MODEL_MODULE, "llm_client")
+    if client is None:
+        raise RuntimeError("未装配默认模型客户端")
+    return client
+
+
+def new_model_client():
+    """独立工具使用原有客户端构造器，调用时读取当前设置。"""
+    factory = _resolve("model.client_factory", _MODEL_MODULE, "LLMClient")
+    if factory is None:
+        raise RuntimeError("未装配模型客户端构造器")
+    return factory()
+
+
+async def review_staged_changes(**request):
+    engine = _resolve("review.engine", _REVIEW_MODULE, "aicr_engine")
+    if engine is None:
+        raise RuntimeError("未装配代码评审服务")
+    return await engine.run_precommit(**request)
+
+
+async def skill_audit_report(*, project_id, days):
+    audit = _resolve("skills.audit", _SKILL_AUDIT_MODULE, "run_audit")
+    if audit is None:
+        raise RuntimeError("未装配技能使用报告")
+    return await audit(project_id=project_id, days=days)
+
+
+def skill_catalog():
+    """宿主正在使用的技能目录；查询和刷新都必须指向相同实例。"""
+    catalog = _resolve("skills.catalog", _SKILLS_MODULE, "skill_loader")
+    if catalog is None:
+        raise RuntimeError("未装配技能目录")
+    return catalog
+
+
+def match_skill_presets(message, top_n):
+    matcher = _resolve("skills.presets", _SKILLS_MODULE, "preset_matcher")
+    if matcher is None:
+        raise RuntimeError("未装配预设匹配器")
+    return matcher.match(message, top_n=top_n)
+
+
+def pack_manager():
+    """配置包宿主：只开放目录、清单、评分、名称校验和已授权安装。"""
+    provider = _resolve("packs.manager", _PACK_INSTALLER_MODULE, "manager")
+    if provider is None:
+        raise RuntimeError("未装配配置包管理器")
+    return provider

@@ -1,6 +1,7 @@
 """
 GitReadFileAction — 读取仓库里指定文件的内容
 """
+import git_manager
 import logging
 from typing import Any, Dict
 
@@ -41,7 +42,6 @@ class GitReadFileAction(ActionBase):
         }
 
     async def run(self, context: Dict[str, Any]) -> ActionResult:
-        from git_manager import git_manager
 
         project_id = context.get("project_id")
         if not project_id:
@@ -56,7 +56,7 @@ class GitReadFileAction(ActionBase):
             return err
 
         try:
-            content = await git_manager.get_file_content(project_id, path)
+            content = await git_manager.git_manager.get_file_content(project_id, path)
         except Exception as e:
             logger.error("git_read_file 失败: %s", e)
             return ActionResult(

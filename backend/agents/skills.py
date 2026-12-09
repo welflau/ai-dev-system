@@ -8,6 +8,8 @@ import subprocess
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from llm.protocol import schemas_to_openai_tools
+
 logger = logging.getLogger("skills")
 
 
@@ -253,20 +255,3 @@ class SkillExecutor:
             return f"[超时] 命令超时 ({timeout}s): {command}"
         except Exception as e:
             return f"[执行错误] {command}: {e}"
-
-
-# ==================== OpenAI format 转换工具 ====================
-
-def schemas_to_openai_tools(schemas: List[Dict]) -> List[Dict]:
-    """将 Anthropic tool schema 格式转换为 OpenAI function calling 格式"""
-    tools = []
-    for s in schemas:
-        tools.append({
-            "type": "function",
-            "function": {
-                "name": s["name"],
-                "description": s["description"],
-                "parameters": s["input_schema"],
-            },
-        })
-    return tools

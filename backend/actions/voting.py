@@ -183,7 +183,7 @@ def _parse_judge_json(raw: str) -> Dict[str, Any]:
         s = "\n".join(lines).strip()
     try:
         return json.loads(s)
-    except Exception:
+    except (TypeError, ValueError):
         pass
     start = s.find("{")
     end = s.rfind("}")

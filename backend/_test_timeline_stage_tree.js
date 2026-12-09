@@ -7,7 +7,7 @@
 
 const fs = require('fs');
 
-const src = fs.readFileSync('../frontend/app.js', 'utf8');
+const src = require('../scripts/frontend/sources.cjs').readModuleSource();
 function extract(name) {
     const start = src.indexOf(`function ${name}(`);
     if (start < 0) throw new Error(`找不到 ${name}`);
@@ -18,9 +18,9 @@ function extract(name) {
     }
     return src.slice(start, i + 1);
 }
+const controls = {click: () => 'data-test-action'};
 const _TL_MAX_PERIOD = 8;
-let _lastStageGroups = [];
-let _lastTimelineItems = null;
+const ticketState = {lastStageGroups: [], lastTimelineItems: null};
 let _stageOpenState = {};
 let _expandedTimelineGroups = new Set();
 const escHtml = s => String(s == null ? '' : s).replace(/[&<>"']/g,
@@ -33,14 +33,15 @@ eval(extract('_renderTimelineCycle'));
 eval(extract('renderTimelineItem'));
 eval(extract('_fmtTime'));
 eval(extract('_timelineStageSegments'));
+eval(extract('_timelineItemTier'));
 eval(extract('_renderTimelineStageTree'));
 eval(extract('_stageDefaultOpen'));
 eval(extract('_renderTimelineStage'));
 eval(extract('_timelineStagePool'));
 eval(extract('_findTimelineGroupById'));
 // renderTimelineItem 里会调到的渲染函数：这里只关心分组算法，桩掉即可
-function renderCommentBubble(c) { return `<div class="cmt">${escHtml(c.content || '')}</div>`; }
-function renderLogItem(l) { return `<div class="log-item">${escHtml(l._message || '')}</div>`; }
+function renderCommentBubble(_controls, c) { return `<div class="cmt">${escHtml(c.content || '')}</div>`; }
+function renderLogItem(_controls, l) { return `<div class="log-item">${escHtml(l._message || '')}</div>`; }
 
 let pass = 0, fail = 0;
 function check(name, cond, detail = '') {
@@ -50,9 +51,9 @@ function check(name, cond, detail = '') {
 
 // ================= 1. 真实数据 =================
 const raw = JSON.parse(fs.readFileSync('_tl_stage.json', 'utf8'));
-_lastTimelineItems = raw.timeline;
-_lastStageGroups = raw.stage_groups;
-const primary = raw.timeline.filter(i => i._tier === 'primary' || i._type === 'comment');
+ticketState.lastTimelineItems = raw.timeline;
+ticketState.lastStageGroups = raw.stage_groups;
+const primary = raw.timeline.filter(i => _timelineItemTier(i) === 'primary');
 const segs = _timelineStageSegments(primary);
 
 console.log(`\n真实数据: ${primary.length} 条主轴 -> ${segs.length} 个阶段段落`);
@@ -91,7 +92,7 @@ const midClosed = segs.slice(0, -1).filter(s => !_stageDefaultOpen(s, false));
 check('中间无错阶段默认收起', midClosed.length > 0, `${midClosed.length}/${segs.length - 1} 段收起`);
 
 // 渲染：不抛异常 + 收起的阶段不铺内容（630 条一次全渲染会卡）
-const html = _renderTimelineStageTree(primary);
+const html = _renderTimelineStageTree(controls, primary);
 check('渲染不抛异常且有内容', html.length > 0);
 check('阶段节点数与段数一致',
     (html.match(/class="timeline-stage[ "]/g) || []).length === segs.length,
@@ -110,7 +111,7 @@ const g0 = _findTimelineGroupById(cycleIds[0]);
 if (g0) console.log(`  回查到: period=${g0.period} x${g0.repeats} -> ${_timelineGroupLabel(g0).steps}`);
 // 二级日志池（prefix 's'）不能被新正则弄坏
 check("二级日志 id 'tlg-s-N' 仍可回查（不回归）", (() => {
-    const sec = _lastTimelineItems.filter(i => i._tier === 'secondary' && i._type !== 'comment');
+    const sec = ticketState.lastTimelineItems.filter(i => _timelineItemTier(i) === 'secondary');
     const gs = _groupTimelineItems(sec);
     const k = gs.findIndex(x => x.type === 'cycle');
     return k < 0 || _findTimelineGroupById(`tlg-s-${k}`) !== null;
@@ -124,7 +125,7 @@ const mk = (stage, extra = {}) => ({
     _message: 'm', _stage: stage, _stage_name: stage ? stage + '名' : undefined,
     _stage_group: stage ? 'gk' : null, ...extra,
 });
-_lastStageGroups = [{ key: 'gk', name: '大组', icon: '🧪' }];
+ticketState.lastStageGroups = [{ key: 'gk', name: '大组', icon: '🧪' }];
 
 let s = _timelineStageSegments([mk('a'), mk('a'), mk('b'), mk('a')]);
 check('返工二次进入同阶段 -> 分成两段（时序优先）',
@@ -143,7 +144,7 @@ const unst = [
     { _type: 'log', _tier: 'primary', level: 'info', agent_type: 'A', action: 'x', _message: 'm' },
     { _type: 'log', _tier: 'primary', level: 'info', agent_type: 'A', action: 'y', _message: 'm' },
 ];
-const flatHtml = _renderTimelineStageTree(unst);
+const flatHtml = _renderTimelineStageTree(controls, unst);
 check('未标阶段时退回平铺渲染',
     flatHtml.length > 0 && !flatHtml.includes('timeline-stage'),
     flatHtml.includes('timeline-stage') ? '错误地建了树' : '平铺');
@@ -151,7 +152,7 @@ check('未标阶段时退回平铺渲染',
 // 只有一段时不建树（避免为了树而树）
 const oneStage = [mk('a'), mk('a')];
 check('只有一个阶段时不建树',
-    !_renderTimelineStageTree(oneStage).includes('timeline-stage'));
+    !_renderTimelineStageTree(controls, oneStage).includes('timeline-stage'));
 
 // 出错的中间阶段要默认展开（错误不该被藏在收起的节点里）
 check('含 error 的中间阶段默认展开',
@@ -162,10 +163,10 @@ check('全 info 的中间阶段默认收起',
     !_stageDefaultOpen({ items: [mk('a')] }, false));
 
 // 性能
-_lastTimelineItems = raw.timeline;
-_lastStageGroups = raw.stage_groups;
+ticketState.lastTimelineItems = raw.timeline;
+ticketState.lastStageGroups = raw.stage_groups;
 const t0 = Date.now();
-_renderTimelineStageTree(primary);
+_renderTimelineStageTree(controls, primary);
 const ms = Date.now() - t0;
 check('性能可接受', ms < 2000, `${primary.length} 条耗时 ${ms}ms`);
 

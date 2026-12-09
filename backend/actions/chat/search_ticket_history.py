@@ -121,7 +121,7 @@ class SearchTicketHistoryAction(ActionBase):
                 try:
                     d = json.loads(r["reflection_detail"])
                     root_cause = d.get("reflection", {}).get("root_cause", "")
-                except Exception:
+                except (ValueError, TypeError, AttributeError):
                     pass
 
             results.append({

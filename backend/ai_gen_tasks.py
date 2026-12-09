@@ -7,17 +7,19 @@
   任何一处 DB 异常都不能把生图/生视频带下水（与 command_log.py:134-137 同一原则）。
 - 公共层 `cloud_video/` 顶层不 import database，用**函数内延迟 import** 调用本模块，
   保持「公共层零业务依赖」（见 cloud_video/lightai.py 的既有做法）。
-- 状态 4 态：waiting（排队/待处理）、running（提交后执行中）、done、failed。
+- waiting / running 表示本地正在跟踪；tracking_lost 表示本地跟踪已中断，云端结果未知。
   update_task 自动维护 started_at / finished_at，调用方只传 status 与其它业务字段。
 """
 from __future__ import annotations
 
+import database
+import utils
 import logging
 from typing import Any, Dict, Optional
 
 logger = logging.getLogger("ai_gen_tasks")
 
-_STATUSES = ("waiting", "running", "done", "failed")
+_STATUSES = ("waiting", "running", "done", "failed", "tracking_lost")
 
 
 async def record_task(
@@ -39,11 +41,9 @@ async def record_task(
 ) -> str:
     """新建一条 AI 生成任务记录，返回 task_id（AIGEN-...）；失败返回空串。"""
     try:
-        from database import db
-        from utils import generate_id, now_iso
 
-        now = now_iso()
-        tid = generate_id("AIGEN")
+        now = utils.now_iso()
+        tid = utils.generate_id("AIGEN")
         if status not in _STATUSES:
             status = "waiting"
         row: Dict[str, Any] = {
@@ -68,7 +68,7 @@ async def record_task(
             "created_at": now,
             "updated_at": now,
         }
-        await db.insert("ai_gen_tasks", row)
+        await database.db.insert("ai_gen_tasks", row)
         return tid
     except Exception as e:
         logger.debug("record_task 跳过: %s", e)
@@ -80,11 +80,9 @@ async def update_task(task_id: str, **fields) -> bool:
     if not task_id or not fields:
         return False
     try:
-        from database import db
-        from utils import now_iso
 
         data = dict(fields)
-        now = now_iso()
+        now = utils.now_iso()
         status = data.get("status")
         if status:
             if status not in _STATUSES:
@@ -98,7 +96,7 @@ async def update_task(task_id: str, **fields) -> bool:
         if "error" in data and data["error"]:
             data["error"] = str(data["error"])[:1000]
         data["updated_at"] = now
-        await db.update("ai_gen_tasks", data, "id = ?", (task_id,))
+        await database.db.update("ai_gen_tasks", data, "id = ?", (task_id,))
         return True
     except Exception as e:
         logger.debug("update_task 跳过: %s", e)
@@ -113,10 +111,9 @@ async def update_by_external(external_task_id: str, **fields) -> int:
     if not external_task_id or not fields:
         return 0
     try:
-        from database import db
         from utils import now_iso
 
-        rows = await db.fetch_all(
+        rows = await database.db.fetch_all(
             "SELECT id FROM ai_gen_tasks WHERE external_task_id = ? ORDER BY created_at DESC",
             (external_task_id,),
         )
@@ -136,8 +133,7 @@ async def counts() -> Dict[str, int]:
     """按 status 聚合全表计数；供 /api/metrics 与面板使用。"""
     out = {s: 0 for s in _STATUSES}
     try:
-        from database import db
-        rows = await db.fetch_all(
+        rows = await database.db.fetch_all(
             "SELECT status, COUNT(*) AS n FROM ai_gen_tasks GROUP BY status"
         )
         for r in rows:
@@ -157,8 +153,7 @@ async def total() -> int:
 async def recent(limit: int = 50) -> list:
     """最近提交的任务明细（created_at DESC）。"""
     try:
-        from database import db
-        rows = await db.fetch_all(
+        rows = await database.db.fetch_all(
             "SELECT * FROM ai_gen_tasks ORDER BY created_at DESC LIMIT ?",
             (max(1, min(int(limit), 200)),),
         )

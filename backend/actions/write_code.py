@@ -5,7 +5,6 @@ from typing import Any, Dict
 from actions.base import ActionBase, ActionResult
 from actions.action_node import ActionNode
 from actions.schemas import DevOutput
-from llm_client import llm_client
 
 logger = logging.getLogger("action.write_code")
 
@@ -58,7 +57,9 @@ class WriteCodeAction(ActionBase):
 {arch_summary}
 {code_section}
 {insights_block}{reflection_block}
-要求: 英文文件名 | 前端内联到 index.html | 增量修改不重写 | 只输出改动文件 | 完整可运行"""
+要求: 英文文件名 | 只输出本工单需要的完整文件 | 保持所有入口、导出与相对依赖一致。
+若需要多个运行平台，提取可共享模块，分别实现平台入口；不要让示例、说明或占位页代替运行代码。
+以提供的上下文为准，不读取命令行当前目录；在输出预算内优先完成可运行的最小版本。"""
 
         # 行为模式标签（来自 SOP stage.mode 字段）
         sop_config = context.get("sop_config") or {}
@@ -75,7 +76,7 @@ class WriteCodeAction(ActionBase):
             expected_type=DevOutput,
             instruction=f"{mode_prefix}\n根据架构实现功能，返回 files 字段包含完整文件内容。".strip(),
         )
-        await node.fill(req=req_context, llm=llm_client, max_tokens=16000)
+        await node.fill(req=req_context, llm=self.model_client, max_tokens=16000)
 
         output = node.instruct_content
         if output and output.files:
@@ -86,68 +87,10 @@ class WriteCodeAction(ActionBase):
                 files=output.files,
             )
 
-        # 降级
-        logger.warning("⚠️ WriteCodeAction 输出无文件，使用降级模板")
-        return self._fallback(context)
+        reason = node.degrade_reason or "模型没有返回可交付的文件"
+        logger.warning("代码生成未完成：%s", reason)
+        return ActionResult(success=False, message=reason, error=reason)
 
-    def _fallback(self, context: Dict) -> ActionResult:
-        title = context.get("ticket_title", "feature")
-        description = context.get("ticket_description", "")
-        module = context.get("module", "other")
-        existing_code = context.get("existing_code", {})
-
-        # UE/C++ \u5de5\u5355\u4e0d\u9002\u5408\u901a\u7528\u964d\u7ea7\u6a21\u677f\uff0c\u76f4\u63a5\u6807\u8bb0\u5931\u8d25\u8ba9 orchestrator \u91cd\u8bd5
-        traits = context.get("traits") or context.get("project_traits") or []
-        is_ue = (
-            any(t in str(traits) for t in ("engine:ue", "lang:cpp"))
-            or module in ("ue", "cpp", "c++", "unreal")
-            or any(kw in title.lower() for kw in ("c++", ".h", ".cpp", "actor", "component", "uclass", "npc"))
-        )
-        if is_ue:
-            logger.warning("\u26a0\ufe0f WriteCodeAction \u964d\u7ea7\u8df3\u8fc7\uff1aUE/C++ \u9879\u76ee\u4e0d\u9002\u5408\u901a\u7528\u6a21\u677f\uff0c\u6807\u8bb0\u5931\u8d25")
-            return ActionResult(
-                success=False,
-                data={"dev_result": {"files": {}, "notes": "[\u964d\u7ea7] LLM \u8fd4\u56de\u65e0\u6548\uff0cUE/C++ \u5de5\u5355\u9700\u91cd\u8bd5"}, "estimated_hours": 0},
-                message="LLM \u8f93\u51fa\u65e0\u6548\uff0cUE/C++ \u5de5\u5355\u65e0\u6cd5\u4f7f\u7528\u901a\u7528\u964d\u7ea7\u6a21\u677f\uff0c\u8bf7\u91cd\u8bd5",
-                error="LLM \u8fd4\u56de\u65e0\u6548\uff08NoneType\uff09",
-            )
-
-        # \u5df2\u6709\u4ee3\u7801\u7684\u9879\u76ee\uff1a\u6a21\u677f\u515c\u5e95\u4e00\u5f8b\u6807\u5931\u8d25\u3002
-        # \u8fd9\u91cc\u539f\u672c\u4f1a\u5f80 src/ \u6254\u4e00\u4e2a `// {title}\nconsole.log(...)` \u7a7a\u58f3\u8fd8 success=True\uff0c
-        # \u4e8e\u662f\u300cLLM \u6302\u4e86\u300d\u88ab\u5305\u88c5\u6210\u300c\u5f00\u53d1\u5b8c\u6210\uff0c\u4ea7\u51fa 1 \u4e2a\u6587\u4ef6\u300d\uff0c\u4e00\u8def\u6d41\u5230 deployed\u3002
-        # TK-20260920-ce79a9 \u7684 src/focus__resolve_.js \u5c31\u662f\u8fd9\u4e48\u6765\u7684 \u2014\u2014 \u8be5\u6539\u7684
-        # gallery.js / post.js \u4e00\u884c\u6ca1\u52a8\u3002\u589e\u91cf\u5de5\u5355\u7684\u515c\u5e95\u53ea\u80fd\u662f\u300c\u91cd\u8bd5\u300d\uff0c
-        # \u4e0d\u80fd\u662f\u300c\u5047\u88c5\u5199\u4e86\u70b9\u4ec0\u4e48\u300d\u3002\u811a\u624b\u67b6\u6a21\u677f\u53ea\u5bf9\u7a7a\u9879\u76ee\u6709\u610f\u4e49\u3002
-        if existing_code:
-            logger.warning(
-                "\u26a0\ufe0f WriteCodeAction \u964d\u7ea7\u8df3\u8fc7\uff1a\u9879\u76ee\u5df2\u6709 %d \u4e2a\u6587\u4ef6\uff0c"
-                "\u589e\u91cf\u5de5\u5355\u4e0d\u80fd\u7528\u7a7a\u58f3\u6a21\u677f\uff0c\u6807\u8bb0\u5931\u8d25", len(existing_code)
-            )
-            return ActionResult(
-                success=False,
-                data={"dev_result": {"files": {}, "notes": "[\u964d\u7ea7] LLM \u8fd4\u56de\u65e0\u6548\uff0c\u589e\u91cf\u5de5\u5355\u9700\u91cd\u8bd5"},
-                      "estimated_hours": 0},
-                message="LLM \u8f93\u51fa\u65e0\u6548\u3002\u9879\u76ee\u5df2\u6709\u4ee3\u7801\uff0c\u589e\u91cf\u4fee\u6539\u4e0d\u80fd\u7528\u964d\u7ea7\u6a21\u677f"
-                        "\uff08\u53ea\u4f1a\u4ea7\u51fa\u7a7a\u58f3\u6587\u4ef6\u5192\u5145\u6210\u529f\uff09\uff0c\u8bf7\u91cd\u8bd5\u3002",
-                error="LLM \u8fd4\u56de\u65e0\u6548\uff08\u65e0 files \u4ea7\u51fa\uff09",
-            )
-
-        # \u7a7a\u9879\u76ee\uff1a\u811a\u624b\u67b6\u6a21\u677f\u662f\u6709\u610f\u4e49\u7684\u8d77\u70b9\uff0c\u4e0d\u662f\u5192\u5145\u4fee\u590d\uff0c\u4fdd\u7559\u3002
-        files = {}
-        if module in ("frontend", "design", "other"):
-            files["index.html"] = f"""<!DOCTYPE html>
-<html lang="zh-CN">
-<head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0"><title>{title}</title>
-<style>*{{margin:0;padding:0;box-sizing:border-box}}body{{font-family:sans-serif;background:#f0f2f5;min-height:100vh;display:flex;justify-content:center;align-items:center}}.container{{background:#fff;border-radius:12px;padding:40px;box-shadow:0 4px 20px rgba(0,0,0,.1);max-width:600px;width:90%;text-align:center}}h1{{color:#1a1a2e;margin-bottom:16px}}</style>
-</head><body><div class="container"><h1>{title}</h1><p>{description[:200] or 'AI 自动开发系统生成'}</p></div></body></html>"""
-        elif module in ("backend", "api"):
-            files["main.py"] = f'from http.server import HTTPServer, SimpleHTTPRequestHandler\nimport json\nclass H(SimpleHTTPRequestHandler):\n  def do_GET(self):\n    if self.path=="/api/health":self.send_response(200);self.send_header("Content-Type","application/json");self.end_headers();self.wfile.write(json.dumps({{"status":"ok"}}).encode())\n    else:super().do_GET()\nif __name__=="__main__":HTTPServer(("0.0.0.0",8080),H).serve_forever()\n'
-
-        return ActionResult(
-            success=True,
-            data={"dev_result": {"files": files, "notes": "[降级] 规则引擎"}, "estimated_hours": 2},
-            files=files,
-        )
 
 
 def _format_reflection_block(reflection: Dict[str, Any], retry_count: int) -> str:

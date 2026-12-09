@@ -10,9 +10,9 @@ const fs = require('fs');
 const path = require('path');
 
 const ROOT = path.join(__dirname, '..');
-const app = fs.readFileSync(path.join(ROOT, 'frontend/app.js'), 'utf8').replace(/\r\n/g, '\n');
+const app = require('../scripts/frontend/sources.cjs').readModuleSource().replace(/\r\n/g, '\n');
 const html = fs.readFileSync(path.join(ROOT, 'frontend/index.html'), 'utf8').replace(/\r\n/g, '\n');
-const css = fs.readFileSync(path.join(ROOT, 'frontend/styles.css'), 'utf8').replace(/\r\n/g, '\n');
+const css = require('../scripts/frontend/sources.cjs').readStyleSource().replace(/\r\n/g, '\n');
 
 let pass = 0, fail = 0;
 function check(name, cond, detail) {
@@ -27,9 +27,9 @@ const tabRepo = html.slice(repoStart, repoEnd > 0 ? repoEnd : undefined);
 
 // ── 1. 两个子 Tab，且复用已有的 .inner-tab 样式 ──────────────────
 check('#tab-repo 里有 Git 子 Tab',
-    /data-vcs-tab="git"/.test(tabRepo) && /switchRepoVcsTab\('git'\)/.test(tabRepo));
+    /data-vcs-tab="git" data-ui-action="switchRepoVcsTab" data-ui-arg="git"/.test(tabRepo));
 check('#tab-repo 里有 P4 子 Tab',
-    /data-vcs-tab="p4"/.test(tabRepo) && /switchRepoVcsTab\('p4'\)/.test(tabRepo));
+    /data-vcs-tab="p4" data-ui-action="switchRepoVcsTab" data-ui-arg="p4"/.test(tabRepo));
 // 复用「Agent 配置」页已有的 .inner-tabs/.inner-tab，不另造一套
 check('子 Tab 复用 .inner-tab class（不是新造一套）',
     /class="inner-tabs"[^>]*id="repoVcsTabs"/.test(tabRepo)
@@ -42,7 +42,7 @@ check('两个子 Tab 都有计数位',
 // ── 2. 入口换成 loadRepoPage ─────────────────────────────────────
 check("switchTab('repo') 走 loadRepoPage 而不是直接 loadRepoTree",
     /if \(tab === 'repo'\) loadRepoPage\(\);/.test(app));
-check('刷新按钮强制重新识别仓库', /onclick="loadRepoPage\(true\)"/.test(tabRepo));
+check('刷新按钮强制重新识别仓库', /data-ui-action="loadRepoPage" data-ui-args='\[true\]'/.test(tabRepo));
 check('loadRepoPage 先拉 /repos 再加载树',
     /async function loadRepoPage/.test(app)
     && /\/repos\$\{q\}`\)/.test(app)
@@ -68,17 +68,17 @@ check('toggleTreeDir 是 async（要等请求）', /async function toggleTreeDir
 check('首次展开才请求（data-loaded 判断）', /el\.dataset\.loaded !== '1'/.test(ttd));
 check('展开时调 _fetchRepoLevel 拉这一层', /await _fetchRepoLevel\(el\.dataset\.dirPath/.test(ttd));
 check('拉完标记 loaded=1，避免重复请求', /el\.dataset\.loaded = '1';/.test(ttd));
-check('请求失败也解锁（不卡在转圈上）',
-    /catch \(e\)[\s\S]{0,400}tree-load-error[\s\S]{0,200}el\.dataset\.loaded = '1'/.test(ttd));
+check('失败显示提示并解除 loading，让下次点击可重试',
+    /catch \(e\)[\s\S]{0,400}tree-load-error[\s\S]{0,400}el\.classList\.remove\('loading'\)/.test(ttd));
 check('空目录不发请求', /el\.dataset\.hasChildren === '0'/.test(ttd));
 check('_fetchRepoLevel 走按仓库根的 tree 接口',
-    /\/repos\/\$\{_repoCurrentKey\}\/tree\$\{q\}/.test(app));
+    /\/repos\/\$\{repoState\.repoCurrentKey\}\/tree\$\{q\}/.test(app));
 
 // ── 5. P4 子 Tab 下隐藏分支/提交记录 ─────────────────────────────
 const bar = app.slice(app.indexOf('function _renderRepoVcsBar'),
                       app.indexOf('function _renderRepoPicker'));
 check('P4 子 Tab 下隐藏分支选择器',
-    /const isGit = _repoVcsTab === 'git'/.test(bar)
+    /const isGit = repoState\.repoVcsTab === 'git'/.test(bar)
     && /branchSel\.style\.display = isGit \? '' : 'none'/.test(bar));
 check('P4 子 Tab 下隐藏提交记录按钮', /logBtn\.style\.display = isGit \? '' : 'none'/.test(bar));
 check('切到 P4 时收起已经打开的 Git Log 面板', /toggleGitLogPanel\(\)/.test(bar));
@@ -90,43 +90,45 @@ check('.inner-tab.disabled 有对应样式（只是变淡，仍可点）',
     /\.repo-vcs-bar \.inner-tab\.disabled \{[\s\S]{0,80}opacity/.test(css));
 
 // ── 6. 向后兼容：聊天/产出文件跳转仍打主仓库 ─────────────────────
-check('openRepoFileFromChat 仍然存在', /function openRepoFileFromChat\(filePath\)/.test(app));
+check('openRepoFileFromChat 兼容无行号的文件跳转',
+    /function openRepoFileFromChat\(filePath, lineStart, lineEnd\)/.test(app)
+    && /lineStart: lineStart \|\| 0,\s*lineEnd: lineEnd \|\| 0/.test(app));
 check('openRepoFileFromChat 仍走 switchTab(repo) + viewRepoFile',
     /switchTab\('repo'\);[\s\S]{0,300}viewRepoFile\(path, null\)/.test(app));
 // 仓库页会恢复上次选的仓库；聊天里的路径是主仓库相对路径，必须强制切回去
-check('聊天跳转强制回主仓库', /_repoForcePrimaryOnce = true;[\s\S]{0,120}viewRepoFile\(path, null\)/.test(app));
+check('聊天跳转强制回主仓库', /repoState\.repoForcePrimaryOnce = true;[\s\S]{0,120}viewRepoFile\(path, null\)/.test(app));
 check('产出文件跳转也强制回主仓库',
-    /async function openArtifactFile[\s\S]{0,300}_repoForcePrimaryOnce = true/.test(app));
+    /async function openArtifactFile[\s\S]{0,300}repoState\.repoForcePrimaryOnce = true/.test(app));
 check('_applyForcePrimary 在加载树之前生效',
     app.indexOf('_applyForcePrimary();') < app.indexOf('await loadRepoTree();')
     && app.indexOf('_applyForcePrimary();') > 0);
 check('主仓库继续走 /git/file（保留按分支读历史版本的能力）',
-    /_isPrimaryRepo\(\)\s*\n?\s*\? `\/projects\/\$\{currentProjectId\}\/git\/file\?path=/.test(app));
+    /_isPrimaryRepo\(\)\s*\n?\s*\? `\/projects\/\$\{projectState\.currentProjectId\}\/git\/file\?path=/.test(app));
 check('非主仓库走 /repos/{key}/file',
-    /: `\/projects\/\$\{currentProjectId\}\/repos\/\$\{_repoCurrentKey\}\/file\?path=/.test(app));
+    /: `\/projects\/\$\{projectState\.currentProjectId\}\/repos\/\$\{repoState\.repoCurrentKey\}\/file\?path=/.test(app));
 check('图片预览也按仓库分流',
-    /repos\/\$\{_repoCurrentKey\}\/file-raw\?path=/.test(app));
+    /repos\/\$\{repoState\.repoCurrentKey\}\/file-raw\?path=/.test(app));
 check('没有残留调用已删除的旧 loadRepoTree 入口写法',
     !/switchTab\('repo'\); loadRepoTree\(\);/.test(app));
 
 // ── 7. 两栖仓库在 UI 上要能看出来 ────────────────────────────────
 // 同一条仓库会在两个子 Tab 下各出现一次，不标一下用户会以为看重了
-check('也在 P4 的 git 仓库有 badge', /r\.also_p4 && _repoVcsTab === 'git'/.test(app));
-check('也是 Git 的 P4 仓库有 badge', /r\.also_p4 && _repoVcsTab === 'p4'/.test(app));
+check('也在 P4 的 git 仓库有 badge', /r\.also_p4 && repoState\.repoVcsTab === 'git'/.test(app));
+check('也是 Git 的 P4 仓库有 badge', /r\.also_p4 && repoState\.repoVcsTab === 'p4'/.test(app));
 check('P4 分组包含 also_p4 的仓库（前端按后端分组取数）',
-    /_repoList\.p4/.test(app));
+    /repoState\.repoList\.p4/.test(app));
 check('other 分组挂在 Git 侧，不被丢掉',
-    /\.\.\.\(_repoList\.other \|\| \[\]\)/.test(app));
+    /\.\.\.\(repoState\.repoList\.other \|\| \[\]\)/.test(app));
 
 // ── 8. 状态持久化 / 切项目重置 ───────────────────────────────────
 check('子 Tab 和仓库选择按项目记到 localStorage',
     /ads_repo_pref_\$\{pid\}/.test(app) && /localStorage\.setItem\(_repoPrefKey/.test(app));
 check('切项目重新识别（_repoLoadedFor 比对）',
-    /_repoLoadedFor !== currentProjectId/.test(app));
+    /repoState\.repoLoadedFor !== projectState\.currentProjectId/.test(app));
 check('识别失败退回单仓库模式而不是白屏',
     /仓库识别失败，退回单仓库模式/.test(app));
 check('没有仓库 key 时 _fetchRepoLevel 退回 /git/tree',
-    /const tree = await api\(`\/projects\/\$\{currentProjectId\}\/git\/tree`\)/.test(app));
+    /const tree = await api\(`\/projects\/\$\{projectState\.currentProjectId\}\/git\/tree`\)/.test(app));
 
 // ── 9. CSS ───────────────────────────────────────────────────────
 check('.repo-vcs-bar 有样式', /^\.repo-vcs-bar \{/m.test(css));

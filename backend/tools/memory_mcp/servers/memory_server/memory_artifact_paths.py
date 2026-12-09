@@ -88,6 +88,7 @@ def get_git_sha(repo_root: Path) -> str | None:
         completed = subprocess.run(
             ["git", "rev-parse", "--short", "HEAD"],
             cwd=str(repo_root),
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),  # This MCP server also runs standalone.
             capture_output=True,
             text=True,
             timeout=2,

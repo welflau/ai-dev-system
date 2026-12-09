@@ -1,15 +1,47 @@
 """Action: 开发自测 + 截图"""
+import database
+import tempfile
+from actions.candidate_tree import stage_candidates
+import git_manager
+from pathlib import Path as _P
+import json
+import shutil
+from time_utils import wall_now
 import re
 import asyncio
 import subprocess
 import time
 import logging
+from repositories import projects as project_repo
 from pathlib import Path
-from datetime import datetime
 from typing import Any, Dict, List
 from actions.base import ActionBase, ActionResult
 
 logger = logging.getLogger("action.self_test")
+
+
+def _check_file_syntax(files):
+    syntax_ok, syntax_errors = True, []
+    from content_sanitizer import find_content_defects
+    for fp, content in files.items():
+        if not isinstance(content, str):
+            continue
+        defects = find_content_defects(content, fp)
+        if defects:
+            syntax_errors.append(f"{fp}: {'; '.join(defects)}")
+            syntax_ok = False
+            continue
+        if fp.endswith(".py"):
+            try:
+                compile(content, fp, "exec")
+            except SyntaxError as e:
+                syntax_errors.append(f"{fp}: {e.msg} (line {e.lineno})")
+                syntax_ok = False
+        elif fp.endswith(".html"):
+            if "<html" not in content.lower() and "<!doctype" not in content.lower() and not fp.endswith(".md"):
+                syntax_errors.append(f"{fp}: 缺少 HTML 结构")
+                syntax_ok = False
+    return syntax_ok, syntax_errors
 
 
 class SelfTestAction(ActionBase):
@@ -34,13 +66,8 @@ class SelfTestAction(ActionBase):
         if any(t.startswith("engine:ue") for t in traits):
             return await self._run_ue_self_test(context, files)
 
-        checks = []
-        passed = 0
-        total = 0
-
         if not files:
             return ActionResult(success=True, data={"self_test": {"passed": True, "total": 0, "checks": [], "summary": "无文件"}})
-
         # Phase -1: 落盘前先净化，剥掉围栏和无围栏回复散文，同步回 context["_files"]
         try:
             from content_sanitizer import find_content_defects, sanitize_delivery_files
@@ -50,22 +77,28 @@ class SelfTestAction(ActionBase):
         except Exception as e:
             logger.debug("SelfTest 预净化异常: %s", e)
 
-        file_names = list(files.keys())
-
-        # === Phase 0: 提前落盘（仅写入无污染缺陷的文件，防止把脏回复覆盖到干净磁盘文件上） ===
-        sop_cfg = context.get("sop_config") or {}
-        verify_disk = bool(sop_cfg.get("verify_disk_files", True))
-        if project_id and files:
+        repo = Path(context.get("repo_path") or git_manager.git_manager._repo_path(project_id))
+        with tempfile.TemporaryDirectory(prefix="ads-self-test-") as temp:
+            stage = Path(temp)
             try:
-                from content_sanitizer import find_content_defects
-                clean_to_flush = {
-                    fp: c for fp, c in files.items()
-                    if not isinstance(c, str) or not find_content_defects(c, fp)
-                }
-                if clean_to_flush:
-                    await self._flush_files_to_repo(project_id, clean_to_flush)
-            except Exception as e:
-                logger.warning("SelfTest 预落盘失败: %s", e)
+                missing = stage_candidates(stage, repo, files)
+            except (ValueError, OSError) as exc:
+                return ActionResult(success=False, data={"self_test": {"passed": False, "checks": [
+                    {"name": "磁盘落地", "passed": False, "detail": str(exc)}], "summary": "候选文件无法验证"}})
+            return await self._check_candidates(context, files, stage, missing)
+
+    async def _check_candidates(self, context, files, stage, missing):
+        project_id = context.get("project_id", "")
+        title = context.get("ticket_title", "")
+        docs_prefix = context.get("docs_prefix", "docs/")
+        module = context.get("module", "other")
+        checks = []
+        total = passed = 0
+        file_names = list(files)
+        verify_disk = (context.get("sop_config") or {}).get("verify_disk_files", True)
+        if missing:
+            total += 1
+            checks.append({"name": "入口依赖", "passed": False, "detail": "缺少文件：" + "；".join(missing[:8])})
 
         # 1. 文件产出
         total += 1
@@ -74,48 +107,19 @@ class SelfTestAction(ActionBase):
 
         # 2. 入口文件（磁盘为准）
         total += 1
-        has_entry = False
-        if project_id:
-            try:
-                from git_manager import git_manager
-                repo_dir = git_manager._repo_path(project_id)
-                has_entry = any((repo_dir / f).exists() for f in ("index.html", "main.py", "app.py"))
-            except Exception:
-                # 磁盘读异常时降级到内存检查
-                has_entry = any(f in files for f in ("index.html", "main.py", "app.py"))
-        else:
-            has_entry = any(f in files for f in ("index.html", "main.py", "app.py"))
+        has_entry = any((stage / f).is_file() for f in ("index.html", "main.py", "app.py"))
         checks.append({"name": "入口文件", "passed": has_entry, "detail": "存在" if has_entry else "缺少"})
         if has_entry: passed += 1
 
         # 3. 代码非空
         total += 1
-        non_empty = all(len(c.strip()) > 10 for c in files.values() if not c.strip().startswith("#"))
+        non_empty = all(bool(c.strip()) for c in files.values() if not c.strip().startswith("#"))
         checks.append({"name": "代码非空", "passed": non_empty, "detail": "通过" if non_empty else "存在空文件"})
         if non_empty: passed += 1
 
         # 4. 语法与内容污染检查（含 .py / .html / .json / .ts/.js 回复散文检测）
         total += 1
-        syntax_ok, syntax_errors = True, []
-        from content_sanitizer import find_content_defects
-        for fp, content in files.items():
-            if not isinstance(content, str):
-                continue
-            defects = find_content_defects(content, fp)
-            if defects:
-                syntax_errors.append(f"{fp}: {'; '.join(defects)}")
-                syntax_ok = False
-                continue
-            if fp.endswith(".py"):
-                try:
-                    compile(content, fp, "exec")
-                except SyntaxError as e:
-                    syntax_errors.append(f"{fp}: {e.msg} (line {e.lineno})")
-                    syntax_ok = False
-            elif fp.endswith(".html"):
-                if "<html" not in content.lower() and "<!doctype" not in content.lower() and not fp.endswith(".md"):
-                    syntax_errors.append(f"{fp}: 缺少 HTML 结构")
-                    syntax_ok = False
+        syntax_ok, syntax_errors = _check_file_syntax(files)
         checks.append({"name": "语法检查", "passed": syntax_ok, "detail": "通过" if syntax_ok else "; ".join(syntax_errors[:3])})
         if syntax_ok: passed += 1
 
@@ -128,7 +132,7 @@ class SelfTestAction(ActionBase):
         # === 6. 磁盘落地验证（核心：防"自测通过但文件未落盘"的假阳性） ===
         if verify_disk and project_id:
             total += 1
-            disk_check = await self._verify_disk_files(project_id, files)
+            disk_check = await self._verify_disk_files(project_id, files, root=stage)
             checks.append({
                 "name": "磁盘落地",
                 "passed": disk_check["ok"],
@@ -140,10 +144,9 @@ class SelfTestAction(ActionBase):
         summary = f"自测 {passed}/{total} 通过" + (" ✅" if passed == total else " ⚠️")
 
         # === 7. 截图预览（前端项目 + 有入口文件时）===
-        # 不再重复 flush —— Phase 0 已经写过盘
         screenshots = []
-        if has_entry and module in ("frontend", "design", "other") and project_id:
-            screenshots = await self._take_screenshot(project_id, title, docs_prefix)
+        if not missing and has_entry and module in ("frontend", "design", "other") and project_id:
+            screenshots = await self._take_screenshot(project_id, title, docs_prefix, root=stage)
             if screenshots:
                 total += 1
                 passed += 1
@@ -166,7 +169,7 @@ class SelfTestAction(ActionBase):
 
         notes_md = f"""# 开发笔记 — {title}
 
-> {datetime.now().strftime('%Y-%m-%d %H:%M')} | {'LLM' if not is_fallback else '降级'}
+> {wall_now().strftime('%Y-%m-%d %H:%M')} | {'LLM' if not is_fallback else '降级'}
 
 ## 产出文件
 {chr(10).join(f'- [{fp}](/app#repo?file={fp}) ({len(c)} chars)' for fp, c in files.items() if not fp.endswith('dev-notes.md'))}
@@ -180,9 +183,10 @@ class SelfTestAction(ActionBase):
 
         result_files = {f"{docs_prefix}dev-notes.md": notes_md}
 
+        media = {shot["url"]: Path(shot.pop("path")).read_bytes() for shot in screenshots}
         return ActionResult(
             success=True,
-            data={"self_test": {"passed": passed == total, "total": total, "passed_count": passed, "checks": checks, "summary": summary, "screenshots": screenshots}},
+            data={"_media_files": media, "self_test": {"passed": passed == total, "total": total, "passed_count": passed, "checks": checks, "summary": summary, "screenshots": screenshots}},
             files=result_files,
         )
 
@@ -229,19 +233,17 @@ class SelfTestAction(ActionBase):
         注：从前只写代码；现在连 .md/.txt 也一起写，_verify_disk_files 才能验证
         文档类产出（如 dev-notes.md）也成功落地。"""
         try:
-            from git_manager import git_manager
             for fp, content in files.items():
-                await git_manager.write_file(project_id, fp, content)
+                await git_manager.git_manager.write_file(project_id, fp, content)
             logger.debug("预写入 %d 个文件到仓库", len(files))
         except Exception as e:
             logger.warning("预写入文件失败: %s", e)
 
-    async def _verify_disk_files(self, project_id: str, files: Dict[str, str]) -> Dict[str, Any]:
+    async def _verify_disk_files(self, project_id: str, files: Dict[str, str], *, root=None) -> Dict[str, Any]:
         """逐文件验证磁盘上存在且大小合理（防"自测通过但文件未落盘"的假阳性）
         返回 {"ok": bool, "detail": str}"""
-        from git_manager import git_manager
         try:
-            repo = git_manager._repo_path(project_id)
+            repo = root if root is not None else git_manager.git_manager._repo_path(project_id)
         except Exception as e:
             return {"ok": False, "detail": f"仓库路径异常: {e}"}
 
@@ -271,17 +273,18 @@ class SelfTestAction(ActionBase):
             return {"ok": False, "detail": "; ".join(problems[:3])}
         return {"ok": True, "detail": f"{checked} 个文件已落盘"}
 
-    async def _take_screenshot(self, project_id: str, title: str, docs_prefix: str = "docs/") -> List[Dict]:
+    async def _take_screenshot(self, project_id: str, title: str, docs_prefix: str = "docs/", *, root=None) -> List[Dict]:
         """启动 HTTP server → Playwright 截图 → 保存到工单文档目录"""
-        from git_manager import git_manager
 
-        repo_dir = git_manager._repo_path(project_id)
+        repo_dir = root if root is not None else git_manager.git_manager._repo_path(project_id)
         index_path = repo_dir / "index.html"
         if not index_path.exists():
             return []
 
         # 截图保存到工单文档路径下（如 docs/{req_id}/{ticket_id}/screenshots/）
         screenshots_dir = repo_dir / docs_prefix.rstrip("/") / "screenshots"
+        if not screenshots_dir.resolve().is_relative_to(repo_dir.resolve()):
+            raise ValueError("截图路径超出自测目录")
         screenshots_dir.mkdir(parents=True, exist_ok=True)
 
         port = 19500 + (abs(hash(project_id)) % 500)
@@ -290,7 +293,7 @@ class SelfTestAction(ActionBase):
 
         try:
             proc = subprocess.Popen(
-                ["python", "-m", "http.server", str(port)],
+                ["python", "-m", "http.server", str(port), "--bind", "127.0.0.1"],
                 cwd=str(repo_dir), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             )
             await asyncio.sleep(2)
@@ -342,7 +345,6 @@ class SelfTestAction(ActionBase):
 
         # 方法 2: Chrome headless (系统已安装的 Chrome)
         try:
-            import shutil
             chrome = shutil.which("chrome") or shutil.which("google-chrome")
             if not chrome:
                 for p in [
@@ -381,12 +383,10 @@ class SelfTestAction(ActionBase):
         if not pid:
             return []
         try:
-            import asyncio, json
-            from database import db
             async def _fetch():
-                row = await db.fetch_one("SELECT traits FROM projects WHERE id = ?", (pid,))
+                row = await project_repo.find_trait_column(database.db, pid)
                 raw = (row or {}).get("traits") or "[]"
-                return json.loads(raw) if isinstance(raw, str) else list(raw or [])
+                return project_repo.decode_trait_json(raw) if isinstance(raw, str) else list(raw or [])
             loop = asyncio.get_event_loop()
             if loop.is_running():
                 return []  # 不阻塞；异步调用者直接传 traits 进来更好
@@ -401,7 +401,6 @@ class SelfTestAction(ActionBase):
 
         blocking issues > 0 → 立即 status=fail（省 UBT 时间）；进入 fix_issues 循环。
         """
-        from pathlib import Path as _P
         project_id = context.get("project_id", "")
         sop_cfg = context.get("sop_config") or {}
 
@@ -414,8 +413,7 @@ class SelfTestAction(ActionBase):
 
         # 定位仓库
         try:
-            from git_manager import git_manager
-            repo_path = _P(str(git_manager._repo_path(project_id))) if project_id else None
+            repo_path = _P(str(git_manager.git_manager._repo_path(project_id))) if project_id else None
         except Exception:
             repo_path = None
         if not repo_path or not repo_path.is_dir():

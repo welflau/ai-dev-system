@@ -1,4 +1,8 @@
 """启动时恢复项目设置、补录索引并同步资源。"""
+from repositories import environments as environments_repo
+from repositories import knowledge as knowledge_repo
+from repositories import projects as projects_repo
+import config
 import json
 import logging
 
@@ -12,9 +16,7 @@ async def restore_project_repositories(db):
     logger.info("Git 项目仓库目录: %s", PROJECTS_DIR)
 
     # 从数据库恢复自定义 git_repo_path 映射 + push remote 配置
-    projects = await db.fetch_all(
-        "SELECT id, git_repo_path, git_remote_url, git_remotes, git_push_remote FROM projects"
-    )
+    projects = await projects_repo.repository_settings(db)
     restored = 0
     for p in projects:
         repo_path = p.get("git_repo_path") or ""
@@ -31,9 +33,7 @@ async def restore_project_repositories(db):
         # 补全旧数据：git_remotes 空但 git_remote_url 有值 → 自动迁移
         git_remotes_raw = p.get("git_remotes") or "[]"
         if (git_remotes_raw == "[]" or not git_remotes_raw) and p.get("git_remote_url"):
-            await db.update("projects", {
-                "git_remotes": json.dumps([{"name": "origin", "url": p["git_remote_url"]}])
-            }, "id = ?", (p["id"],))
+            await projects_repo.restore_remote_list(db, json.dumps([{"name": "origin", "url": p["git_remote_url"]}]), project_id=p['id'])
 
     if restored:
         logger.info("已恢复 %d 个项目的自定义仓库路径映射", restored)
@@ -45,13 +45,9 @@ async def reset_stale_environments(db):
     # 并给出一个点进去 404 的链接。启动时统一重置。
     # 状态值与 api/projects.py 的自愈逻辑保持一致（inactive，不是 stopped）。
     try:
-        stale = await db.fetch_all(
-            "SELECT id FROM project_environments WHERE status = 'running'"
-        )
+        stale = await environments_repo.running_ids(db)
         if stale:
-            await db.execute(
-                "UPDATE project_environments SET status = 'inactive' WHERE status = 'running'"
-            )
+            await environments_repo.deactivate_running(db)
             logger.info("已重置 %d 条僵尸环境记录（上次退出时未清理的 running）", len(stale))
     except Exception as e:
         logger.warning("清理僵尸环境记录失败（非致命）: %s", e)
@@ -61,8 +57,7 @@ async def index_knowledge_documents(db):
     # 补录现有 docs 文件到 knowledge_index（首次启动迁移）
     try:
         from api.knowledge import _upsert_knowledge_index, GLOBAL_DOCS_DIR, PROJECTS_DIR as K_PROJECTS_DIR
-        from config import BASE_DIR as _BDIR
-        SYSTEM_ROOT = _BDIR.parent  # F:\A_Works\ai-dev-system
+        SYSTEM_ROOT = config.BASE_DIR.parent  # F:\A_Works\ai-dev-system
         indexed = 0
 
         # 1. 系统自身的 docs/ 和 dev-notes/（全局知识，filename 带前缀区分）
@@ -90,8 +85,8 @@ async def index_knowledge_documents(db):
                     indexed += 1
         # 强制 rebuild（确保 tokenizer 变更后旧数据被重建）
         # 先 integrity-check 刷新 FTS5 schema 缓存，再 rebuild
-        await db.execute("INSERT INTO knowledge_fts(knowledge_fts) VALUES('integrity-check')")
-        await db.execute("INSERT INTO knowledge_fts(knowledge_fts) VALUES('rebuild')")
+        await knowledge_repo.check_search_index(db)
+        await knowledge_repo.rebuild_search_index(db)
         if indexed:
             logger.info("知识库 FTS5 索引：补录 %d 个文档", indexed)
     except Exception as e:
@@ -102,14 +97,7 @@ async def index_finished_tickets(db):
     # 补录已完成工单到 tickets_fts（首次启动迁移）
     try:
         from api.knowledge import _upsert_tickets_fts
-        done_tickets = await db.fetch_all("""
-            SELECT t.id, t.project_id, t.title, t.description,
-                   (SELECT tl.detail FROM ticket_logs tl
-                    WHERE tl.ticket_id = t.id AND tl.action = 'reflection'
-                    ORDER BY tl.created_at DESC LIMIT 1) AS reflection_detail
-            FROM tickets t
-            WHERE t.status IN ('acceptance_passed', 'testing_done', 'deployed', 'development_done')
-        """)
+        done_tickets = await knowledge_repo.finished_tickets_for_index(db)
         fts_indexed = 0
         for t in done_tickets:
             text = f"{t['title']} {t['description'] or ''}"
@@ -119,7 +107,7 @@ async def index_finished_tickets(db):
                     root_cause = ref.get("reflection", {}).get("root_cause", "")
                     if root_cause:
                         text += f" {root_cause}"
-                except Exception:
+                except (AttributeError, TypeError, ValueError):
                     pass
             await _upsert_tickets_fts(t["id"], t["project_id"], text)
             fts_indexed += 1

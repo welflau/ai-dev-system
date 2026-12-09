@@ -1,6 +1,7 @@
 """
 GetFailureCasesAction — 查询失败案例库
 """
+import database
 import logging
 from typing import Any, Dict
 
@@ -62,7 +63,6 @@ class GetFailureCasesAction(ActionBase):
         limit = min(int(context.get("limit") or 10), 30)
 
         try:
-            from database import db
 
             conditions = ["project_id = ?"]
             params: list = [project_id]
@@ -80,7 +80,7 @@ class GetFailureCasesAction(ActionBase):
                 params.extend([f"%{query}%", f"%{query}%", f"%{query}%"])
 
             where = " AND ".join(conditions)
-            rows = await db.fetch_all(
+            rows = await database.db.fetch_all(
                 f"""SELECT id, failure_type, ticket_title, root_cause,
                            strategy_change, specific_changes, confidence,
                            resolved, created_at

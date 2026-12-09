@@ -26,7 +26,7 @@ import urllib.error
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Awaitable, Callable, Dict, List, Optional, Sequence, Tuple
 
 from config import settings
 # 异常类定义在叶子模块 errors（拆环）；这里重导出，保持
@@ -103,7 +103,8 @@ ALLOWED_PROVIDERS = tuple(PROVIDERS.keys())
 
 _PROVIDER_ALIASES = {
     "lightai": "lightai", "kling": "lightai", "可灵": "lightai",
-    "minimax_h3": "minimax_h3", "minimax": "minimax_h3", "h3": "minimax_h3",
+    "minimax_h3": "minimax_h3", "minimaxh3": "minimax_h3", "minimax h3": "minimax_h3",
+    "minimax": "minimax_h3", "h3": "minimax_h3",
     "mnmx": "minimax_h3", "鼠鼠": "minimax_h3",
 }
 
@@ -412,6 +413,7 @@ async def generate_video(
     aspect_ratio: Optional[str] = "16:9 (Widescreen)",
     files: Optional[Sequence[CloudVideoFile]] = None,
     dest: Optional[Path] = None,
+    on_submitted: Optional[Callable[[str], Awaitable[None]]] = None,
 ) -> Dict[str, Any]:
     """提交 → 轮询 → 取直链 →（可选）下载，返回结构化结果，不碰 ActionResult。
 
@@ -423,6 +425,8 @@ async def generate_video(
         duration=duration, aspect_ratio=aspect_ratio, files=files,
     )
     task_id = started["task_id"]
+    if on_submitted is not None:
+        await on_submitted(task_id)
     interval = max(1.0, float(settings.MINIMAX_H3_POLL_INTERVAL))
     max_polls = max(1, int(settings.MINIMAX_H3_MAX_POLLS))
 
@@ -468,6 +472,8 @@ async def generate_video_with_provider(
     *,
     prompt: str,
     dest: Optional[Path] = None,
+    project_id: str = "",
+    ticket_id: str = "",
     # minimax_h3 参数
     task_name: str = TASK_T2V,
     resolution: Optional[str] = "1",
@@ -491,7 +497,8 @@ async def generate_video_with_provider(
     from ai_gen_tasks import record_task, update_task
     aigen_id = await record_task(
         kind="video", provider=name, status="waiting",
-        prompt=prompt, source="cloud_video",
+        prompt=prompt, source="cloud_video", project_id=project_id, ticket_id=ticket_id,
+        engine=task_name if name == "minimax_h3" else str((lightai_req or {}).get("engine") or "kling"),
     )
 
     # 生成任务排队：时段感知 FIFO 信号量，一个名额覆盖「提交 + 429 退避 + 轮询 + 下载」全程。
@@ -508,9 +515,13 @@ async def generate_video_with_provider(
                 req.setdefault("prompt", prompt)
                 result = await lightai.generate(req, dest)
             elif name == "minimax_h3":
+                async def remember_submission(remote_id: str) -> None:
+                    await update_task(aigen_id, external_task_id=remote_id)
+
                 result = await generate_video(
                     prompt=prompt, task_name=task_name, resolution=resolution,
                     duration=duration, aspect_ratio=aspect_ratio, files=files, dest=dest,
+                    on_submitted=remember_submission,
                 )
                 result = {"provider": "minimax_h3", **result}
             else:

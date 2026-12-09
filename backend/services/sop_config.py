@@ -1,5 +1,5 @@
 """SOP 编辑器的流程视图与配置保存；不依赖 HTTP 或全局编排器。"""
-from datetime import datetime
+from time_utils import wall_now
 from pathlib import Path
 from typing import Callable
 
@@ -31,7 +31,7 @@ def save_config(body: dict, directory: Path, reload_sop: Callable[[], object]) -
     sop_file = directory / "default_sop.yaml"
     backup_dir = directory / "backups"
     backup_dir.mkdir(parents=True, exist_ok=True)
-    backup = backup_dir / f"default_sop_{datetime.now():%Y%m%d-%H%M%S}.yaml"
+    backup = backup_dir / f"default_sop_{wall_now():%Y%m%d-%H%M%S}.yaml"
     if sop_file.exists():
         backup.write_text(sop_file.read_text(encoding="utf-8"), encoding="utf-8")
 

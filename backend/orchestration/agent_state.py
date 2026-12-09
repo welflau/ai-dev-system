@@ -16,6 +16,11 @@ tickets 表的 current_action 等四列驱动工单面板的「当前进度」�
 - 状态都放在 `orch` 上，这个模块自己不存状态。
 - 函数内的延迟导入保持原样，测试的打桩打在这些源模块上。
 """
+from repositories import tickets as tickets_repo
+from optional_effects import best_effort
+import events
+import re as _re
+import time as _time
 import logging
 from typing import Dict
 
@@ -66,13 +71,7 @@ async def set_ticket_current_action(orch, db, ticket_id: str, action_label: str)
         return
     try:
         ts = now_iso()
-        await db.update("tickets", {
-            "current_action": action_label,
-            "current_action_started_at": ts,
-            "current_action_latest_log": None,
-            "current_action_updated_at": ts,
-            "updated_at": ts,
-        }, "id = ?", (ticket_id,))
+        await tickets_repo.begin_action(db, action_label, ts, ticket_id=ticket_id)
     except Exception as e:
         logger.debug("set_ticket_current_action 失败（忽略）: %s", e)
 
@@ -82,12 +81,7 @@ async def clear_ticket_current_action(orch, db, ticket_id: str):
     if not ticket_id:
         return
     try:
-        await db.update("tickets", {
-            "current_action": None,
-            "current_action_started_at": None,
-            "current_action_latest_log": None,
-            "current_action_updated_at": None,
-        }, "id = ?", (ticket_id,))
+        await tickets_repo.clear_action_progress(db, ticket_id=ticket_id)
     except Exception as e:
         logger.debug("clear_ticket_current_action 失败（忽略）: %s", e)
 
@@ -98,8 +92,6 @@ def make_ticket_progress_callback(orch, db, project_id: str, ticket_id: str):
     返回 async callable(line: str) → None；闭包维护 state（上次时间 / 上次 line）。
     UE actions 把它接入自己的 stdout 流式 pump 即可，不改变原有 log_callback 契约。
     """
-    import re as _re
-    import time as _time
 
     # 命中这些关键字才写进度（避免 UBT 200 行/秒打爆 SQLite）
     important_re = _re.compile(
@@ -126,25 +118,16 @@ def make_ticket_progress_callback(orch, db, project_id: str, ticket_id: str):
         state["last_t"] = now
         state["last_line"] = line
         ts = now_iso()
-        try:
-            await db.update("tickets", {
-                "current_action_latest_log": line,
-                "current_action_updated_at": ts,
-                "updated_at": ts,
-            }, "id = ?", (ticket_id,))
-        except Exception:
-            pass
+        with best_effort("store latest action progress"):
+            await tickets_repo.record_action_log(db, line, ts, ticket_id=ticket_id)
         # 推 SSE 给前端 drawer 订阅
-        try:
-            from events import event_manager
-            await event_manager.publish_to_project(
+        with best_effort("ticket_action_progress"):
+            await events.event_manager.publish_to_project(
                 project_id, "ticket_action_progress", {
                     "ticket_id": ticket_id,
                     "latest_log": line,
                     "latest_log_at": ts,
                 },
             )
-        except Exception:
-            pass
 
     return _cb

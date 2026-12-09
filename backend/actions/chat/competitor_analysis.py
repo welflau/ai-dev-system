@@ -11,6 +11,9 @@ CompetitorAnalysisAction — 竞品反拆
   用户在项目 AI 助手里说：「分析一下 {游戏名} 这个游戏」
   ChatAssistant 调用此 Action，URL 从对话中提取
 """
+import config
+import database
+import utils
 import hashlib
 import json
 import logging
@@ -77,7 +80,6 @@ class CompetitorAnalysisAction(ActionBase):
         }
 
     async def run(self, context: Dict[str, Any]) -> ActionResult:
-        from llm_client import llm_client
 
         url        = (context.get("url") or "").strip()
         game_name  = (context.get("game_name") or "").strip()
@@ -119,7 +121,7 @@ URL：{url}
             instruction="[MODE: EXPLORE] 你是游戏/产品分析师，对竞品进行专业的结构化反拆。保持客观，挖掘可借鉴的设计。",
         )
 
-        await node.fill(req=req_context, llm=llm_client, max_tokens=4000)
+        await node.fill(req=req_context, llm=self.model_client, max_tokens=4000)
         output = node.instruct_content
 
         if not output or not output.core_loop:
@@ -217,8 +219,7 @@ def _build_report_md(output: CompetitorAnalysisOutput, url: str, focus: str) -> 
 
 async def _save_to_design_knowledge(game_name: str, report_md: str) -> str:
     """保存报告到 G_DesignKnowledge"""
-    from config import settings
-    kb_path = Path(settings.GLOBAL_KNOWLEDGE_LOCAL_PATH)
+    kb_path = Path(config.settings.GLOBAL_KNOWLEDGE_LOCAL_PATH)
     if not kb_path.exists():
         return ""
 
@@ -239,22 +240,20 @@ async def _sync_to_db(rel_path: str, game_name: str, output: CompetitorAnalysisO
                       project_id: str) -> None:
     """将报告同步到 planning_knowledge 表"""
     try:
-        from database import db
-        from utils import now_iso
         asset_id = "DKB-comp-" + hashlib.md5(rel_path.encode()).hexdigest()[:8]
         tags = json.dumps(
             ["competitor", output.genre, game_name] + output.key_insights.split()[:3],
             ensure_ascii=False,
         )
         content = f"# {game_name}\n\n核心循环：{output.core_loop}\n\n洞察：{output.key_insights}"
-        await db.execute("""
+        await database.db.execute("""
             INSERT INTO planning_knowledge
             (id, filename, title, category, subcategory, tags, content, summary, updated_at)
             VALUES (?,?,?,?,?,?,?,?,?)
             ON CONFLICT(filename) DO UPDATE SET
                 content=excluded.content, summary=excluded.summary, updated_at=excluded.updated_at
         """, (asset_id, rel_path, game_name, "competitors", output.genre,
-              tags, content, content[:200], now_iso()))
+              tags, content, content[:200], utils.now_iso()))
         logger.info("planning_knowledge 已入库: %s", game_name)
     except Exception as e:
         logger.warning("竞品报告入库失败: %s", e)

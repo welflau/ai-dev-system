@@ -23,11 +23,12 @@ SQLite 的 LIKE 天然支持中文 UTF-8，无需额外处理。
 
 详见 docs/20260420_02_失败案例库实现方案.md
 """
+import database
+from time_utils import utc_now
 import json
 import logging
 import re
 import uuid
-from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
 logger = logging.getLogger("failure_library")
@@ -82,7 +83,7 @@ def _extract_keywords(text: str, max_keywords: int = 30) -> str:
 
 
 def _now_iso() -> str:
-    return datetime.now(timezone.utc).isoformat()
+    return utc_now().isoformat()
 
 
 def _truncate(s: str, n: int) -> str:
@@ -111,7 +112,6 @@ class FailureLibrary:
         """写一条失败案例。幂等性不保证——同一次反思调两次会写两行，
         由 orchestrator 确保只在写反思日志时调一次。
         Returns: 新写入行的 id；异常时返回 None（降级，不阻塞主流程）。"""
-        from database import db
 
         root_cause = (reflection.get("root_cause") or "").strip()
         if not root_cause:
@@ -138,7 +138,7 @@ class FailureLibrary:
         case_id = str(uuid.uuid4())
         now = _now_iso()
         try:
-            await db.execute(
+            await database.db.execute(
                 """INSERT INTO failure_cases (
                     id, project_id, requirement_id, ticket_id,
                     agent_type, module, failure_type,
@@ -183,7 +183,6 @@ class FailureLibrary:
         返回裁剪后的字段：root_cause / strategy_change / specific_changes /
         resolved / ticket_title / confidence。每字段最多 200 字。
         无匹配或异常 → 空列表（不阻塞主流程）。"""
-        from database import db
 
         # 从当前工单描述抽关键词做软匹配
         query_keywords = _extract_keywords(ticket_description).split()
@@ -227,7 +226,7 @@ class FailureLibrary:
         params.append(limit)
 
         try:
-            rows = await db.fetch_all(sql, tuple(params))
+            rows = await database.db.fetch_all(sql, tuple(params))
         except Exception as e:
             logger.warning("FailureLibrary.search_similar 查询失败: %s", e)
             return []
@@ -256,13 +255,12 @@ class FailureLibrary:
         """把某工单的所有 failure_cases 标记为已解决。
         典型场景：ticket 验收通过（acceptance_passed）。
         Returns: 受影响行数。"""
-        from database import db
 
         if not ticket_id:
             return 0
         now = _now_iso()
         try:
-            cursor = await db.execute(
+            cursor = await database.db.execute(
                 """UPDATE failure_cases
                       SET resolved = 1, resolved_at = ?, updated_at = ?
                     WHERE ticket_id = ? AND resolved = 0""",
@@ -281,16 +279,15 @@ class FailureLibrary:
         """一次性回灌：扫描现有 ticket_logs(action='reflection') → 写 failure_cases。
         幂等性：按 (ticket_id, root_cause) 去重。
         Returns: 新写入的行数。"""
-        from database import db
 
         # 已存在的 (ticket_id, root_cause) 组合
-        existing = await db.fetch_all(
+        existing = await database.db.fetch_all(
             "SELECT ticket_id, root_cause FROM failure_cases"
         )
         existing_set = {(r["ticket_id"], r["root_cause"]) for r in existing}
 
         # 所有历史反思日志
-        logs = await db.fetch_all(
+        logs = await database.db.fetch_all(
             """SELECT tl.id AS log_id, tl.ticket_id, tl.requirement_id, tl.project_id,
                       tl.agent_type, tl.detail, tl.action, tl.created_at,
                       t.title, t.description, t.module
@@ -304,7 +301,7 @@ class FailureLibrary:
         for log in logs:
             try:
                 detail = json.loads(log["detail"]) if log["detail"] else {}
-            except Exception:
+            except (ValueError, TypeError):
                 continue
             reflection = detail.get("reflection") if isinstance(detail, dict) else None
             if not isinstance(reflection, dict):

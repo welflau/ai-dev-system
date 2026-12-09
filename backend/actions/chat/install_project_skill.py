@@ -4,6 +4,8 @@ InstallProjectSkillAction — AI 对话中为当前项目安装 / 卸载 Marketp
 供 ChatAssistant 在对话里处理类似
 "帮我安装联网搜索 skill"、"把 multi-search-engine 加进来" 的用户意图。
 """
+from pathlib import Path
+import shutil
 import logging
 from typing import Any, Dict
 
@@ -70,7 +72,6 @@ class InstallProjectSkillAction(ActionBase):
             return ActionResult(success=False, error=f"未知 action: {action}")
 
     async def _list(self, project_id: str) -> ActionResult:
-        from pathlib import Path
         from actions.chat.load_skill import _get_project_agent_skills_dir
 
         marketplace_dir = Path(__file__).parent.parent.parent / "skills" / "marketplace"
@@ -96,8 +97,6 @@ class InstallProjectSkillAction(ActionBase):
         )
 
     async def _install(self, project_id: str, dir_name: str) -> ActionResult:
-        import shutil
-        from pathlib import Path
         from actions.chat.load_skill import _get_project_agent_skills_dir
 
         marketplace_dir = Path(__file__).parent.parent.parent / "skills" / "marketplace"
@@ -130,7 +129,6 @@ class InstallProjectSkillAction(ActionBase):
         )
 
     async def _uninstall(self, project_id: str, dir_name: str) -> ActionResult:
-        import shutil
         from actions.chat.load_skill import _get_project_agent_skills_dir
 
         agent_dir = await _get_project_agent_skills_dir(project_id)

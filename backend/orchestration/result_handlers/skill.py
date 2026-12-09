@@ -3,6 +3,9 @@
 调用方通过 is_skill_run_result 识别 skill 结果，宿主 Role 可以是任何 Agent。
 本处理器已自行收尾，始终返回 HANDLED，避免调用方重复通知和派单。
 """
+from ticket_stages import stage_is_ready
+from repositories import artifacts as artifacts_repo
+from repositories import tickets as tickets_repo
 import asyncio
 import json
 import logging
@@ -11,9 +14,8 @@ from typing import Any, Dict, List, Optional
 
 from events import event_manager
 from models import TicketStatus
-from orchestration.result_flow import update_current_ticket
+from orchestration.result_handlers.content_stage import finish
 from orchestration.result_handlers.context import HANDLED, ResultContext
-from utils import now_iso
 
 # 沿用拆分前的 logger 名，现有的日志过滤和采集规则不受影响。
 logger = logging.getLogger("orchestrator")
@@ -63,7 +65,7 @@ async def handle_skill(ctx: ResultContext) -> Optional[str]:
 
 def _classify_status(status: str, skill_id: str, cfg: Dict, artifacts: List[Dict], result: Dict) -> str:
     """预算豁免要求全部声明产物；人审只需至少一种可审产物。"""
-    if status == "budget_exceeded" and skill_produces_satisfied(cfg, artifacts):
+    if status == "budget_exceeded" and not (cfg.get("_human_gate") or cfg.get("_ready_status")) and skill_produces_satisfied(cfg, artifacts):
         # 工具可能在预算耗尽前已写完产物，按 partial 收尾，避免重跑。
         logger.info("⏱ skill %s 超预算但产出齐全（%d 个），按成功处理", skill_id, len(artifacts))
         return "partial"
@@ -80,24 +82,14 @@ def _classify_status(status: str, skill_id: str, cfg: Dict, artifacts: List[Dict
     return status
 
 
-async def _save_status(ctx: ResultContext, new_status: str, **fields) -> None:
-    # 保留收到时的 JSON 快照；人审缺产物时，诊断会使用后来补写的错误原因。
-    await update_current_ticket(ctx.db, ctx.ticket_id, ctx.current_status, {
-        "status": new_status, "result": ctx.result_json, **fields, "updated_at": now_iso(),
-    }, run_id=ctx.run_id)
-
-
 async def _record_waiting(ctx: ResultContext, run: _SkillRun, new_status: str) -> None:
     gate_files = skill_gate_file_paths(ctx.result)
     waiting = ctx.result.get("waiting_human") or {}
     if not isinstance(waiting, dict):
         waiting = {}
-    await _save_status(ctx, new_status)
-    await ctx.orch._log(
-        ctx.project_id, ctx.requirement_id, ctx.ticket_id, ctx.agent_name,
-        "complete", ctx.current_status, new_status,
-        f"skill {run.skill_id} 等待人工确认（{run.rounds} 轮）", "info",
-        detail_data={
+    await finish(ctx, new_status,
+        f"skill {run.skill_id} 等待人工确认（{run.rounds} 轮）", action="complete", level="info",
+        detail={
             "skill_id": run.skill_id, "skill_status": run.status,
             "outputs": run.outputs[:20], "rounds": run.rounds, "run_as_agent": ctx.agent_name,
             "files": gate_files[:20], "file_paths": gate_files[:20],
@@ -116,16 +108,12 @@ async def _record_waiting(ctx: ResultContext, run: _SkillRun, new_status: str) -
 
 
 async def _record_completion(ctx: ResultContext, run: _SkillRun, new_status: str) -> None:
-    await _save_status(ctx, new_status)
     kinds = [a.get("kind") for a in run.artifacts if a.get("kind")]
     partial = run.status == "partial"
-    await ctx.orch._log(
-        ctx.project_id, ctx.requirement_id, ctx.ticket_id, ctx.agent_name,
-        "complete", ctx.current_status, new_status,
+    await finish(ctx, new_status,
         f"skill {run.skill_id} {'部分完成' if partial else '完成'}"
-        f"（{run.rounds} 轮，{len(run.outputs)} 个产出）",
-        "warning" if partial else "info",
-        detail_data={
+        f"（{run.rounds} 轮，{len(run.outputs)} 个产出）", action="complete", level="warning" if partial else "info",
+        detail={
             "skill_id": run.skill_id, "skill_status": run.status,
             "outputs": run.outputs[:20], "artifact_kinds": kinds,
             "rounds": run.rounds, "run_as_agent": ctx.agent_name,
@@ -142,13 +130,9 @@ async def _record_completion(ctx: ResultContext, run: _SkillRun, new_status: str
 
 async def _record_skip(ctx: ResultContext, run: _SkillRun, new_status: str) -> None:
     # 跳到成功态，避免同一条规则反复命中不可用的 skill。
-    await _save_status(ctx, new_status)
-    await ctx.orch._log(
-        ctx.project_id, ctx.requirement_id, ctx.ticket_id, ctx.agent_name,
-        "skip", ctx.current_status, new_status,
-        f"skill {run.skill_id} 不可用，已跳过 | {str(ctx.result.get('message') or '')[:200]}",
-        "warning",
-        detail_data={
+    await finish(ctx, new_status,
+        f"skill {run.skill_id} 不可用，已跳过 | {str(ctx.result.get('message') or '')[:200]}", action="skip", level="warning",
+        detail={
             "skill_id": run.skill_id, "reason": ctx.result.get("message"), "run_as_agent": ctx.agent_name,
         },
     )
@@ -158,10 +142,7 @@ async def _record_blocked(ctx: ResultContext, run: _SkillRun, new_status: str) -
     """失败不自动重试；用本地诊断同时更新工单和通知。"""
     fail_msg = str(ctx.result.get("message") or f"skill {run.skill_id} 未成功")
     try:
-        rows = await ctx.db.fetch_all(
-            "SELECT path FROM artifacts WHERE ticket_id = ? ORDER BY created_at DESC LIMIT 20",
-            (ctx.ticket_id,),
-        )
+        rows = await artifacts_repo.recent_paths(ctx.db, ctx.ticket_id)
         extra_files = [r.get("path") for r in (rows or []) if r.get("path")]
     except Exception:
         extra_files = []
@@ -170,13 +151,11 @@ async def _record_blocked(ctx: ResultContext, run: _SkillRun, new_status: str) -
         error_msg=fail_msg, action=ctx.action, outputs=run.outputs,
         artifacts=run.artifacts, extra_files=extra_files,
     )
-    await _save_status(ctx, new_status, diagnosis=json.dumps(diagnosis, ensure_ascii=False))
-    await ctx.orch._log(
-        ctx.project_id, ctx.requirement_id, ctx.ticket_id, ctx.agent_name,
-        "blocked", ctx.current_status, new_status,
+    await finish(ctx, new_status,
         f"skill {run.skill_id} 执行失败（{run.status}），已标记 blocked "
-        f"等待人工介入 | {fail_msg[:300]}", "error",
-        detail_data={
+        f"等待人工介入 | {fail_msg[:300]}", action="blocked", level="error",
+        diagnosis=json.dumps(diagnosis, ensure_ascii=False),
+        detail={
             "skill_id": run.skill_id, "skill_status": run.status,
             "error": fail_msg, "outputs": run.outputs[:20], "rounds": run.rounds,
             "run_as_agent": ctx.agent_name,
@@ -204,10 +183,10 @@ async def _publish_and_continue(ctx: ResultContext, new_status: str) -> None:
          "to": new_status, "agent": ctx.agent_name},
     )
     if (new_status == ctx.current_status or new_status == TicketStatus.BLOCKED.value
-            or str(new_status).endswith("_ready")):
+            or stage_is_ready(str(new_status))):
         return
     await asyncio.sleep(0.5)
-    updated = await ctx.db.fetch_one("SELECT status FROM tickets WHERE id = ?", (ctx.ticket_id,))
+    updated = await tickets_repo.status_row(ctx.db, ctx.ticket_id)
     if updated:
         rules = await ctx.orch._get_rules_for_project(ctx.project_id, ticket_type=ctx.ticket.get("type"))
         if updated["status"] in rules:

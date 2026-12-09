@@ -7,37 +7,20 @@ GET  /api/system/settings/{key}    — 读取单个值
 """
 from fastapi import APIRouter
 from pydantic import BaseModel
-from typing import Dict, Optional
+from typing import Dict
 
 from database import db
-from utils import now_iso
+from repositories import system_settings
+from repositories.system_settings import DEFAULTS as _DEFAULTS
 
 router = APIRouter(prefix="/api/system", tags=["system"])
 
-# 默认值（首次读取时若 DB 无记录则返回此值）
-_DEFAULTS: Dict[str, str] = {
-    "projects_default_dir": r"F:\ADS_Projects",
-    "github_default_org":   "AiDS-Projects",
-}
-
-
 async def get_setting(key: str) -> str:
-    """读取单个设置值，不存在时返回默认值"""
-    row = await db.fetch_one(
-        "SELECT value FROM system_settings WHERE key = ?", (key,)
-    )
-    if row:
-        return row["value"]
-    return _DEFAULTS.get(key, "")
+    return await system_settings.get(db, key)
 
 
 async def get_all_settings() -> Dict[str, str]:
-    """读取所有设置，合并默认值"""
-    rows = await db.fetch_all("SELECT key, value FROM system_settings")
-    result = dict(_DEFAULTS)   # 先填默认值
-    for r in rows:
-        result[r["key"]] = r["value"]   # DB 值覆盖默认
-    return result
+    return await system_settings.all_values(db)
 
 
 @router.get("/settings")
@@ -57,11 +40,4 @@ class SettingsUpdate(BaseModel):
 
 @router.post("/settings")
 async def update_settings(body: SettingsUpdate):
-    now = now_iso()
-    for key, value in body.settings.items():
-        await db.execute(
-            "INSERT INTO system_settings (key, value, updated_at) VALUES (?, ?, ?) "
-            "ON CONFLICT(key) DO UPDATE SET value=?, updated_at=?",
-            (key, value, now, value, now),
-        )
-    return {"updated": list(body.settings.keys())}
+    return {"updated": await system_settings.save(db, body.settings)}

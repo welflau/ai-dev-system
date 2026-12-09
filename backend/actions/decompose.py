@@ -9,7 +9,6 @@ from typing import Any, Dict
 from actions.base import ActionBase, ActionResult
 from actions.action_node import ActionNode
 from actions.schemas import DecomposeOutput
-from llm_client import llm_client
 
 logger = logging.getLogger("action.decompose")
 
@@ -59,21 +58,13 @@ class DecomposeAction(ActionBase):
                 code_context += f"\n## 项目文件（{len(code_files)} 个）\n" + "\n".join(f"  - {f}" for f in code_files[:15]) + "\n"
 
         traits = context.get("project_traits") or []
-        video_section = ""
-        if "pipeline:video" in traits or "category:video" in traits:
-            video_section = """
-## 项目类型：AI 视频 / 漫剧
-本项目走导演制片（小说 → 分镜 → 生图 → 配音 → 合成），不是软件工程。
-拆单必须是制片工作包，例如：第一集工作包/视频简报、讲稿与分镜、视觉与声音、试生成、成片交付。
-禁止拆成网站/App 页面、Next.js、路由、mock API、脚手架这类开发工单。
-工单 module 用 video 或 production。
-"""
-
-        req_context = f"""## 需求
-标题: {title}
-描述: {description}
-优先级: {priority}
-{summary_section}{code_context}{video_section}
+        video = "pipeline:video" in traits or "category:video" in traits
+        rules = """## 视频制片拆单规则
+一张 feature 工单会执行从简报到交付的完整 Director 流程。按独立作品拆：
+一支短片（即使包含多幕、多段、反复试片）只建一单。仅委托多部独立交付的作品时按作品分别建单。
+简报、剧本、声音、画风、分镜、首段试片、批量片段是同一工单的阶段，不为这些阶段单独建票。
+保留原稿仓库路径、人物、叙事模式及验收规格，module 用 production，dependencies 只引用真正依赖的作品索引。
+""" if video else """
 ## 拆单规则
 
 **首先判断复杂度**:
@@ -89,7 +80,8 @@ class DecomposeAction(ActionBase):
 - **dependencies 必须填**：填当前工单依赖的前置工单索引列表（0-based int）
   - 无前置 → []；工单1 依赖工单0 → [0]；工单2 同时依赖0和1 → [0,1]
   - 复杂需求应形成有序链，避免所有工单平行开发互相冲突，示例：
-    [{{"title":"建数据模型","dependencies":[]}}, {{"title":"实现逻辑","dependencies":[0]}}, {{"title":"写UI","dependencies":[1]}}]"""
+    [{"title":"建数据模型","dependencies":[]}, {"title":"实现逻辑","dependencies":[0]}, {"title":"写UI","dependencies":[1]}]"""
+        req_context = f"## 需求\n标题: {title}\n描述: {description}\n优先级: {priority}\n{summary_section}{code_context}\n{rules}"
 
         # Self-Consistency 投票（opt-in via SOP config）：
         # 拆单是典型的主观发散任务（同一个需求不同拆法差异很大），开启后生成 N=3 候选
@@ -101,7 +93,8 @@ class DecomposeAction(ActionBase):
             return ActionNode(
                 key="decompose",
                 expected_type=DecomposeOutput,
-                instruction="作为产品经理，先判断需求复杂度（simple/medium/complex），再合理拆单。简单需求不要过度拆分。每个工单必须填写 dependencies 字段（前置工单的0-based索引列表），确保工单形成有序的依赖链而非全部平行。",
+                instruction=("作为制片人，按需求中独立交付的作品数建单，不按制作阶段或镜头建单。"
+                             if video else "作为产品经理，先判断需求复杂度（simple/medium/complex），再合理拆单。简单需求不要过度拆分。每个工单必须填写 dependencies 字段（前置工单的0-based索引列表），确保工单形成有序的依赖链而非全部平行。"),
             )
 
         vote_info = None
@@ -111,7 +104,7 @@ class DecomposeAction(ActionBase):
             temp = float(sop_cfg.get("consistency_temperature", 0.8) or 0.8)
             try:
                 best_node, all_nodes, judge_info = await fill_with_consistency(
-                    _new_node, req=req_context, llm=llm_client,
+                    _new_node, req=req_context, llm=self.model_client,
                     n=n, temperature=temp, max_tokens=4000,
                     task_desc=f"为需求「{title}」做合理拆单（不过度拆分简单需求）",
                 )
@@ -127,10 +120,10 @@ class DecomposeAction(ActionBase):
             except Exception as e:
                 logger.warning("Self-Consistency 失败，降级到单次调用: %s", e)
                 node = _new_node()
-                await node.fill(req=req_context, llm=llm_client, max_tokens=4000)
+                await node.fill(req=req_context, llm=self.model_client, max_tokens=4000)
         else:
             node = _new_node()
-            await node.fill(req=req_context, llm=llm_client, max_tokens=4000)
+            await node.fill(req=req_context, llm=self.model_client, max_tokens=4000)
 
         output = node.instruct_content
         if output and output.tickets:
@@ -152,13 +145,13 @@ class DecomposeAction(ActionBase):
 
         # 降级
         logger.warning("⚠️ 需求拆单 LLM 失败，使用降级")
-        return self._fallback(title, description, docs_prefix)
+        return self._fallback(title, description, docs_prefix, video=video)
 
-    def _fallback(self, title: str, description: str, docs_prefix: str) -> ActionResult:
+    def _fallback(self, title: str, description: str, docs_prefix: str, *, video: bool = False) -> ActionResult:
         tickets = [
-            {"title": f"{title}", "description": description[:200],
-             "type": "feature", "module": "frontend", "priority": 2, "estimated_hours": 4,
-             "subtasks": ["实现功能", "自测验证"], "dependencies": []},
+            {"title": f"{title}", "description": description if video else description[:200],
+             "type": "feature", "module": "production" if video else "frontend", "priority": 2, "estimated_hours": 4,
+             "subtasks": [] if video else ["实现功能", "自测验证"], "dependencies": []},
         ]
         return ActionResult(
             success=True,

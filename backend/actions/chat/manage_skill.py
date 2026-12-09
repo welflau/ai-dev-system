@@ -6,6 +6,9 @@ ManageSkillAction — AI 助手直接启用/禁用全局或项目 Skill
   disable — 禁用
   status  — 查看当前开关状态（支持模糊匹配 skill_id 前缀）
 """
+import database
+import utils
+import uuid
 import json
 import logging
 from typing import Any, Dict, List
@@ -62,8 +65,6 @@ class ManageSkillAction(ActionBase):
         scope   = (context.get("scope") or "global").strip().lower()
         project_id = context.get("project_id")
 
-        from database import db
-        from utils import now_iso
         from skills import skill_loader
 
         # ── 获取所有可用 skill_id ──────────────────────────────────────────
@@ -84,7 +85,7 @@ class ManageSkillAction(ActionBase):
         if action == "status":
             targets = _expand(skill_ids) if skill_ids else all_ids
             # 读取全局覆盖
-            rows = await db.fetch_all(
+            rows = await database.db.fetch_all(
                 "SELECT skill_id, enabled FROM global_skill_settings"
             )
             global_overrides = {r["skill_id"]: bool(r["enabled"]) for r in rows}
@@ -96,7 +97,7 @@ class ManageSkillAction(ActionBase):
                 enabled_global = global_overrides.get(sid, enabled_default)
 
                 if scope == "project" and project_id:
-                    proj_row = await db.fetch_one(
+                    proj_row = await database.db.fetch_one(
                         "SELECT enabled FROM project_skills WHERE project_id=? AND skill_id=?",
                         (project_id, sid),
                     )
@@ -133,32 +134,31 @@ class ManageSkillAction(ActionBase):
             return ActionResult(success=False, error=f"未找到匹配的 Skill：{skill_ids}")
 
         enabled_val = 1 if action == "enable" else 0
-        now = now_iso()
+        now = utils.now_iso()
         changed = []
 
         for sid in targets:
             try:
                 if scope == "project" and project_id:
                     # 项目级：upsert project_skills
-                    existing = await db.fetch_one(
+                    existing = await database.db.fetch_one(
                         "SELECT id FROM project_skills WHERE project_id=? AND skill_id=?",
                         (project_id, sid),
                     )
                     if existing:
-                        await db.execute(
+                        await database.db.execute(
                             "UPDATE project_skills SET enabled=? WHERE project_id=? AND skill_id=?",
                             (enabled_val, project_id, sid),
                         )
                     else:
-                        import uuid
-                        await db.execute(
+                        await database.db.execute(
                             "INSERT INTO project_skills (id, project_id, skill_id, source, enabled, created_at) "
                             "VALUES (?, ?, ?, 'global', ?, ?)",
                             (str(uuid.uuid4()), project_id, sid, enabled_val, now),
                         )
                 else:
                     # 全局：upsert global_skill_settings
-                    await db.execute(
+                    await database.db.execute(
                         "INSERT INTO global_skill_settings (skill_id, enabled, updated_at) VALUES (?,?,?) "
                         "ON CONFLICT(skill_id) DO UPDATE SET enabled=?, updated_at=?",
                         (sid, enabled_val, now, enabled_val, now),

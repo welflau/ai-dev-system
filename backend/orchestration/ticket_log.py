@@ -16,6 +16,11 @@
 - 状态都放在 `orch` 上，这个模块自己不存状态。
 - 函数内的延迟导入保持原样，测试的打桩打在这些源模块上。
 """
+from repositories import memories as memories_repo
+from repositories import ticket_commands as ticket_commands_repo
+from repositories import ticket_comments as ticket_comments_repo
+from repositories import ticket_logs as ticket_logs_repo
+import json as _json
 import json
 import logging
 from typing import Dict, Optional
@@ -40,7 +45,7 @@ async def record_command(
     duration_ms: int = None,
 ):
     """记录执行命令到 ticket_commands 表"""
-    await db.insert("ticket_commands", {
+    await ticket_commands_repo.add(db, {
         "id": generate_id("CMD"),
         "ticket_id": ticket_id,
         "requirement_id": requirement_id,
@@ -71,7 +76,7 @@ async def write_memory(
     """写入 Agent Memory（决策/交接/项目状态/经验）"""
     try:
         mem_id = generate_id("MEM")
-        await db.insert("agent_memory", {
+        await memories_repo.add(db, {
             "id": mem_id,
             "project_id": project_id,
             "type": mem_type,
@@ -224,7 +229,7 @@ async def log(
         detail_obj.update(detail_data)
     detail_json = json.dumps(detail_obj, ensure_ascii=False)
 
-    await db.insert("ticket_logs", {
+    await ticket_logs_repo.add(db, {
         "id": log_id,
         "ticket_id": ticket_id,
         "subtask_id": None,
@@ -257,7 +262,11 @@ async def log(
         },
     )
 
-    # Session Transcript 镜像（backend/logs/session_<req_id>/）
+    await mirror_log(requirement_id, ticket_id, agent_type, action, from_status, to_status, message, detail_data)
+
+
+async def mirror_log(requirement_id, ticket_id, agent_type, action, from_status, to_status, message, detail_data):
+    """数据库提交后镜像到 Session Transcript；镜像不可用不影响业务状态。"""
     try:
         from session_logger import session_logger
         await session_logger.log_event(
@@ -287,7 +296,7 @@ async def write_phase_comment(
     """Agent 阶段完成后写一条 agent 类型评论，供时间轴展示和下游 Agent 感知"""
     try:
         comment_id = "CMT-" + generate_id()
-        await db.insert("ticket_comments", {
+        await ticket_comments_repo.add_generated(db, {
             "id": comment_id,
             "ticket_id": ticket_id,
             "project_id": project_id,
@@ -320,7 +329,7 @@ async def post_milestone_comment(
     """发送里程碑系统通知到工单评论区（SSE 实时推送 + DB 持久化）"""
     try:
         comment_id = "CMT-" + generate_id()
-        await db.insert("ticket_comments", {
+        await ticket_comments_repo.add_generated(db, {
             "id": comment_id,
             "ticket_id": ticket_id,
             "project_id": project_id,
@@ -353,9 +362,8 @@ async def add_layer_log(
 ):
     """写带 layer 标注的 ticket_log（三层时间轴显示用）"""
     try:
-        import json as _json
         log_id = generate_id("LOG")
-        await db.insert("ticket_logs", {
+        await ticket_logs_repo.add(db, {
             "id": log_id,
             "ticket_id": ticket_id,
             "project_id": project_id,
