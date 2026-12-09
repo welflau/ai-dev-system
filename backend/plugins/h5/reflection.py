@@ -10,6 +10,7 @@
 """
 from __future__ import annotations
 
+from pathlib import Path
 import re
 from typing import Any, Dict, List
 
@@ -134,6 +135,18 @@ def _try_patch_single_ts_error(
         return False
     orig_line = lines[ln_idx]
 
+    # A generated test sometimes treats a flat numeric point as a scene node.
+    # Only rewrite the exact coordinate access identified by tsc; never invent
+    # a production field, suppress a type error, or replace other expressions.
+    if code == "TS2339" and file_rel_path.endswith((".test.ts", ".spec.ts")):
+        shape = re.fullmatch(r"Property 'position' does not exist on type '\{ ([^{}]+) \}'\.?", msg)
+        col = int(err.get("column") or 0) - 1
+        if shape and 0 < col < len(orig_line) and orig_line[col - 1] == ".":
+            access = re.match(r"position\.([xyz])\b", orig_line[col:])
+            if access and re.search(r"(?:^|;\s*)(?:readonly\s+)?" + access[1] + r": number(?:;|$)", shape[1]):
+                lines[ln_idx] = orig_line[:col] + orig_line[col + len("position."):]
+                return True
+
     # 1. TS2345: string -> number（Phaser 颜色参数）
     if code == "TS2345" and "type 'string' is not assignable to parameter of type 'number'" in msg:
         if _HEX_STRING_PROP_RE.search(orig_line):
@@ -241,7 +254,6 @@ def apply_deterministic_fixes(
     if failure_type != "h5_typecheck_failed" or not compile_errors:
         return {}
 
-    from pathlib import Path
     root = Path(repo_path) if repo_path else None
 
     by_file: Dict[str, List[Dict[str, Any]]] = {}
@@ -269,7 +281,8 @@ def apply_deterministic_fixes(
 
         lines = content.splitlines()
         all_lines_patched = True
-        for e in errs:
+        # TypeScript columns refer to the source before edits; patch right to left.
+        for e in sorted(errs, key=lambda error: (int(error.get("line") or 0), -int(error.get("column") or 0))):
             if not _try_patch_single_ts_error(lines, e, root, fp):
                 all_lines_patched = False
                 break

@@ -4,19 +4,33 @@ Mode 决定做什么片，后端只决定怎么生成。缺登录、缺 Key、�
 
 ## 选择顺序
 
-1. 用户指定后端（`gen_video backend=` 或简报 `backend` 字段）→ 只用该后端，能力不够就停。
-2. 未指定 → 项目简报 `director.backend` / `video_brief.json` 的 `backend`，默认 `lightai`。
+1. 工具调用显式传入的 `backend` 优先。
+2. 否则读当前工作包 `video_brief.json` 的 `backend`；两处都未指定才用 `lightai`。模型设置里的启用开关不改变这个顺序。
 3. 不得因 LightAI 失败自动改打 LibTV 或即梦 CLI；也不得把未知名字改写成 lightai。
 4. 先 `probe_backend`，再 `gen_video`。探测命令会进时间轴。
 
-允许的名字：`lightai` / `libtv` / `dreamina`（`jimeng` 是 dreamina 的别名）。
+已有简报如果不可读、JSON 损坏或格式不对，先修复简报；不会因读取错误而改用默认模型。
+
+允许的名字：`lightai` / `minimax_h3` / `libtv` / `dreamina`。`backend=dreamina` 是即梦 CLI；`backend=lightai, engine=jimeng` 是 LightAI 的即梦引擎。
 
 ## LightAI（缺省执行后端）
 
 - 使用 ADS 已有的 `LIGHTAI_API_KEY`。
 - 视频走插件 Action `gen_video` / `gen_video_batch`，不要自己拼 HTTP。
+- 已到批量阶段，直接按 [工具参数](gen-video.md) 调用：无需重查 Mode 或重写分镜。
 - 人物参考图、Explainer 封面继续用公共 `gen_image`。
 - Key 缺失 → 工单 blocked，不改讲稿。
+
+## MiniMax H3（鼠鼠工具）
+
+在简报写 `"backend":"minimax_h3"`，工具不传 `engine` 或 `sound`。此接入使用鼠鼠工具的卡密协议，不接受 MiniMax 官方密钥。系统设置中须单独启用并配置 H3。探测只检查配置，不能证明上游已经出片。
+
+| 要做什么 | 工单传参 | H3 任务 |
+| --- | --- | --- |
+| 文生视频、首帧或首尾帧 | 只传提示词，或传 `first_frame`、可选 `last_frame` | `minimax_h3_v2` |
+| 人物或音色参考 | `ref_images` 传 1–6 张项目内的图片；可附 `ref_audio` 0–3 段，总时长 ≤ 15 秒 | `minimax_h3_multi_ref` |
+
+两种任务的文件不能混用。均为 4–15 秒；档位为 480p / 768p，v2 还可选 1080p（首尾帧最长 10 秒）。普通工单的 720p 请求对应 H3 的 768p 档；Drama 锁定精确 720p 时停止，需要用户确认调整规格后才能继续。参考音频不是配音交付；需要旁白时仍要核实成片的音轨与台词。
 
 ## 即梦 `dreamina` CLI
 

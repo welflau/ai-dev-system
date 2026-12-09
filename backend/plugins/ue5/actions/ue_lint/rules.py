@@ -18,6 +18,7 @@ Issue 结构（跨规则统一）：
 """
 from __future__ import annotations
 
+import json as _json
 import logging
 import os
 import re
@@ -192,6 +193,50 @@ _RE_INCLUDE_QUOTED = re.compile(r'^\s*#include\s+"([^"]+)"')
 #   - "Subdir/MyFile.h"（本模块子目录）
 #   - "MyModule/Public/MyFile.h"（跨模块）
 
+def _resolved_path(path):
+    try:
+        return path.resolve()
+    except (OSError, ValueError, RuntimeError):
+        return None
+
+
+def _local_include_issue(repo_path, module_root, file_path_rel, i, inc, paths):
+    includer = _resolved_path(repo_path / file_path_rel)
+    includer_dir = includer.parent if includer is not None else None
+    anchors = [p for name in ("Public", "Private") if (p := _resolved_path(module_root / name))]
+    # Quoted includes search the source file's own directory and UBT's module include roots.
+    search_dirs = {*anchors, includer_dir}
+    if any(p is not None and p.parent in search_dirs for p in map(_resolved_path, paths)):
+        return None
+    first = paths[0]
+    resolved = _resolved_path(first)
+    suggest = None
+    if resolved is not None:
+        for anchor in anchors:
+            if resolved.is_relative_to(anchor):
+                suggest = resolved.relative_to(anchor).as_posix()
+                break
+        if suggest is None and includer_dir is not None:
+            try:
+                suggest = os.path.relpath(resolved, includer_dir).replace(chr(92), "/")
+            except ValueError:  # Different Windows drives.
+                pass
+    suggest = suggest or first.name
+    return {
+        "rule": "R3",
+        "file": file_path_rel,
+        "line": i,
+        "blocking": True,
+        "category": "include-path",
+        "msg": (
+            f"{file_path_rel}:{i} #include \"{inc}\" 与引用方不同级，"
+            f"也不在模块 Public/ 或 Private/ 根下（UBT 的 include 锚点）；"
+            f"头文件实际位于 {first.relative_to(repo_path).as_posix()}"
+        ),
+        "suggest": f'应改成 #include "{suggest}"',
+    }
+
+
 def rule_R3_include_paths(
     content: str, file_path_rel: str, repo_path: Path, ctx: Dict[str, Any]
 ) -> List[Issue]:
@@ -246,89 +291,14 @@ def rule_R3_include_paths(
         #   ② UBT 加进 include 搜索路径的锚点：模块的 Public/ 与 Private/ 根
         # 模块根目录本身**不是**锚点（flat layout 也不是），见下方注释。
         if found_in_module:
-            paths = module_headers[header_name]
-            public = module_root / "Public"
-            private = module_root / "Private"
-            try:
-                includer_dir = (repo_path / file_path_rel).resolve().parent
-            except Exception:
-                includer_dir = None
-            ok = False
-            for p in paths:
-                # ① 与引用方同级 —— 相对查找直接命中。
-                #
-                # 这里曾经写的是「头文件位于模块根目录就放行」（理由：flat layout
-                # 下 UBT 会把模块根加进 include 路径）。那个前提是错的：flat layout
-                # 的同级引用能过，靠的是 quoted include 的相对查找，不是 include 路径。
-                # 于是子目录引用方被误放行 —— Source/TestFPS/Tests/ 里写
-                # #include "SprintComponent.h"（头在 Source/TestFPS/ 下）lint 报 0 issue，
-                # 真编译 C1083。反过来同级的 Tests/Helper.h ← Tests/Foo.cpp 又被误报，
-                # 且 suggest 与原文逐字相同，DevAgent 拿到无从下手，只能空转到 blocked。
-                # 换成「与引用方同级」两头都对。
-                try:
-                    if includer_dir is not None and p.resolve().parent == includer_dir:
-                        ok = True
-                        break
-                except Exception:
-                    pass
-                try:
-                    # ② Public / Private 根目录下的直接文件 = OK
-                    rel = p.resolve().relative_to(public.resolve()) if public.exists() else None
-                    if rel is not None and rel.parent == Path("."):
-                        ok = True
-                        break
-                except Exception:
-                    pass
-                try:
-                    rel2 = p.resolve().relative_to(private.resolve()) if private.exists() else None
-                    if rel2 is not None and rel2.parent == Path("."):
-                        ok = True
-                        break
-                except Exception:
-                    pass
-            if not ok:
-                # 头文件既不与引用方同级，也不在 Public/Private 根 → 给出可直接照抄的写法
-                first = paths[0]
-                suggest = None
-                # 有 Public/Private 分层时，相对锚点的路径才是 UE 的惯用写法
-                for anchor in (public, private):
-                    if anchor.exists():
-                        try:
-                            suggest = first.resolve().relative_to(
-                                anchor.resolve()).as_posix()
-                            break
-                        except Exception:
-                            pass
-                if suggest is None and includer_dir is not None:
-                    # flat layout：给相对路径（如 "../SprintComponent.h"）。
-                    # 不能退化成 first.name —— 那跟原文一模一样，等于没给建议。
-                    try:
-                        suggest = os.path.relpath(
-                            str(first.resolve()), str(includer_dir),
-                        ).replace("\\", "/")
-                    except Exception:
-                        pass
-                if suggest is None:
-                    suggest = first.name
-                issues.append({
-                    "rule": "R3",
-                    "file": file_path_rel,
-                    "line": i,
-                    "blocking": True,
-                    "category": "include-path",
-                    "msg": (
-                        f"{file_path_rel}:{i} #include \"{inc}\" 与引用方不同级，"
-                        f"也不在模块 Public/ 或 Private/ 根下（UBT 的 include 锚点）；"
-                        f"头文件实际位于 {first.relative_to(repo_path).as_posix()}"
-                    ),
-                    "suggest": f'应改成 #include "{suggest}"',
-                })
+            issue = _local_include_issue(repo_path, module_root, file_path_rel, i, inc, module_headers[header_name])
+            if issue:
+                issues.append(issue)
             continue
 
         # 跨模块 Public
         if header_name in cross_module_public:
             # 跨模块的 include 必须带路径前缀，不带就找不到
-            first = cross_module_public[header_name][0]
             # 找到该 header 所在 Public 下的相对路径
             rel = None
             for p in cross_module_public[header_name]:
@@ -339,7 +309,7 @@ def rule_R3_include_paths(
                             break
                     if rel:
                         break
-                except Exception:
+                except (OSError, ValueError, RuntimeError):
                     pass
             issues.append({
                 "rule": "R3",
@@ -466,7 +436,6 @@ def rule_R5_uproject_modules(
 
 
 def _run_R5_at_project_level(repo_path: Path, ctx: Dict[str, Any]) -> List[Issue]:
-    import json as _json
     issues: List[Issue] = []
 
     up_files = list(repo_path.glob("*.uproject"))
@@ -544,7 +513,7 @@ def _run_R5_at_project_level(repo_path: Path, ctx: Dict[str, Any]) -> List[Issue
                     used_in.append(str(p.relative_to(repo_path).as_posix()))
                     if len(used_in) >= 3:
                         break
-            except Exception:
+            except (OSError, ValueError, RuntimeError):
                 pass
         if not source_root.rglob("*.[h]"):
             for p in source_root.rglob("*.h"):
@@ -554,7 +523,7 @@ def _run_R5_at_project_level(repo_path: Path, ctx: Dict[str, Any]) -> List[Issue
                         used_in.append(str(p.relative_to(repo_path).as_posix()))
                         if len(used_in) >= 3:
                             break
-                except Exception:
+                except (OSError, ValueError, RuntimeError):
                     pass
         if used_in:
             issues.append({

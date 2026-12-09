@@ -55,6 +55,8 @@ x-runner:
 
 先 `probe_backend`。不可用就停，不要改 Prompt，不要换后端。
 
-只调用一次 `gen_video`，filename=`片段01.mp4`，work_slug 与 brief 一致，duration 默认 15，resolution=720p。Drama 不要传 1080p。
+只调用一次 `gen_video`，filename=`片段01.mp4`，work_slug、后端和规格与 brief 一致。Drama 锁定 720p，H3 无此原生档位，须先确认规格变更。
+
+委托要求旁白或对白时，把已定稿的台词和语言写进 prompt。LightAI 显式传 `sound=true`；H3 不传 engine 或 sound，参考音频按 `director-knowledge/tools/gen-video.md` 的多参考方式提交。送审前核实 MP4 的音轨与台词；无声画面不能作为“音色已确认”的依据，不要擅自重复提交。
 
 缺 Key / CLI 时工具会失败：停止，不要改 Prompt 重试。成功后 `confirm_video_gate`（gate=clip，preview 含该 mp4），然后 done。

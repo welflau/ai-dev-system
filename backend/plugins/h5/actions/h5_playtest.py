@@ -7,6 +7,9 @@ build 失败或页面 JS 异常 → status=playtest_failed（SOP reject_goto）�
 """
 from __future__ import annotations
 
+import database
+import events
+import utils
 import asyncio
 import http.server
 import json
@@ -18,6 +21,7 @@ import socket
 import socketserver
 import sys
 import threading
+import tempfile
 import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -93,13 +97,10 @@ async def _emit_ticket_step(
     if not ticket_id:
         return ""
     try:
-        from database import db
-        from events import event_manager
-        from utils import generate_id, now_iso
 
         action = f"skill_step_{phase}" if phase in ("start", "done", "error") else "skill_step_done"
-        log_id = generate_id("LOG")
-        created_at = now_iso()
+        log_id = utils.generate_id("LOG")
+        created_at = utils.now_iso()
         if phase == "start":
             message = f"{step_name} · 开始"
             level = "info"
@@ -125,7 +126,7 @@ async def _emit_ticket_step(
             detail_obj["task_id"] = task_id
         detail_json = json.dumps(detail_obj, ensure_ascii=False)
 
-        await db.execute(
+        await database.db.execute(
             "INSERT INTO ticket_logs "
             "(id, ticket_id, requirement_id, project_id, agent_type, action, detail, level, created_at) "
             "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -134,7 +135,7 @@ async def _emit_ticket_step(
              action, detail_json, level, created_at),
         )
         if project_id:
-            await event_manager.publish_to_project(project_id, "log_added", {
+            await events.event_manager.publish_to_project(project_id, "log_added", {
                 "id": log_id, "ticket_id": ticket_id,
                 "agent_type": (trace or {}).get("agent_type") or "TestAgent",
                 "action": action, "detail": detail_json, "level": level,
@@ -345,6 +346,9 @@ async def browse_and_collect(
                 text = raw_t() if callable(raw_t) else str(raw_t or "")
                 raw_tp = getattr(msg, "type", "")
                 mtype = raw_tp() if callable(raw_tp) else str(raw_tp or "")
+                location = getattr(msg, "location", {}) or {}
+                if location.get("url", "").split("?")[0].endswith("/favicon.ico"):
+                    return
                 if mtype == "error" and not is_runtime_noise(text):
                     errors.append({"source": "console.error", "msg": text})
                 elif mtype == "warning" and not is_runtime_noise(text):
@@ -386,6 +390,47 @@ async def browse_and_collect(
     }
 
 
+def _playtest_result(runtime, data, notes):
+    if runtime.get("skipped"):
+        reason = str(runtime.get("reason") or "runtime skipped")
+        data["status"] = "success"
+        data["runtime_skipped"] = True
+        data["warnings"] = [reason]
+        data["errors"] = []
+        notes.append(reason)
+        return ActionResult(
+            success=True,
+            data=data,
+            message=f"vite build 通过，运行时检查跳过（{reason}）",
+        )
+
+    errors = list(runtime.get("errors") or [])
+    warnings = list(runtime.get("warnings") or [])
+    if not runtime.get("has_canvas"):
+        warnings.append("页面加载后未发现 canvas（Phaser 可能没启动）")
+    data["errors"] = errors[:40]
+    data["warnings"] = warnings[:20]
+    data["has_canvas"] = bool(runtime.get("has_canvas"))
+
+    if errors:
+        data["status"] = "playtest_failed"
+        brief = "; ".join(f"{e.get('source')}: {(e.get('msg') or '')[:80]}" for e in errors[:3])
+        return ActionResult(
+            success=False,
+            data=data,
+            message=f"H5 试玩失败 · {len(errors)} errors · {brief}",
+            error=brief,
+        )
+
+    data["status"] = "success"
+    extra = "" if runtime.get("has_canvas") else "（无 canvas 警告）"
+    return ActionResult(
+        success=True,
+        data=data,
+        message=f"H5 试玩通过{extra}",
+    )
+
+
 class H5PlaytestAction(ActionBase):
     available_for_traits = {"any_of": ["framework:phaser"]}
 
@@ -402,7 +447,9 @@ class H5PlaytestAction(ActionBase):
         if not repo:
             return _env("缺 repo_path")
         root = Path(repo)
-        if not (root / "package.json").is_file():
+        from plugins.h5.actions.static_site import static_scripts
+        plain = static_scripts(root) is not None
+        if not plain and not (root / "package.json").is_file():
             return _env("仓库没有 package.json，先跑 instantiate_h5_template")
         if not (root / "index.html").is_file():
             return _env("仓库没有 index.html")
@@ -414,89 +461,92 @@ class H5PlaytestAction(ActionBase):
         notes: List[str] = []
         trace = _trace_from_context(context)
 
-        npm = resolve_bin(root, "npm")
-        if not (root / "node_modules").is_dir():
-            if not npm:
-                return _env("找不到 npm，请安装 Node.js")
-            notes.append("node_modules 缺失，执行 npm install")
-            inst_t0 = time.monotonic()
-            await _emit_ticket_step(trace, "安装 npm 依赖", "start")
-            code, raw, rid = await run_and_trace(
-                npm + ["install"], root, min(timeout, 180),
-                tool="npm:install", trace=trace,
+        if plain:
+            dist, build_cmd, raw, _rid = root, ["browser", "index.html"], "", ""
+            notes.append("静态 H5：直接运行项目入口")
+        else:
+            npm = resolve_bin(root, "npm")
+            if not (root / "node_modules").is_dir():
+                if not npm:
+                    return _env("找不到 npm，请安装 Node.js")
+                notes.append("node_modules 缺失，执行 npm install")
+                inst_t0 = time.monotonic()
+                await _emit_ticket_step(trace, "安装 npm 依赖", "start")
+                code, raw, rid = await run_and_trace(
+                    npm + ["install"], root, min(timeout, 180),
+                    tool="npm:install", trace=trace,
+                )
+                if code != 0:
+                    await _emit_ticket_step(
+                        trace, "安装 npm 依赖", "error",
+                        duration_ms=_ms(inst_t0), reason=raw[-160:], task_id=rid,
+                    )
+                    return _fail(
+                        "npm install 失败",
+                        errors=[{"source": "npm", "msg": raw[-500:]}],
+                        command=npm + ["install"],
+                        raw_tail=raw[-4000:],
+                        duration_ms=_ms(t0),
+                        notes=notes,
+                        task_id=rid,
+                    )
+                await _emit_ticket_step(
+                    trace, "安装 npm 依赖", "done",
+                    duration_ms=_ms(inst_t0), task_id=rid,
+                )
+
+            vite = resolve_bin(root, "vite")
+            if not vite:
+                return _env("找不到 vite，请在仓库执行 npm install")
+            build_cmd = vite + ["build"]
+            code, raw, _rid = await run_and_trace(
+                build_cmd, root, min(timeout, 120),
+                tool="vite:build", trace=trace,
             )
             if code != 0:
-                await _emit_ticket_step(
-                    trace, "安装 npm 依赖", "error",
-                    duration_ms=_ms(inst_t0), reason=raw[-160:], task_id=rid,
-                )
                 return _fail(
-                    "npm install 失败",
-                    errors=[{"source": "npm", "msg": raw[-500:]}],
-                    command=npm + ["install"],
+                    "vite build 失败",
+                    errors=[{"source": "vite", "msg": raw[-500:]}],
+                    command=build_cmd,
                     raw_tail=raw[-4000:],
                     duration_ms=_ms(t0),
                     notes=notes,
-                    task_id=rid,
+                    task_id=_rid,
                 )
-            await _emit_ticket_step(
-                trace, "安装 npm 依赖", "done",
-                duration_ms=_ms(inst_t0), task_id=rid,
-            )
+            notes.append("vite build 通过")
 
-        vite = resolve_bin(root, "vite")
-        if not vite:
-            return _env("找不到 vite，请在仓库执行 npm install")
-        build_cmd = vite + ["build"]
-        code, raw, _rid = await run_and_trace(
-            build_cmd, root, min(timeout, 120),
-            tool="vite:build", trace=trace,
-        )
-        if code != 0:
-            return _fail(
-                "vite build 失败",
-                errors=[{"source": "vite", "msg": raw[-500:]}],
-                command=build_cmd,
-                raw_tail=raw[-4000:],
-                duration_ms=_ms(t0),
-                notes=notes,
-                task_id=_rid,
-            )
-        notes.append("vite build 通过")
-
-        dist = root / "dist"
-        if not (dist / "index.html").is_file():
-            return _fail(
-                "vite build 没有产出 dist/index.html",
-                errors=[{"source": "vite", "msg": "dist/index.html missing"}],
-                command=build_cmd,
-                raw_tail=raw[-2000:],
-                duration_ms=_ms(t0),
-                notes=notes,
-                task_id=_rid,
-            )
+            dist = root / "dist"
+            if not (dist / "index.html").is_file():
+                return _fail(
+                    "vite build 没有产出 dist/index.html",
+                    errors=[{"source": "vite", "msg": "dist/index.html missing"}],
+                    command=build_cmd,
+                    raw_tail=raw[-2000:],
+                    duration_ms=_ms(t0),
+                    notes=notes,
+                    task_id=_rid,
+                )
 
         port = pick_free_port()
         httpd = start_static_server(dist, port)
         url = f"http://127.0.0.1:{port}/"
         shot: Optional[Path] = None
         docs_prefix = str(context.get("docs_prefix") or "")
-        if docs_prefix:
-            shot = root / docs_prefix / "screenshots" / "h5_playtest.png"
         screenshots: List[str] = []
+        media = {}
         try:
-            runtime = await browse_and_collect(
-                url, observe_ms=observe_ms, screenshot=shot, trace=trace,
-            )
+            with tempfile.TemporaryDirectory(prefix="ads-playtest-") as tmp:
+                shot = Path(tmp) / "h5_playtest.png" if docs_prefix else None
+                runtime = await browse_and_collect(
+                    url, observe_ms=observe_ms, screenshot=shot, trace=trace,
+                )
+                if shot and shot.is_file():
+                    rel = (Path(docs_prefix) / "screenshots" / shot.name).as_posix()
+                    media[rel] = shot.read_bytes()
+                    screenshots.append(rel)
         finally:
             httpd.shutdown()
             httpd.server_close()
-
-        if shot and shot.is_file():
-            try:
-                screenshots.append(shot.relative_to(root).as_posix())
-            except Exception:
-                screenshots.append(shot.as_posix())
 
         # 若上下文含 project_id，顺手刷新常驻 dev 预览服务（指向 dist/），让时间轴上的「🎮 在线试玩」链接随时可点开
         preview_url = ""
@@ -515,48 +565,19 @@ class H5PlaytestAction(ActionBase):
             "preview_url": preview_url,
             "notes": notes,
             "screenshots": screenshots,
+            "_media_files": media,
             "raw_tail": raw[-2000:],
             "task_id": _rid,
         }
 
-        if runtime.get("skipped"):
-            reason = str(runtime.get("reason") or "runtime skipped")
-            data["status"] = "success"
-            data["runtime_skipped"] = True
-            data["warnings"] = [reason]
-            data["errors"] = []
-            notes.append(reason)
-            return ActionResult(
-                success=True,
-                data=data,
-                message=f"vite build 通过，运行时检查跳过（{reason}）",
-            )
-
-        errors = list(runtime.get("errors") or [])
-        warnings = list(runtime.get("warnings") or [])
-        if not runtime.get("has_canvas"):
-            warnings.append("页面加载后未发现 canvas（Phaser 可能没启动）")
-        data["errors"] = errors[:40]
-        data["warnings"] = warnings[:20]
-        data["has_canvas"] = bool(runtime.get("has_canvas"))
-
-        if errors:
-            data["status"] = "playtest_failed"
-            brief = "; ".join(f"{e.get('source')}: {(e.get('msg') or '')[:80]}" for e in errors[:3])
-            return ActionResult(
-                success=False,
-                data=data,
-                message=f"H5 试玩失败 · {len(errors)} errors · {brief}",
-                error=brief,
-            )
-
-        data["status"] = "success"
-        extra = "" if runtime.get("has_canvas") else "（无 canvas 警告）"
-        return ActionResult(
-            success=True,
-            data=data,
-            message=f"H5 试玩通过{extra}",
-        )
+        traits = context.get("traits") or context.get("project_traits") or []
+        if ("category:game" in traits or "framework:phaser" in traits) and runtime.get("skipped"):
+            return _env("游戏未实际试玩：" + str(runtime.get("reason", "")))
+        expects_canvas = (sop.get("require_canvas") or "framework:phaser" in traits or
+                          ("category:game" in traits and "canvas" in str(context.get("ticket_description", "")).lower()))
+        if expects_canvas and not runtime.get("skipped") and not runtime.get("has_canvas"):
+            runtime.setdefault("errors", []).append({"source": "canvas", "msg": "该工单要求 Canvas，入口加载后未发现画布"})
+        return _playtest_result(runtime, data, notes)
 
 
 def _ms(t0: float) -> int:

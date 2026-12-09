@@ -12,6 +12,10 @@ SkillRunner 本身不碰 DB（时间轴落盘交给调用方的 on_tool），保
 """
 from __future__ import annotations
 
+import json
+import json as _json
+from llm.calls import ModelClient, ModelConsumer, skill_io_scope
+from runtime_facade import create_query_budget, create_query_loop
 import logging
 import mimetypes
 import time
@@ -52,9 +56,9 @@ class SkillToolExecutorAdapter:
         self._base_context = base_context
         self.waiting_human: Optional[Dict[str, Any]] = None
         self.image_blocked: Optional[Dict[str, Any]] = None
+        self.video_failure = ""
 
     async def execute(self, tool_name: str, tool_input: dict, context: dict):
-        import json
         # MCP 外部工具
         if tool_name.startswith("mcp__"):
             try:
@@ -77,7 +81,14 @@ class SkillToolExecutorAdapter:
             from actions.gen_image import IMAGE_BLOCK_STOP
             return json.dumps({"ok": False, "error": IMAGE_BLOCK_STOP,
                                "image_blocked": True}, ensure_ascii=False), None
-        ctx = {**self._base_context, **context, **tool_input}
+        video_call = tool_name in ("gen_video", "gen_video_batch")
+        if self.video_failure and (video_call or tool_name == "confirm_video_gate"):
+            return "本轮视频生成已失败；等待复核：" + self.video_failure, None
+        ctx = {**self._base_context, **context}
+        if video_call or tool_name == "gen_image":
+            tool_input = {k: v for k, v in tool_input.items()
+                          if k not in {"ticket_id", "project_id", "repo_path", "skill_id", "sop_config", "dispatch_run_id"}}
+        ctx.update(tool_input)
         try:
             result = await action.run(ctx)
             data = result.data or {}
@@ -88,8 +99,12 @@ class SkillToolExecutorAdapter:
             text = result.message or json.dumps(data, ensure_ascii=False)
             if not result.success:
                 text = result.error or text
+                if video_call:
+                    self.video_failure = text or "视频生成失败"
             return text, None
         except Exception as e:
+            if video_call:
+                self.video_failure = str(e) or "视频工具异常"
             logger.warning("SkillToolExecutorAdapter %s 失败: %s", tool_name, e)
             return f"工具执行失败: {e}", None
 
@@ -165,10 +180,10 @@ _DONE_SCHEMA = {
 }
 
 
-class SkillRunner:
-    def __init__(self, skill: ExecutableSkill, llm_client=None, hooks=None):
+class SkillRunner(ModelConsumer):
+    def __init__(self, skill: ExecutableSkill, llm_client: ModelClient | None = None, hooks=None):
         self.skill = skill
-        self._llm = llm_client
+        super().__init__(llm_client=llm_client)
         # hooks 默认接全局 registry。历史上这里默认 None，而三个构造点
         # （agents/dev.py、agents/architect.py、agents/skill_agent.py）全都
         # 只传 skill —— 于是 engine.py 里 `if self.hooks:` 一路跳过，
@@ -244,6 +259,7 @@ class SkillRunner:
             action = create_action(
                 bt,
                 skill_dir=skill_dir,
+                llm_client=self._model_override,
                 allowed_exts=allowed_exts,
                 write_mode=write_mode,
             )
@@ -272,6 +288,9 @@ class SkillRunner:
             ctx_lines.append(f"- 工单描述：{str(context['ticket_description'])[:400]}")
         if context.get("change_id"):
             ctx_lines.append(f"- change_id：{context['change_id']}")
+        if self.skill.skill_id.startswith("director-") and context.get("work_slug"):
+            ctx_lines.append(f"- 当前作品包（路径相对项目根）：works/{context['work_slug']}/；"
+                             "工具参数 work_slug 仅传目录名。项目的指针文件为 works/.current-slug。")
         if context.get("project_traits"):
             ctx_lines.append(f"- 项目 traits：{context['project_traits']}")
         knowledge = _plugin_knowledge_roots(self.skill.source_path)
@@ -316,6 +335,8 @@ class SkillRunner:
             )
         if "download_video" in builtins:
             cli_map.append("- 补下载视频：`mcp__skill_io__download_video`")
+        if "assemble_video" in builtins:
+            cli_map.append("- 委托需要整片时本地顺序合成：`mcp__skill_io__assemble_video`，不发起媒体生成。")
         if "gen_image" in builtins or any(str(b).startswith("gen_image:") for b in (self.skill.builtin_tools or [])):
             cli_map.append(
                 "- 生图：`mcp__skill_io__gen_image`。"
@@ -346,15 +367,9 @@ class SkillRunner:
         context: dict,
         on_tool: Optional[Callable[[Any], Awaitable[None]]] = None,
     ) -> SkillRunResult:
-        from query_engine import QueryEngine, Budget
         from query_engine.events import (
             MessageDoneEvent, BudgetExceededEvent, ToolDoneEvent, ErrorEvent,
         )
-
-        llm = self._llm
-        if llm is None:
-            from llm_client import llm_client as _default_llm
-            llm = _default_llm
 
         # 产出目录预填给 WriteFileAction
         out_root = self._output_root(context)
@@ -374,7 +389,7 @@ class SkillRunner:
                 logger.warning("加载 MCP 工具 schema 失败: %s", e)
 
         b = self.skill.budget or {}
-        budget = Budget(
+        budget = create_query_budget(
             max_tokens=int(b.get("max_tokens") or 120_000),
             max_turns=int(b.get("max_rounds") or 12),
             max_seconds=float(b.get("max_seconds") or 300.0),
@@ -382,7 +397,7 @@ class SkillRunner:
         max_rounds = int(b.get("max_rounds") or 12)
 
         executor = SkillToolExecutorAdapter(actions, context)
-        engine = QueryEngine(llm_client=llm, tool_executor=executor,
+        engine = create_query_loop(llm_client=await self.query_model(), tool_executor=executor,
                              budget=budget, hooks=self._hooks, max_rounds=max_rounds)
 
         system = self._build_system(context)
@@ -392,32 +407,28 @@ class SkillRunner:
         # 上面组装的 actions 对 CLI 完全不可见。声明 skill_io 上下文让
         # llm_client._build_settings_args 注入对应的 MCP server —— 那是 CLI
         # 唯一能命名调用 ADS 工具的途径。API 模式下这个声明无害（走 tools 参数）。
-        self._enter_skill_io_context(out_root, context)
 
         status, rounds, msg = "success", 0, ""
         started_at = time.time()
         try:
-            async for ev in engine.run(messages, system, tools, context):
-                if isinstance(ev, ToolDoneEvent):
-                    if on_tool:
-                        try:
-                            await on_tool(ev)
-                        except Exception as _e:
-                            logger.debug("on_tool 回调异常（忽略）: %s", _e)
-                elif isinstance(ev, MessageDoneEvent):
-                    rounds, msg = ev.rounds, ev.full_text
-                elif isinstance(ev, BudgetExceededEvent):
-                    status, msg = "budget_exceeded", ev.reason
-                elif isinstance(ev, ErrorEvent):
-                    status, msg = "error", ev.message
+            with self._skill_io_scope(out_root, context):
+                async for ev in engine.run(messages, system, tools, context):
+                    if isinstance(ev, ToolDoneEvent):
+                        if on_tool:
+                            try:
+                                await on_tool(ev)
+                            except Exception as _e:
+                                logger.debug("on_tool 回调异常（忽略）: %s", _e)
+                    elif isinstance(ev, MessageDoneEvent):
+                        rounds, msg = ev.rounds, ev.full_text
+                    elif isinstance(ev, BudgetExceededEvent):
+                        status, msg = "budget_exceeded", ev.reason
+                    elif isinstance(ev, ErrorEvent):
+                        status, msg = "error", ev.message
         except Exception as e:
             logger.warning("SkillRunner.execute 循环异常: %s", e, exc_info=True)
             status = "error"
             msg = str(e)
-        finally:
-            # 必须清 —— contextvar 不会自动还原，留着会让后续的普通聊天调用
-            # 带上一个 skill 的产出目录，把文件写到莫名其妙的地方
-            self._exit_skill_io_context()
 
         outputs = self._collect_outputs(context, out_root)
         if not executor.waiting_human:
@@ -433,7 +444,9 @@ class SkillRunner:
         expected = self.skill.expected_output_count
         if status == "success" and expected and len(outputs) < expected:
             status = "partial"
-        if image_blocked:
+        if executor.video_failure:
+            status, msg = "error", executor.video_failure
+        elif image_blocked:
             # 生图后端挂了：不能走人审确认，也不能假装成功。工单 blocked 等人改 key/引擎。
             status = "error"
             msg = str(
@@ -441,7 +454,9 @@ class SkillRunner:
                 or image_blocked.get("message")
                 or "生图失败，需人工处理 LIGHTAI_API_KEY / 引擎"
             )
-        elif executor.waiting_human and status in ("success", "partial"):
+        elif executor.waiting_human and (status in ("success", "partial") or
+              (status == "budget_exceeded" and msg.startswith("CLI 调用超时") and
+               context.get("ticket_id") and executor.waiting_human.get("ticket_id") == context["ticket_id"])):
             status = "waiting_human"
             msg = str(executor.waiting_human.get("message") or msg or "等待人工确认")
         return SkillRunResult(
@@ -451,14 +466,14 @@ class SkillRunner:
 
     # ──────────── CLI 模式：skill_io MCP 上下文 ────────────
 
-    def _enter_skill_io_context(self, out_root: Optional[Path], context: dict) -> None:
+    def _skill_io_scope(self, out_root: Optional[Path], context: dict):
         """声明「正在跑 skill」，供 CLI 注入 skill_io MCP server。
 
         只在 skill 声明了 outputs.root 时生效 —— 没有产出目录的 skill
         （如 openspec-validate 这类只读校验）不需要 write_output。
         """
         if out_root is None:
-            return
+            return skill_io_scope()
         outs = self.skill.outputs or {}
         exts = outs.get("allowed_exts")
         if not isinstance(exts, list):
@@ -470,25 +485,22 @@ class SkillRunner:
                 image_subdir = bt.split(":", 1)[1]
                 break
         knowledge = _plugin_knowledge_roots(self.skill.source_path)
-        try:
-            from llm_client import set_skill_io_context
-            set_skill_io_context(
-                output_root=str(out_root),
-                repo=context.get("repo_path") or "",
-                allowed_exts=exts,
-                image_subdir=image_subdir,
-                tools=list(self.skill.builtin_tools),
-                knowledge_root=str(knowledge[0]) if knowledge else "",
-                write_mode=str(outs.get("write_mode") or ""),
-                project_id=str(context.get("project_id") or ""),
-                ticket_id=str(context.get("ticket_id") or ""),
-                ticket_title=str(context.get("ticket_title") or ""),
-                requirement_id=str(context.get("requirement_id") or ""),
-                session_id=str(context.get("session_id") or ""),
-                skill_id=str(context.get("skill_id") or self.skill.skill_id or ""),
-            )
-        except Exception as e:
-            logger.warning("设置 skill_io 上下文失败（CLI 模式下工具将不可用）: %s", e)
+        return skill_io_scope(
+            output_root=str(out_root),
+            repo=context.get("repo_path") or "",
+            allowed_exts=exts,
+            image_subdir=image_subdir,
+            tools=list(self.skill.builtin_tools),
+            knowledge_root=str(knowledge[0]) if knowledge else "",
+            write_mode=str(outs.get("write_mode") or ""),
+            project_id=str(context.get("project_id") or ""),
+            ticket_id=str(context.get("ticket_id") or ""),
+            ticket_title=str(context.get("ticket_title") or ""),
+            requirement_id=str(context.get("requirement_id") or ""),
+            session_id=str(context.get("session_id") or ""),
+            skill_id=str(context.get("skill_id") or self.skill.skill_id or ""),
+            dispatch_run_id=str(context.get("dispatch_run_id") or ""),
+        )
 
     @staticmethod
     def _read_image_blocked_marker(out_root: Optional[Path]) -> Optional[Dict[str, Any]]:
@@ -523,7 +535,6 @@ class SkillRunner:
             candidates.extend(sorted(out_root.glob("*/.ads-waiting-human.json")))
             candidates.append(out_root / ".ads-waiting-human.json")
         try:
-            import json as _json
             seen = set()
             for p in candidates:
                 try:
@@ -539,20 +550,12 @@ class SkillRunner:
                 if not isinstance(data, dict) or not data.get("waiting_human"):
                     continue
                 marker_tid = str(data.get("ticket_id") or "")
-                if ticket_id and marker_tid and marker_tid != ticket_id:
+                if ticket_id and marker_tid != ticket_id:
                     continue
                 return data
         except Exception:
             return None
         return None
-
-    @staticmethod
-    def _exit_skill_io_context() -> None:
-        try:
-            from llm_client import set_skill_io_context
-            set_skill_io_context()
-        except Exception:
-            pass
 
     def _collect_outputs(
         self, context: dict, out_root: Optional[Path],
@@ -570,6 +573,15 @@ class SkillRunner:
         if out_root is None or not out_root.is_dir():
             return result
 
+        owned = None
+        if (self.skill.skill_id.startswith("director-") and context.get("ticket_id") and context.get("repo_path")
+                and out_root == Path(context["repo_path"]).resolve() / "works"):
+            from work_package import checked_package_dir, ticket_slug
+            slug = ticket_slug(context["repo_path"], context["ticket_id"])
+            owned = checked_package_dir(context["repo_path"], slug or "")
+            if not owned:
+                return []
+
         # sop_config 由 orchestrator 注入（见 orchestrator.py:1833）
         sop_cfg = context.get("sop_config") or {}
         kind_by_glob: Dict[str, str] = {}
@@ -585,6 +597,8 @@ class SkillRunner:
                     continue
                 try:
                     resolved = p.resolve()
+                    if owned and not resolved.is_relative_to(owned):
+                        continue
                     # 同一文件被多个 glob 命中时只登记一次（首个匹配的 glob 定 kind）
                     if resolved in seen:
                         continue

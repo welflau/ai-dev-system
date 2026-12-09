@@ -12,6 +12,7 @@
 """
 from __future__ import annotations
 
+from optional_effects import best_effort
 import logging
 import re
 import shlex
@@ -48,11 +49,9 @@ async def _vc_record(kind: str, prompt: str, context: Dict[str, Any]) -> str:
 async def _vc_finish(aigen_id: str, status: str, **fields) -> None:
     if not aigen_id:
         return
-    try:
+    with best_effort("VideoClaw task completion"):
         from ai_gen_tasks import update_task
         await update_task(aigen_id, status=status, **fields)
-    except Exception:
-        pass
 
 
 def _safe_filename(raw: str, default_ext: str) -> str:

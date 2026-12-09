@@ -1,12 +1,16 @@
 """单段视频生成。阻塞到下载完成；无 Key 时 env_missing，不写空文件。"""
 from __future__ import annotations
 
+from optional_effects import best_effort
+import asyncio
+import config
 import logging
 import re
 from pathlib import Path
 from typing import Any, Dict, Optional
 
 from actions.base import ActionBase, ActionResult
+from plugins.director import h3_video
 from plugins.director.work_package import find_existing_slug, package_dir
 
 logger = logging.getLogger("plugins.director.gen_video")
@@ -23,7 +27,7 @@ _ENGINES = ("kling", "jimeng", "keling")
 async def _dir_record(provider: str, prompt: str, context: Dict[str, Any], engine: str = "") -> str:
     """记一条 director 私有生视频任务（CLI 后端 / LightAI 直连）为 running。
 
-    云端分支（_run_cloud_provider → cloud_video.generate_video_with_provider）已统一记录，
+    H3 分支（_run_minimax_h3 → cloud_video.generate_video_with_provider）已统一记录，
     这里只覆盖不走 dispatch 的两条路径，避免双重计数。
     """
     try:
@@ -41,11 +45,9 @@ async def _dir_record(provider: str, prompt: str, context: Dict[str, Any], engin
 async def _dir_finish(aigen_id: str, status: str, **fields) -> None:
     if not aigen_id:
         return
-    try:
+    with best_effort("director video task completion"):
         from ai_gen_tasks import update_task
         await update_task(aigen_id, status=status, **fields)
-    except Exception:
-        pass
 
 
 class GenVideoAction(ActionBase):
@@ -73,21 +75,22 @@ class GenVideoAction(ActionBase):
                     "prompt": {"type": "string"},
                     "filename": {"type": "string", "description": "如 片段01.mp4"},
                     "duration": {"type": "integer", "description": "秒，默认 15，最大 15"},
-                    "aspect_ratio": {"type": "string", "enum": list(_ASPECT)},
-                    "resolution": {"type": "string", "description": "默认 720p"},
+                    "aspect_ratio": {"type": "string", "enum": list(h3_video.RATIOS),
+                                     "description": "4:3、3:4 和 21:9 仅 H3 可选"},
+                    "resolution": {"type": "string", "description": "默认 720p；H3 的中档实际为 768p"},
                     "backend": {"type": "string", "enum": list(_BACKENDS),
-                                "description": "lightai / libtv / dreamina。指定后失败不换后端"},
+                                "description": "沿用简报或显式选择后端；MiniMax H3 用 minimax_h3，不传 engine"},
                     "engine": {"type": "string", "description": "lightai 时 kling 或 jimeng"},
                     "allow_cost_unlock": {"type": "boolean", "description": "Drama 偏离 720p 需用户二次确认"},
                     "libtv_project": {"type": "string"},
                     "session": {"type": "string", "description": "dreamina session id"},
                     "work_slug": {"type": "string"},
-                    "mode": {"type": "string", "description": "text2video / image2video / multimodal"},
+                    "mode": {"type": "string", "description": "作品 Mode，通常沿用简报。H3 任务类型按素材选择"},
                     "ref_images": {"type": "array", "items": {"type": "string"}},
                     "ref_audio": {"type": "array", "items": {"type": "string"}},
                     "first_frame": {"type": "string"},
                     "last_frame": {"type": "string"},
-                    "sound": {"type": "boolean"},
+                    "sound": {"type": "boolean", "description": "LightAI 音频开关；H3 不传，多参考音频用 ref_audio"},
                 },
                 "required": ["prompt", "filename"],
             },
@@ -252,7 +255,7 @@ class GenVideoAction(ActionBase):
         data["bytes"] = dest.stat().st_size
         return ActionResult(success=True, data=data, message=f"已生成 {filename}（{dest.stat().st_size} bytes）")
 
-    async def _run_cloud_provider(
+    async def _run_minimax_h3(
         self,
         context: Dict[str, Any],
         *,
@@ -267,11 +270,7 @@ class GenVideoAction(ActionBase):
         command: str,
         probe,
     ) -> ActionResult:
-        """系统公共云端 provider（minimax_h3 等）：经 cloud_video 统一入口调用。
-
-        公共层只抛分层异常，env_missing / command / task_id 分流仍由本 Action 负责
-        （准入规范约束 2/3）。原有 lightai / libtv / dreamina 分支完全不动。
-        """
+        """按 H3 协议构造文件与任务名，再交给公共层提交、轮询和下载。"""
         if not probe.available:
             task_id = await self._trace(context, probe.command or command, str(out_dir), "error")
             return ActionResult(
@@ -288,24 +287,13 @@ class GenVideoAction(ActionBase):
         from cloud_video import CloudVideoError, CloudVideoUnavailable
         from cloud_video import client as cloud_client
 
-        # director 的 ratio/resolution 是 "16:9"/"720p"，鼠鼠要整串与三档编码
-        _RATIO_MAP = {
-            "16:9": "16:9 (Widescreen)", "9:16": "9:16 (Portrait Widescreen)",
-            "1:1": "1:1 (Square)", "4:3": "4:3 (Standard)",
-            "3:4": "3:4 (Portrait Standard)", "21:9": "21:9 (Ultrawide)",
-        }
-        _RES_MAP = {"480p": "0.4", "768p": "1", "720p": "1", "1080p": "2"}
-        aspect = _RATIO_MAP.get(ratio, "16:9 (Widescreen)")
-        res = _RES_MAP.get(resolution.lower(), "1")
-
         try:
+            req = h3_video.build_request(context, duration=duration, ratio=ratio, resolution=resolution)
+            command += f" task_name={req['task_name']}"
             result = await cloud_client.generate_video_with_provider(
-                backend,
-                prompt=prompt,
-                dest=dest,
-                duration=min(duration, 15),
-                aspect_ratio=aspect,
-                resolution=res,
+                backend, prompt=prompt, dest=dest, **req,
+                project_id=str(context.get("project_id") or ""),
+                ticket_id=str(context.get("ticket_id") or ""),
             )
         except CloudVideoUnavailable as e:
             task_id = await self._trace(context, command, str(out_dir), "error")
@@ -338,7 +326,10 @@ class GenVideoAction(ActionBase):
                 "task_id": task_id,
                 "backend": backend,
                 "provider": result.get("provider", backend),
+                "task_name": req["task_name"],
+                "native_resolution": resolution,
                 "vc_task_id": result.get("task_id", ""),
+                "external_task_id": result.get("task_id", ""),
                 "command": command,
                 "url": result.get("url", ""),
                 "bytes": result.get("bytes") or dest.stat().st_size,
@@ -347,81 +338,11 @@ class GenVideoAction(ActionBase):
             message=f"已生成 {filename}（云端 {backend}）",
         )
 
-    async def run(self, context: Dict[str, Any]) -> ActionResult:
-        prompt = str(context.get("prompt") or "").strip()
-        if not prompt:
-            return ActionResult(success=False, error="prompt 不能为空")
-        filename = self._safe_filename(str(context.get("filename") or ""))
-        if not filename:
-            return ActionResult(
-                success=False,
-                error=(f"filename 非法: {context.get('filename')!r}。"
-                       "只能是不含路径的 mp4，如 片段01.mp4"),
-            )
-        from plugins.director.backends import (
-            ALLOWED_BACKENDS,
-            apply_cost_lock,
-            probe_backend,
-            resolve_backend,
-        )
-
-        duration = int(context.get("duration") or 15)
-        ratio = str(context.get("aspect_ratio") or "16:9")
-        if ratio not in _ASPECT:
-            ratio = "16:9"
-        resolution = str(context.get("resolution") or "720p")
-        duration, resolution, lock_err = apply_cost_lock(
-            context, duration=duration, resolution=resolution,
-        )
-        if lock_err:
-            return ActionResult(success=False, error=lock_err, data={"cost_lock": True})
-
-        backend, backend_src = resolve_backend(context)
-        if backend not in ALLOWED_BACKENDS:
-            return ActionResult(
-                success=False,
-                error=(f"未知后端 {backend!r}（来源 {backend_src}）。"
-                       f"允许：{', '.join(ALLOWED_BACKENDS)}。不会改打 lightai。"),
-                data={"env_missing": False, "backend": backend},
-            )
-        engine = str(context.get("engine") or "kling").lower()
-        if engine not in _ENGINES:
-            engine = "kling"
-
-        out_dir = self._out_dir(context)
-        if out_dir is None:
-            return ActionResult(
-                success=False,
-                error="无法定位 works/<slug>/video/，先调用 init_work_package",
-            )
-        dest = out_dir / filename
-        command = (
-            f"gen_video backend={backend} engine={engine} file={filename} "
-            f"duration={duration} ratio={ratio} resolution={resolution}"
-        )
-        probe = probe_backend(backend)
-
-        # 系统公共云端 provider（minimax_h3 等）：新增的可选后端分支，
-        # 走 cloud_video 统一入口。原有 lightai / libtv / dreamina 分支不变。
-        from cloud_video import ALLOWED_PROVIDERS as _CLOUD_PROVIDERS
-        if backend in _CLOUD_PROVIDERS and backend != "lightai":
-            return await self._run_cloud_provider(
-                context, dest=dest, out_dir=out_dir, filename=filename,
-                prompt=prompt, duration=duration, ratio=ratio,
-                resolution=resolution, backend=backend, command=command,
-                probe=probe,
-            )
-
-        if backend != "lightai":
-            return await self._run_cli_backend(
-                context, dest=dest, out_dir=out_dir, filename=filename,
-                prompt=prompt, duration=duration, ratio=ratio,
-                resolution=resolution, backend=backend, command=command,
-                probe=probe,
-            )
-
-        from config import settings
-        if not settings.LIGHTAI_API_KEY:
+    async def _run_lightai(self, context, *, dest, out_dir, filename, prompt, duration,
+                           ratio, resolution, engine, command):
+        from services import lightai_pause
+        if not config.settings.LIGHTAI_API_KEY:
+            await lightai_pause.stop(context, "missing")
             task_id = await self._trace(context, command, str(out_dir), "error")
             return ActionResult(
                 success=False,
@@ -464,16 +385,32 @@ class GenVideoAction(ActionBase):
         }
         logger.info("🎬 gen_video 开始 engine=%s file=%s prompt=%.60s", engine, filename, prompt)
         aigen_id = await _dir_record("lightai", prompt, context, engine=engine)
-        task_id, url, err = await create_and_poll_video(req)
+        async def remember_submission(remote_id):
+            if aigen_id:
+                from ai_gen_tasks import update_task
+                await update_task(aigen_id, external_task_id=remote_id)
+
+        try:
+            task_id, url, err = await create_and_poll_video(req, on_submitted=remember_submission)
+            if task_id and url:
+                ok, dl_err = await download_url(url, dest)
+        except (asyncio.CancelledError, Exception):
+            await _dir_finish(aigen_id, "tracking_lost", error="本地视频跟踪中断，未确认云端最终结果。")
+            raise
         if not task_id or not url:
-            await _dir_finish(aigen_id, "failed", error=str(err or "LightAI 视频生成失败")[:400])
+            cause = lightai_pause.creation_reason(err) if not task_id else (
+                "unknown" if err and err.startswith(("LightAI 视频任务超时","LightAI 状态查询中断")) else None)
+            await _dir_finish(aigen_id, "tracking_lost" if cause=="unknown" else "failed",
+                              error=str(err or "LightAI 视频生成失败")[:400])
+            if cause:
+                await lightai_pause.stop(context,cause,job_id=aigen_id)
             traced = await self._trace(context, command, str(out_dir), "error")
             return ActionResult(
                 success=False,
                 error=err or "LightAI 视频生成失败",
                 data={
                     "env_missing": False,
-                    "backend": backend,
+                    "backend": "lightai",
                     "engine": engine,
                     "command": command,
                     "task_id": task_id or traced,
@@ -481,7 +418,6 @@ class GenVideoAction(ActionBase):
                 },
             )
 
-        ok, dl_err = await download_url(url, dest)
         if not ok:
             await _dir_finish(aigen_id, "failed", error=str(dl_err or "下载失败")[:400],
                               result_url=url)
@@ -491,7 +427,7 @@ class GenVideoAction(ActionBase):
                 error=dl_err or "下载失败",
                 data={
                     "env_missing": False,
-                    "backend": backend,
+                    "backend": "lightai",
                     "command": command,
                     "task_id": task_id or traced,
                     "url": url,
@@ -519,7 +455,7 @@ class GenVideoAction(ActionBase):
                 "rel_path": rel.replace("\\", "/"),
                 "filename": filename,
                 "task_id": task_id or traced,
-                "backend": backend,
+                "backend": "lightai",
                 "engine": engine,
                 "model": "kling-v3" if engine != "jimeng" else "doubao-seedance-1-5-pro-251215",
                 "command": command,
@@ -528,4 +464,133 @@ class GenVideoAction(ActionBase):
                 "bytes": dest.stat().st_size,
             },
             message=f"已生成 {filename}（{dest.stat().st_size} bytes）",
+        )
+
+    async def run(self, context: Dict[str, Any]) -> ActionResult:
+        from services.lightai_pause import dispatch_stopped
+        if await dispatch_stopped(context):
+            return ActionResult(success=False, error="本次派单已停止，不能提交视频")
+        stage = context.get("skill_id") or (context.get("sop_config") or {}).get("skill_id")
+        if stage in ("director-clip-trial", "director-batch-gen") and context.get("ticket_id"):
+            from database import db
+            row = await db.fetch_one("SELECT status FROM tickets WHERE project_id=? AND id=?",
+                                     (context.get("project_id"), context["ticket_id"]))
+            expected = str(stage).replace("-", "_") + "_in_progress"
+            if not row or row["status"] != expected:
+                return ActionResult(success=False, error="工单已离开本次生成阶段，停止提交视频。")
+        prompt = str(context.get("prompt") or "").strip()
+        if not prompt:
+            return ActionResult(success=False, error="prompt 不能为空")
+        filename = self._safe_filename(str(context.get("filename") or ""))
+        if not filename:
+            return ActionResult(
+                success=False,
+                error=(f"filename 非法: {context.get('filename')!r}。"
+                       "只能是不含路径的 mp4，如 片段01.mp4"),
+            )
+        if stage in ("director-clip-trial", "director-batch-gen"):
+            from video_clip_plan import load_ticket_plan
+            try:
+                plan = load_ticket_plan(context.get("repo_path"), context.get("work_slug") or context.get("slug"),
+                                        context.get("ticket_id"), context.get("project_id"))
+                number = plan.number(filename)
+                if (stage == "director-clip-trial") != (number == 1):
+                    raise ValueError("试片阶段只生成片段01，批量阶段只生成后续片段。")
+                from services.trial_reuse import reuse_before_generation
+                from services.lightai_pause import saved_output
+                saved = await saved_output(context,plan.folder/"video"/filename,"video")
+                if saved:
+                    return ActionResult(success=True,data={"reused":True,"filename":filename},
+                                        message=f"保留本工单已生成的 {filename}")
+                prior = await reuse_before_generation(db, plan, context.get("project_id"), context.get("ticket_id"), filename)
+                if prior:
+                    return ActionResult(success=True, data=prior, message=f"已复用 {filename}，未提交生成")
+                if saved is False:
+                    raise ValueError(f"{filename} 已存在但没有本单成功记录，保留文件等待核对")
+                context = {**context, "work_slug": plan.folder.name}
+            except (ValueError, OSError, RuntimeError) as exc:
+                return ActionResult(success=False, error=str(exc), data={"invalid_clip_plan": True})
+        from plugins.director.backends import (
+            ALLOWED_BACKENDS,
+            VideoBriefError,
+            apply_cost_lock,
+            probe_backend,
+            resolve_backend,
+        )
+
+        try:
+            backend, backend_src = resolve_backend(context)
+        except VideoBriefError as exc:
+            return ActionResult(success=False, error=str(exc), data={"invalid_brief": True})
+        if backend not in ALLOWED_BACKENDS:
+            return ActionResult(
+                success=False,
+                error=(f"未知后端 {backend!r}（来源 {backend_src}）。"
+                       f"允许：{', '.join(ALLOWED_BACKENDS)}。不会改打 lightai。"),
+                data={"env_missing": False, "backend": backend},
+            )
+        engine = str(context.get("engine") or "").strip().lower()
+        if backend == "lightai":
+            engine = engine or "kling"
+            if engine not in _ENGINES:
+                return ActionResult(success=False, error=f"未知 LightAI engine：{engine}。H3 请用 backend=minimax_h3。",
+                                    data={"backend": backend})
+        elif backend == "minimax_h3" and engine:
+            return ActionResult(success=False, error="MiniMax H3 是独立后端，请去掉 LightAI 的 engine 参数",
+                                data={"backend": backend})
+        try:
+            duration = int(context.get("duration", 15))
+        except (ValueError, TypeError):
+            return ActionResult(success=False, error="duration 需要整数秒")
+        ratio = str(context.get("aspect_ratio") or "16:9")
+        if backend != "minimax_h3" and ratio not in _ASPECT:
+            return ActionResult(success=False, error=f"{backend} 画幅须为 {', '.join(_ASPECT)}")
+        resolution = str(context.get("resolution") or "720p")
+        if backend == "minimax_h3" and not 4 <= duration <= 15:
+            return ActionResult(success=False, error="H3 时长须为 4–15 秒", data={"backend": backend})
+        # H3 中档原生 768p。按实际规格执行 Drama 的 720p 成本锁。
+        if backend == "minimax_h3":
+            resolution = h3_video.native_resolution(resolution)
+        try:
+            duration, resolution, lock_err = apply_cost_lock(context, duration=duration, resolution=resolution)
+        except VideoBriefError as exc:
+            return ActionResult(success=False, error=str(exc), data={"invalid_brief": True})
+        if lock_err:
+            return ActionResult(success=False, error=lock_err, data={"cost_lock": True, "backend": backend})
+
+        out_dir = self._out_dir(context)
+        if out_dir is None:
+            return ActionResult(
+                success=False,
+                error="无法定位 works/<slug>/video/，先调用 init_work_package",
+            )
+        dest = out_dir / filename
+        engine_arg = f" engine={engine}" if backend == "lightai" else ""
+        command = (
+            f"gen_video backend={backend}{engine_arg} file={filename} "
+            f"duration={duration} ratio={ratio} resolution={resolution}"
+        )
+        probe = probe_backend(backend)
+
+        if backend == "minimax_h3":
+            return await self._run_minimax_h3(
+                context, dest=dest, out_dir=out_dir, filename=filename,
+                prompt=prompt, duration=duration, ratio=ratio,
+                resolution=resolution, backend=backend, command=command,
+                probe=probe,
+            )
+
+        if backend in ("libtv", "dreamina"):
+            return await self._run_cli_backend(
+                context, dest=dest, out_dir=out_dir, filename=filename,
+                prompt=prompt, duration=duration, ratio=ratio,
+                resolution=resolution, backend=backend, command=command,
+                probe=probe,
+            )
+
+        if backend != "lightai":
+            return ActionResult(success=False, error=f"导演工单尚未适配后端 {backend}")
+        return await self._run_lightai(
+            context, dest=dest, out_dir=out_dir, filename=filename, prompt=prompt, duration=duration,
+            ratio=ratio, resolution=resolution, engine=engine, command=command,
         )

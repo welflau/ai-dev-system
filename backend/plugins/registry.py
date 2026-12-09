@@ -23,13 +23,14 @@ import sys
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Type
 
-from actions.base import ActionBase
+from llm.calls import ModelClient, bind_model
+from actions.base import ActionBase, _match_traits
+from actions.public_tools import PUBLIC_TOOL_NAMES, ToolOptions, create_public_tool
+from runtime_facade import plugin_acceptance_builder
 
 logger = logging.getLogger("plugins.registry")
 
 PLUGIN_ROOT = Path(__file__).resolve().parent
-
-PUBLIC_TOOL_NAMES = frozenset({"write_file", "read_file", "shell", "gen_image"})
 
 _plugin_classes: Dict[str, Type[ActionBase]] = {}
 _discovered = False
@@ -197,6 +198,7 @@ def create_action(
     tool_name: str,
     *,
     skill_dir: Optional[Path] = None,
+    llm_client: ModelClient | None = None,
     allowed_exts: Any = None,
     write_mode: Optional[str] = None,
     subdir: Optional[str] = None,
@@ -211,31 +213,18 @@ def create_action(
         name = "gen_image"
         extra_subdir = tool_name.split(":", 1)[1]
 
-    if name == "write_file":
-        from actions.write_file import WriteFileAction
-        return WriteFileAction(
-            allowed_exts=allowed_exts,
-            write_mode=write_mode or "skill",
-        )
-    if name == "read_file":
-        from actions.read_repo_file import ReadRepoFileAction
-        return ReadRepoFileAction()
-    if name == "shell":
-        from actions.chat.shell_exec import ShellAction
-        return ShellAction()
-    if name == "gen_image":
-        from actions.gen_image import GenImageAction
-        return GenImageAction(subdir=extra_subdir)
+    if name in PUBLIC_TOOL_NAMES:
+        return bind_model(create_public_tool(name, ToolOptions(allowed_exts, write_mode or "skill", extra_subdir)), llm_client)
 
     if skill_dir is not None:
         local = _load_actions_from_dir(Path(skill_dir) / "actions")
         cls = local.get(name)
         if cls is not None:
-            return cls()
+            return bind_model(cls(), llm_client)
 
     cls = ensure_discovered().get(name)
     if cls is not None:
-        return cls()
+        return bind_model(cls(), llm_client)
     logger.info("未注册的 builtin_tools 名: %s", tool_name)
     return None
 
@@ -317,7 +306,6 @@ def _plugin_skill_items(plugin_dir: Path) -> List[Dict[str, Any]]:
 
 def list_ads_plugins(*, traits: Optional[List[str]] = None) -> List[Dict[str, Any]]:
     """扫 ``backend/plugins/*/plugin.json``，给「套件与插件」页用。"""
-    from actions.base import _match_traits
 
     out: List[Dict[str, Any]] = []
     for plugin_dir in iter_plugin_dirs():
@@ -339,7 +327,6 @@ def get_ads_plugin(plugin_id: str, *, traits: Optional[List[str]] = None) -> Opt
     plugin_dir = PLUGIN_ROOT / plugin_id
     if not plugin_dir.is_dir() or not (plugin_dir / "plugin.json").is_file():
         return None
-    from actions.base import _match_traits
 
     info = _read_plugin_manifest(plugin_dir)
     info["actions"] = _plugin_action_items(plugin_dir.name)
@@ -431,49 +418,10 @@ def apply_plugin_deterministic_fixes(
 
 # ==================== 插件级产品验收扩展钩子 ====================
 
-async def build_plugin_acceptance_evidence(
-    context: Dict[str, Any],
-) -> Optional[Dict[str, Any]]:
-    """根据项目 `project_traits` 查找激活插件的 `acceptance.py`，调用
-    `build_acceptance_evidence(context)` 派生领域专属的验收证据包与验收准则。"""
-    traits = set(context.get("project_traits") or [])
-    if not traits and context.get("project_id"):
-        try:
-            from database import db
-            proj = await db.fetch_one(
-                "SELECT traits FROM projects WHERE id = ?",
-                (context["project_id"],),
-            )
-            raw_t = (proj or {}).get("traits")
-            if isinstance(raw_t, str) and raw_t.strip():
-                traits = set(json.loads(raw_t))
-            elif isinstance(raw_t, list):
-                traits = set(raw_t)
-        except Exception:
-            pass
-
-    from actions.base import _match_traits
-
-    for plugin_dir in iter_plugin_dirs():
-        acc_file = plugin_dir / "acceptance.py"
-        if not acc_file.is_file():
-            continue
-        p_info = _read_plugin_manifest(plugin_dir)
-        # 若声明了 required_traits 且当前项目 traits 不匹配，则跳过
-        if traits and not _match_traits(p_info.get("required_traits"), traits):
-            continue
-        mod_name = f"plugins.{plugin_dir.name}.acceptance"
-        try:
-            mod = importlib.import_module(mod_name)
-            fn = getattr(mod, "build_acceptance_evidence", None)
-            if callable(fn):
-                res = await fn(context)
-                if isinstance(res, dict) and res:
-                    logger.info("🔌 插件 %s 已注入专属产品验收证据包", plugin_dir.name)
-                    return res
-        except Exception as e:
-            logger.warning("加载/执行插件验收模块失败 %s: %s", mod_name, e)
-    return None
+async def build_plugin_acceptance_evidence(context: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """兼容旧入口；插件发现、项目数据与领域验收由插件端执行。"""
+    builder = plugin_acceptance_builder()
+    return await builder(context) if builder is not None else None
 
 
 def _project_traits(project: Dict[str, Any]) -> set:
@@ -498,7 +446,6 @@ async def collect_workspace_roots(project: Dict[str, Any]) -> List[Dict[str, Any
     UE / Unity 的安装位置，只做 traits 过滤和字段整理。没写这个文件的
     插件不出现在仓库页上。
     """
-    from actions.base import _match_traits
 
     traits = _project_traits(project or {})
     roots: List[Dict[str, Any]] = []
@@ -580,6 +527,3 @@ def collect_stage_hooks() -> Dict[str, Any]:
 def stage_hook(name: str):
     """按片段里写的名字取钩子。没有登记则返回 None。"""
     return collect_stage_hooks().get(name)
-
-
-

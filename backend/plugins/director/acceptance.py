@@ -12,21 +12,27 @@ def _load_package(context: Dict[str, Any]) -> Dict[str, Any]:
     if not repo:
         return {}
     root = Path(repo) / "works"
+    if not slug:
+        from work_package import read_current_slug
+        slug = read_current_slug(repo) or ""
     if slug:
+        if Path(slug).name != slug or (root / slug).resolve().parent != root.resolve():
+            return {}
         pkg = root / slug / "video_package.json"
         if pkg.is_file():
             try:
-                return json.loads(pkg.read_text(encoding="utf-8"))
+                return {**json.loads(pkg.read_text(encoding="utf-8")), "path": str(pkg)}
             except Exception:
                 return {"path": str(pkg), "unreadable": True}
+        return {}
     if not root.is_dir():
         return {}
     for pkg in sorted(root.glob("*/video_package.json"), reverse=True):
         try:
             data = json.loads(pkg.read_text(encoding="utf-8"))
-            data.setdefault("path", str(pkg))
+            data["path"] = str(pkg)
             return data
-        except Exception:
+        except (OSError, TypeError, ValueError, AttributeError):
             continue
     return {}
 
@@ -36,14 +42,29 @@ async def build_acceptance_evidence(context: Dict[str, Any]) -> Dict[str, Any]:
     clips: List[Dict[str, Any]] = []
     if isinstance(pkg.get("clips"), list):
         clips = pkg["clips"]
-    missing = []
+    missing = [str(x) for x in (pkg.get("missing") or [])]
     existing = []
+    root = Path(context.get("repo_path") or ".").resolve()
+    folder = Path(pkg["path"]).resolve().parent if pkg.get("path") else root
+    names = set()
     for clip in clips:
         path = Path(str(clip.get("path") or ""))
-        if not path.is_file() or path.stat().st_size <= 0:
+        if not path.is_absolute():
+            path = (root if path.parts[:1] == ("works",) else folder) / path
+        if not path.resolve().is_relative_to(folder) or not path.is_file() or path.stat().st_size <= 0:
             missing.append(str(clip.get("path") or clip.get("filename") or "?"))
         else:
             existing.append(f"{path.name} ({path.stat().st_size} bytes)")
+            names.add(path.name)
+    brief = folder / "video_brief.json"
+    if brief.is_file():
+        try:
+            total = int(json.loads(brief.read_text(encoding="utf-8")).get("total_clips") or 0)
+            if 0 < total <= 99:
+                missing.extend(n for i in range(1, total + 1)
+                               if (n := f"片段{i:02d}.mp4") not in names and n not in missing)
+        except (OSError, ValueError, TypeError):
+            pass
 
     lines = [
         "## Director 视频制片验收证据",

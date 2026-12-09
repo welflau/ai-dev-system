@@ -5,6 +5,7 @@ CLI 纯文本评审读不到 png。这里把 UBT、Automation、静态预检和�
 """
 from __future__ import annotations
 
+import database
 import json
 import logging
 from typing import Any, Dict, List
@@ -57,8 +58,7 @@ async def build_acceptance_evidence(context: Dict[str, Any]) -> Dict[str, Any]:
 
     if ticket_id:
         try:
-            from database import db
-            rows = await db.fetch_all(
+            rows = await database.db.fetch_all(
                 """SELECT action, to_status, message, detail
                    FROM ticket_logs
                    WHERE ticket_id = ? AND action IN ('complete', 'skill_step_done')

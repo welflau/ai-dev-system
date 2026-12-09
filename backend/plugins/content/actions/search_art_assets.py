@@ -1,4 +1,5 @@
 """SearchArtAssetsAction — 搜索美术资产库（33000+ 条）"""
+import database
 import logging
 from typing import Any, Dict
 from actions.base import ActionBase, ActionResult
@@ -49,7 +50,6 @@ class SearchArtAssetsAction(ActionBase):
             return ActionResult(success=False, error="query 不能为空")
 
         try:
-            from database import db
 
             conditions = ["(name LIKE ? OR description LIKE ? OR tags LIKE ?)"]
             params: list = [f"%{query}%", f"%{query}%", f"%{query}%"]
@@ -61,7 +61,7 @@ class SearchArtAssetsAction(ActionBase):
                 conditions.append("style LIKE ?")
                 params.append(f"%{style}%")
 
-            rows = await db.fetch_all(
+            rows = await database.db.fetch_all(
                 f"""SELECT name, description, type, style, format,
                            width, height, file_path, tags, source_url
                     FROM art_assets

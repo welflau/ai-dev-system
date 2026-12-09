@@ -20,7 +20,7 @@ priority: high
 
 1. **Mode**：animated-explainer（动画解说）/ storytime-animation（故事动画）/ cinematic-drama（剧情影像）。用户已指定则直接用；无法判断就问，不要默认解说。
 2. **style**：只展示当前 Mode 的 style，不设静默默认。
-3. **生成**：用插件 Action `gen_video`（默认 LightAI）。用户指定才走 LibTV / dreamina。禁止假装已经生成。缺 Key / CLI 就停，不要换后端。
+3. **生成**：用插件 Action `gen_video`（默认 LightAI）；指定 MiniMax H3、LibTV 或 dreamina 时按对应后端的参数执行。禁止假装已经生成。缺 Key / CLI 就停，不要换后端。
 
 未支持类型（MV、真人出镜口播等）明确说缺工作流，不准套用现有 Mode。
 

@@ -150,7 +150,7 @@ async def _ucp_call(host: str, port: int, command: Dict, timeout: float) -> Dict
         writer.close()
         try:
             await writer.wait_closed()
-        except Exception:
+        except (OSError, RuntimeError):
             pass
 
 

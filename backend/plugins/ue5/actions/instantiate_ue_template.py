@@ -38,6 +38,7 @@ InstantiateUETemplateAction — 拷贝 UE 官方模板并按项目名 rename（v
 """
 from __future__ import annotations
 
+import os
 import json
 import logging
 import re
@@ -45,6 +46,7 @@ import shutil
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
 
+from plugins.ue5.process_action import UEProcessAction
 from actions.base import ActionBase, ActionResult
 from engines.ue_resolver import get_templates_dir, verify_engine
 
@@ -276,16 +278,7 @@ class InstantiateUETemplateAction(ActionBase):
         copy_content = bool(context.get("copy_content_assets", True))
         traits = context.get("project_traits") or context.get("traits") or []
 
-        # 日志回调：调用方（API）可以传入 async callback(line: str) 把关键步骤推 SSE
-        log_cb = context.get("log_callback")
-
-        async def _log(msg: str):
-            logger.info(msg)
-            if log_cb:
-                try:
-                    await log_cb(msg)
-                except Exception:
-                    pass
+        _log = UEProcessAction.log_sink(logger, context.get("log_callback"))
 
         if not engine_path:
             return _err("缺 engine_path（用 UEEngineResolver 先解析）")
@@ -361,75 +354,9 @@ class InstantiateUETemplateAction(ActionBase):
             await _log(f"[rules]   folder: {frm}  →  {to}")
         await _log(f"[rename] tokens: TEMPLATENAME='{template_name}' → PROJECTNAME='{project_name}'")
 
-        tokens = _compute_tokens(template_name, project_name)
-        content_exts = set()
-        for exts, *_ in defs["content_replacements"]:
-            content_exts.update(exts)
-
-        # 预计算 ignore list 的实际匹配字符串（含 token 代入）
-        ignore_files = set()
-        for pat in defs["files_to_ignore"]:
-            ignore_files.add(_substitute_tokens(pat, tokens).replace("\\", "/"))
-        ignore_folders = set(defs["folders_to_ignore"])
-
-        # 扫描并拷贝
-        files_created = 0
-        files_skipped = 0
-        files_map: Dict[str, str] = {}
-        notes: List[str] = []
-
-        for root, dirs, files in _walk(src):
-            rel_root = Path(root).relative_to(src)
-
-            # 跳过 ignore 的目录（就地 prune）
-            dirs[:] = [d for d in dirs if d not in ignore_folders]
-
-            for fname in files:
-                src_file = Path(root) / fname
-                rel = rel_root / fname
-                rel_posix = rel.as_posix()
-
-                # files_to_ignore
-                if any(_match_ignore(rel_posix, pat) for pat in ignore_files):
-                    files_skipped += 1
-                    continue
-
-                # Content/ 资产（.uasset/.umap 等）按 copy_content 开关
-                if (not copy_content) and rel_posix.startswith("Content/"):
-                    files_skipped += 1
-                    continue
-
-                # 算目标相对路径：先 FolderRenames，再 filename rename
-                dest_rel = _apply_folder_renames(rel, defs["folder_renames"], tokens)
-                ext = dest_rel.suffix.lower().lstrip(".")
-                new_name = _apply_filename_replacements(
-                    dest_rel.name, defs["filename_replacements"], tokens,
-                )
-                dest_rel = dest_rel.with_name(new_name)
-
-                dest_abs = target / dest_rel
-                dest_abs.parent.mkdir(parents=True, exist_ok=True)
-
-                # 如果是可替换的文本扩展，读 → 替换内容 → 写
-                if ext in content_exts or ext in {"cpp", "h", "ini", "cs", "txt", "md"}:
-                    try:
-                        text = src_file.read_text(encoding="utf-8-sig", errors="replace")
-                    except Exception:
-                        shutil.copy2(src_file, dest_abs)
-                        files_created += 1
-                        continue
-                    new_text = _apply_content_replacements(
-                        text, ext, defs["content_replacements"], tokens,
-                    )
-                    dest_abs.write_text(new_text, encoding="utf-8")
-                    # 回传少量代码文件到 files_map 供后续日志/artifact 使用
-                    if ext in ("h", "cpp", "cs") and len(new_text) < 8000:
-                        files_map[dest_rel.as_posix()] = new_text
-                else:
-                    # 二进制 / 大文件原样拷
-                    shutil.copy2(src_file, dest_abs)
-                files_created += 1
-
+        generated_paths = []
+        files_created, files_skipped, files_map = _copy_template(src, target, defs, template_name, project_name, copy_content, generated_paths)
+        notes = []
         await _log(f"[copy] 完成: {files_created} 文件（skip {files_skipped}）")
 
         # 创建 .uproject（模板的 .uproject 在 FilesToIgnore 里，需要自己生成）
@@ -473,6 +400,7 @@ class InstantiateUETemplateAction(ActionBase):
                 "files_created": files_created,
                 "files_skipped": files_skipped,
                 "files": files_map,
+                "generated_paths": [*generated_paths, uproject_abs.name],
                 "uproject_path": str(uproject_abs),
                 "notes": notes,
                 "ucp_installed": ucp_installed,  # v0.20
@@ -484,6 +412,79 @@ class InstantiateUETemplateAction(ActionBase):
 # ==================== helpers ====================
 
 
+def _copy_template(src, target, defs, template_name, project_name, copy_content, generated_paths=None):
+    tokens = _compute_tokens(template_name, project_name)
+    content_exts = set()
+    for exts, *_ in defs["content_replacements"]:
+        content_exts.update(exts)
+
+    # 预计算 ignore list 的实际匹配字符串（含 token 代入）
+    ignore_files = set()
+    for pat in defs["files_to_ignore"]:
+        ignore_files.add(_substitute_tokens(pat, tokens).replace("\\", "/"))
+    ignore_folders = set(defs["folders_to_ignore"])
+
+    # 扫描并拷贝
+    files_created = 0
+    files_skipped = 0
+    files_map: Dict[str, str] = {}
+
+    for root, dirs, files in _walk(src):
+        rel_root = Path(root).relative_to(src)
+
+        # 跳过 ignore 的目录（就地 prune）
+        dirs[:] = [d for d in dirs if d not in ignore_folders]
+
+        for fname in files:
+            src_file = Path(root) / fname
+            rel = rel_root / fname
+            rel_posix = rel.as_posix()
+
+            # files_to_ignore
+            if any(_match_ignore(rel_posix, pat) for pat in ignore_files):
+                files_skipped += 1
+                continue
+
+            # Content/ 资产（.uasset/.umap 等）按 copy_content 开关
+            if (not copy_content) and rel_posix.startswith("Content/"):
+                files_skipped += 1
+                continue
+
+            # 算目标相对路径：先 FolderRenames，再 filename rename
+            dest_rel = _apply_folder_renames(rel, defs["folder_renames"], tokens)
+            ext = dest_rel.suffix.lower().lstrip(".")
+            new_name = _apply_filename_replacements(
+                dest_rel.name, defs["filename_replacements"], tokens,
+            )
+            dest_rel = dest_rel.with_name(new_name)
+
+            if generated_paths is not None:
+                generated_paths.append(dest_rel.as_posix())
+            dest_abs = target / dest_rel
+            dest_abs.parent.mkdir(parents=True, exist_ok=True)
+
+            # 如果是可替换的文本扩展，读 → 替换内容 → 写
+            if ext in content_exts or ext in {"cpp", "h", "ini", "cs", "txt", "md"}:
+                try:
+                    text = src_file.read_text(encoding="utf-8-sig", errors="replace")
+                except OSError:
+                    shutil.copy2(src_file, dest_abs)
+                    files_created += 1
+                    continue
+                new_text = _apply_content_replacements(
+                    text, ext, defs["content_replacements"], tokens,
+                )
+                dest_abs.write_text(new_text, encoding="utf-8")
+                # 回传少量代码文件到 files_map 供后续日志/artifact 使用
+                if ext in ("h", "cpp", "cs") and len(new_text) < 8000:
+                    files_map[dest_rel.as_posix()] = new_text
+            else:
+                # 二进制 / 大文件原样拷
+                shutil.copy2(src_file, dest_abs)
+            files_created += 1
+    return files_created, files_skipped, files_map
+
+
 def _err(msg: str, detail: Optional[Dict] = None) -> ActionResult:
     data = {"status": "error", "message": msg}
     if detail:
@@ -493,7 +494,6 @@ def _err(msg: str, detail: Optional[Dict] = None) -> ActionResult:
 
 def _walk(path: Path):
     """os.walk 的 Path 版"""
-    import os
     for root, dirs, files in os.walk(path):
         yield root, dirs, files
 

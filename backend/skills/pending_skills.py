@@ -5,6 +5,7 @@ PendingSkillsManager — 管理 AI 自动提取的 Skill 草案
 """
 from __future__ import annotations
 
+import database
 import json
 import logging
 import uuid
@@ -20,8 +21,7 @@ class PendingSkillsManager:
 
     async def ensure_table(self) -> None:
         """建表（首次调用时执行）"""
-        from database import db
-        await db._db.execute("""
+        await database.db._db.execute("""
             CREATE TABLE IF NOT EXISTS pending_skills (
                 id              TEXT PRIMARY KEY,
                 project_id      TEXT,
@@ -39,7 +39,7 @@ class PendingSkillsManager:
                 confirmed_by    TEXT
             )
         """)
-        await db._db.commit()
+        await database.db._db.commit()
 
     async def add(
         self,
@@ -50,7 +50,6 @@ class PendingSkillsManager:
         source_summary: str = "",
     ) -> str:
         """新增草案，返回 skill_id。同名草案已存在时静默跳过。"""
-        from database import db
         await self.ensure_table()
 
         name = skill_draft.get("name", "").strip()
@@ -58,7 +57,7 @@ class PendingSkillsManager:
             raise ValueError("skill_draft.name 不能为空")
 
         # 同名草案已存在（任意状态）→ 跳过
-        existing = await db.fetch_one(
+        existing = await database.db.fetch_one(
             "SELECT id FROM pending_skills WHERE name = ? AND project_id = ?",
             (name, project_id)
         )
@@ -67,7 +66,7 @@ class PendingSkillsManager:
             return existing["id"]
 
         skill_id = str(uuid.uuid4())[:8]
-        await db._db.execute(
+        await database.db._db.execute(
             """INSERT INTO pending_skills
                (id, project_id, ticket_id, agent_type, name, description,
                 inject_to, traits_match, prompt_content, source_summary)
@@ -82,51 +81,47 @@ class PendingSkillsManager:
                 source_summary,
             )
         )
-        await db._db.commit()
+        await database.db._db.commit()
         logger.info("✨ 新 Skill 草案已保存: %s (%s)", name, skill_id)
         return skill_id
 
     async def list_drafts(self, project_id: Optional[str] = None) -> List[Dict]:
         """列出草案（status=draft）"""
-        from database import db
         await self.ensure_table()
         if project_id:
-            rows = await db.fetch_all(
+            rows = await database.db.fetch_all(
                 "SELECT * FROM pending_skills WHERE status='draft' AND project_id=? ORDER BY created_at DESC",
                 (project_id,)
             )
         else:
-            rows = await db.fetch_all(
+            rows = await database.db.fetch_all(
                 "SELECT * FROM pending_skills WHERE status='draft' ORDER BY created_at DESC"
             )
         return [dict(r) for r in rows]
 
     async def count_pending(self, project_id: Optional[str] = None) -> int:
         """当前 draft 草案数量"""
-        from database import db
         await self.ensure_table()
         if project_id:
-            row = await db.fetch_one(
+            row = await database.db.fetch_one(
                 "SELECT COUNT(*) as n FROM pending_skills WHERE status='draft' AND project_id=?",
                 (project_id,)
             )
         else:
-            row = await db.fetch_one(
+            row = await database.db.fetch_one(
                 "SELECT COUNT(*) as n FROM pending_skills WHERE status='draft'"
             )
         return (row["n"] if row else 0)
 
     async def get(self, skill_id: str) -> Optional[Dict]:
-        from database import db
         await self.ensure_table()
-        row = await db.fetch_one("SELECT * FROM pending_skills WHERE id=?", (skill_id,))
+        row = await database.db.fetch_one("SELECT * FROM pending_skills WHERE id=?", (skill_id,))
         return dict(row) if row else None
 
     async def confirm(self, skill_id: str, confirmed_by: str = "user", edit_content: str = "") -> bool:
         """确认草案 → 写入 skills.json + 热重载"""
-        from database import db
         await self.ensure_table()
-        row = await db.fetch_one("SELECT * FROM pending_skills WHERE id=?", (skill_id,))
+        row = await database.db.fetch_one("SELECT * FROM pending_skills WHERE id=?", (skill_id,))
         if not row:
             return False
 
@@ -171,22 +166,21 @@ class PendingSkillsManager:
             logger.warning("SkillLoader 热重载失败: %s", e)
 
         # 更新状态
-        await db._db.execute(
+        await database.db._db.execute(
             "UPDATE pending_skills SET status='confirmed', confirmed_at=datetime('now'), confirmed_by=? WHERE id=?",
             (confirmed_by, skill_id)
         )
-        await db._db.commit()
+        await database.db._db.commit()
         logger.info("✅ Skill 草案已确认并写入: %s", name)
         return True
 
     async def reject(self, skill_id: str) -> bool:
         """拒绝草案"""
-        from database import db
         await self.ensure_table()
-        await db._db.execute(
+        await database.db._db.execute(
             "UPDATE pending_skills SET status='rejected' WHERE id=?", (skill_id,)
         )
-        await db._db.commit()
+        await database.db._db.commit()
         logger.info("❌ Skill 草案已拒绝: %s", skill_id)
         return True
 

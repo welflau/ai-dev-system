@@ -1,4 +1,5 @@
 """SearchDesignKnowledgeAction — 搜索设计/UX 知识库"""
+import database
 import logging
 from typing import Any, Dict
 from actions.base import ActionBase, ActionResult
@@ -44,11 +45,10 @@ class SearchDesignKnowledgeAction(ActionBase):
             return ActionResult(success=False, error="query 不能为空")
 
         try:
-            from database import db
 
             # 优先 FTS5
             try:
-                rows = await db.fetch_all(
+                rows = await database.db.fetch_all(
                     """SELECT d.id, d.title, d.category, d.summary, d.content, d.tags
                        FROM design_knowledge_fts f
                        JOIN design_knowledge d ON d.id = f.rowid
@@ -57,7 +57,7 @@ class SearchDesignKnowledgeAction(ActionBase):
                     (query, limit),
                 )
             except Exception:
-                rows = await db.fetch_all(
+                rows = await database.db.fetch_all(
                     """SELECT id, title, category, summary, content, tags FROM design_knowledge
                        WHERE title LIKE ? OR content LIKE ? OR tags LIKE ?
                        LIMIT ?""",

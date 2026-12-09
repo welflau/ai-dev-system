@@ -15,6 +15,7 @@ WriteArtDesignAction — 美术 Agent 的核心 Action
   docs/Reqs/{id}/asset_manifest.yaml（完整版，覆盖 UX 初稿）
   docs/Reqs/{id}/design_tokens.json
 """
+import database
 import json
 import logging
 from typing import Any, Dict
@@ -34,6 +35,29 @@ class ArtDesignOutput(BaseModel):
     game_sprite_spec: str = ""     # 精灵图规格（游戏项目）
 
 
+async def _load_art_brief(ticket_id):
+    # 读取上游产出（PRD + UX 设计）
+    prd_content  = ""
+    ux_content   = ""
+    ux_asset_list = ""
+    try:
+        rows = await database.db.fetch_all(
+            "SELECT type, content FROM artifacts WHERE ticket_id = ? AND type IN ('prd','ux_design')",
+            (ticket_id,),
+        )
+        for r in rows:
+            if r["type"] == "prd":
+                prd_content = (r["content"] or "")[:1500]
+            elif r["type"] == "ux_design":
+                ux_content = (r["content"] or "")[:2000]
+                # 提取 UI 资产清单部分
+                if "## UI 资产清单" in ux_content:
+                    ux_asset_list = ux_content.split("## UI 资产清单")[-1][:500]
+    except Exception:
+        pass
+    return prd_content, ux_content, ux_asset_list
+
+
 class WriteArtDesignAction(ActionBase):
 
     @property
@@ -45,7 +69,6 @@ class WriteArtDesignAction(ActionBase):
         return "产出 Design Token / 组件视觉规范 / 完整资产清单"
 
     async def run(self, context: Dict[str, Any]) -> ActionResult:
-        from llm_client import llm_client
 
         ticket_title = context.get("ticket_title", "")
         req_title    = context.get("requirement_title", "")
@@ -57,26 +80,7 @@ class WriteArtDesignAction(ActionBase):
         is_game   = "category:game" in traits
         is_wechat = "platform:wechat" in traits
 
-        # 读取上游产出（PRD + UX 设计）
-        prd_content  = ""
-        ux_content   = ""
-        ux_asset_list = ""
-        try:
-            from database import db
-            rows = await db.fetch_all(
-                "SELECT type, content FROM artifacts WHERE ticket_id = ? AND type IN ('prd','ux_design')",
-                (ticket_id,),
-            )
-            for r in rows:
-                if r["type"] == "prd":
-                    prd_content = (r["content"] or "")[:1500]
-                elif r["type"] == "ux_design":
-                    ux_content = (r["content"] or "")[:2000]
-                    # 提取 UI 资产清单部分
-                    if "## UI 资产清单" in ux_content:
-                        ux_asset_list = ux_content.split("## UI 资产清单")[-1][:500]
-        except Exception:
-            pass
+        prd_content, ux_content, ux_asset_list = await _load_art_brief(ticket_id)
 
         # 领域知识注入
         domain_kb  = context.get("domain_knowledge", "")
@@ -139,7 +143,7 @@ type: audio | id: btn_click | desc: 按钮点击音效 | source: kenney
             instruction="[MODE: DESIGN] 你是专职视觉设计师，产出可直接供开发使用的设计规范。不写代码实现，只写视觉规格。",
         )
 
-        await node.fill(req=req_context, llm=llm_client, max_tokens=4000)
+        await node.fill(req=req_context, llm=self.model_client, max_tokens=4000)
         output = node.instruct_content
 
         if not output or not output.design_tokens:

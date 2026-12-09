@@ -1,10 +1,10 @@
-"""探测 LightAI / LibTV / dreamina，不静默切换。"""
+"""探测所选视频后端，不静默切换。"""
 from __future__ import annotations
 
 from typing import Any, Dict
 
 from actions.base import ActionBase, ActionResult
-from plugins.director.backends import probe_backend, resolve_backend
+from plugins.director.backends import ALLOWED_BACKENDS, VideoBriefError, probe_backend, resolve_backend
 
 
 class ProbeBackendAction(ActionBase):
@@ -30,14 +30,18 @@ class ProbeBackendAction(ActionBase):
                 "properties": {
                     "backend": {
                         "type": "string",
-                        "description": "lightai / libtv / dreamina；缺省按简报或 lightai",
+                        "enum": list(ALLOWED_BACKENDS),
+                        "description": "缺省按简报或 lightai；探测 H3 用 minimax_h3",
                     },
                 },
             },
         }
 
     async def run(self, context: Dict[str, Any]) -> ActionResult:
-        backend, source = resolve_backend(context)
+        try:
+            backend, source = resolve_backend(context)
+        except VideoBriefError as exc:
+            return ActionResult(success=False, error=str(exc), data={"invalid_brief": True})
         probe = probe_backend(backend)
         command = probe.command
         try:

@@ -4,6 +4,8 @@ LaunchUEEditorAction — 启动 UE Editor 并等待就绪
 AI 判断需要打开 UE 工程时调用。调用 editor-launch 端点后台启动进程，
 轮询 UCP 端口直到 Editor 就绪（或超时），返回状态给 AI 继续操作。
 """
+import config
+import asyncio
 from typing import Any, Dict
 from actions.base import ActionBase, ActionResult
 
@@ -37,17 +39,15 @@ class LaunchUEEditorAction(ActionBase):
         }
 
     async def run(self, params: Dict[str, Any]) -> ActionResult:
-        import asyncio
         import httpx
         from database import db
         from git_manager import git_manager
-        from config import settings as _settings
 
         project_id = params.get("project_id")
         if not project_id:
             return ActionResult(success=False, error="缺少 project_id，无法启动 Editor")
 
-        _base = f"http://localhost:{_settings.PORT}"
+        _base = f"http://localhost:{config.settings.PORT}"
 
         # 1. 先检查 Editor 是否已在运行
         try:

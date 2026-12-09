@@ -17,6 +17,8 @@ AIGC 走异步投递：request_image 只入队就返回，占位图立即产出�
 """
 from __future__ import annotations
 
+import database
+import git_manager
 import io
 import json
 import logging
@@ -110,8 +112,7 @@ class GenerateAssetsAction(ActionBase):
         # 只要有明确值就覆盖 SOP——既能强制开，也能强制关（详情页可随时改）。
         if ticket_id:
             try:
-                from database import db as _db
-                _row = await _db.fetch_one(
+                _row = await database.db.fetch_one(
                     "SELECT use_aigc FROM tickets WHERE id = ?", (ticket_id,)
                 )
                 if _row is not None and _row.get("use_aigc") is not None:
@@ -198,8 +199,7 @@ class GenerateAssetsAction(ActionBase):
         raw = ""
         if project_id:
             try:
-                from git_manager import git_manager
-                p = Path(str(git_manager._repo_path(project_id))) / docs_prefix / "asset_manifest.yaml"
+                p = Path(str(git_manager.git_manager._repo_path(project_id))) / docs_prefix / "asset_manifest.yaml"
                 if p.is_file():
                     raw = p.read_text(encoding="utf-8", errors="replace")
             except Exception as e:
@@ -208,8 +208,7 @@ class GenerateAssetsAction(ActionBase):
         if not raw:
             # 回退：ArtAgent 的 artifact 里存了原始条目文本
             try:
-                from database import db
-                row = await db.fetch_one(
+                row = await database.db.fetch_one(
                     "SELECT content FROM artifacts WHERE ticket_id = ? AND type = 'art_design' "
                     "ORDER BY created_at DESC LIMIT 1",
                     (context.get("ticket_id", ""),),
@@ -299,7 +298,6 @@ class GenerateAssetsAction(ActionBase):
 
         改为：召回候选 → 按匹配质量打分 → 低于阈值宁可不用（走占位图）。
         """
-        from database import db
 
         id_tokens = _id_tokens(aid)
         keywords = _keywords(aid, desc)
@@ -315,7 +313,7 @@ class GenerateAssetsAction(ActionBase):
         type_cond = " OR ".join(["type = ?"] * len(type_candidates))
 
         try:
-            rows = await db.fetch_all(
+            rows = await database.db.fetch_all(
                 f"""SELECT id, name, type, file_path, description, tags
                     FROM art_assets
                     WHERE ({kw_cond}) AND ({type_cond})

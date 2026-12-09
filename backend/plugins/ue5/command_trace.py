@@ -6,6 +6,9 @@ POST_TOOL_USE。这里按 H5 试玩同一方式写入 `ticket_logs` 与 `ticket_
 """
 from __future__ import annotations
 
+import database
+import events
+import utils
 import json
 import logging
 from typing import Any, Dict, Optional
@@ -34,13 +37,10 @@ async def emit_ue_step(
     if not ticket_id or phase not in ("start", "done", "error"):
         return ""
     try:
-        from database import db
-        from events import event_manager
-        from utils import generate_id, now_iso
 
         action = f"skill_step_{phase}"
-        log_id = generate_id("LOG")
-        created_at = now_iso()
+        log_id = utils.generate_id("LOG")
+        created_at = utils.now_iso()
         if phase == "start":
             message = f"{step_name} · 开始"
             level = "info"
@@ -64,7 +64,7 @@ async def emit_ue_step(
         if task_id:
             detail_obj["task_id"] = task_id
         detail_json = json.dumps(detail_obj, ensure_ascii=False)
-        await db.execute(
+        await database.db.execute(
             "INSERT INTO ticket_logs "
             "(id, ticket_id, requirement_id, project_id, agent_type, action, detail, level, created_at) "
             "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -81,7 +81,7 @@ async def emit_ue_step(
             ),
         )
         if project_id:
-            await event_manager.publish_to_project(project_id, "log_added", {
+            await events.event_manager.publish_to_project(project_id, "log_added", {
                 "id": log_id,
                 "ticket_id": ticket_id,
                 "agent_type": str((context or {}).get("agent_type") or "DevAgent"),

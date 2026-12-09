@@ -12,6 +12,7 @@ WriteHtmlPrototypeAction — 先用 HTML 验证核心玩法循环
   - index.html（完整可运行，纯前端，不依赖服务器）
   - 注意事项.md（已验证的核心逻辑 + 引擎实现要点）
 """
+import database
 import logging
 from typing import Any, Dict
 
@@ -40,7 +41,6 @@ class WriteHtmlPrototypeAction(ActionBase):
         return "生成 HTML 单文件原型，验证核心玩法/交互循环，低成本暴露设计问题"
 
     async def run(self, context: Dict[str, Any]) -> ActionResult:
-        from llm_client import llm_client
 
         ticket_title = context.get("ticket_title", "")
         ticket_desc  = context.get("ticket_description", "")
@@ -51,9 +51,8 @@ class WriteHtmlPrototypeAction(ActionBase):
         # 读取 PRD（PlannerAgent 产出）
         prd_content = ""
         try:
-            from database import db
             ticket_id = context.get("ticket_id", "")
-            art = await db.fetch_one(
+            art = await database.db.fetch_one(
                 "SELECT content FROM artifacts WHERE ticket_id = ? AND type = 'prd' LIMIT 1",
                 (ticket_id,),
             )
@@ -100,7 +99,7 @@ class WriteHtmlPrototypeAction(ActionBase):
             ),
         )
 
-        await node.fill(req=req_context, llm=llm_client, max_tokens=6000)
+        await node.fill(req=req_context, llm=self.model_client, max_tokens=6000)
         output = node.instruct_content
 
         if not output or not output.html_content or not output.html_content.startswith("<!"):

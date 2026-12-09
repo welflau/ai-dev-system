@@ -9,15 +9,18 @@ skill_audit.py — Skill 使用率审计
 """
 from __future__ import annotations
 
+import re
 import argparse
 import asyncio
 import sys
-from datetime import datetime, timedelta
+from datetime import timedelta
 from pathlib import Path
 
 _BACKEND = Path(__file__).parent.parent
 if str(_BACKEND) not in sys.path:
     sys.path.insert(0, str(_BACKEND))
+
+from time_utils import utc_now, wall_now
 
 
 async def run_audit(
@@ -31,7 +34,7 @@ async def run_audit(
     all_skills = loader.get_all_skills_status()
     all_rules = loader.rules
 
-    cutoff = datetime.utcnow() - timedelta(days=days)
+    cutoff = utc_now() - timedelta(days=days)
     cutoff_str = cutoff.strftime("%Y-%m-%d %H:%M:%S")
 
     # 尝试从数据库获取使用统计
@@ -48,7 +51,6 @@ async def run_audit(
                LIMIT 1000""",
             (cutoff_str,),
         )
-        import re
         for row in rows:
             content = row.get("content", "")
             for m in re.finditer(r"Skill: (\S+)", content):
@@ -61,7 +63,7 @@ async def run_audit(
         pass  # DB 不可用时跳过使用统计
 
     # 生成报告
-    now_str = datetime.now().strftime("%Y-%m-%d %H:%M")
+    now_str = wall_now().strftime("%Y-%m-%d %H:%M")
     lines = [
         f"# Harness 审计报告 — {now_str}",
         f"\n统计周期：最近 {days} 天\n",

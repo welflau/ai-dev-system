@@ -199,7 +199,6 @@ class LevelGenAction(ActionBase):
     ) -> Optional[str]:
         """調用 LLM 生成關卡布局 Python 代碼"""
         try:
-            from llm_client import llm_client
 
             parts = []
             if clear_existing:
@@ -207,7 +206,7 @@ class LevelGenAction(ActionBase):
             parts.append(f"請根據以下描述生成關卡布局代碼：\n\n{description}")
             parts.append("\n\n只輸出 Python 代碼，不要 markdown 代碼塊，不要解釋。")
 
-            response = await llm_client.chat(
+            response = await self.model_client.chat(
                 messages=[{"role": "user", "content": "\n".join(parts)}],
                 system=_LEVEL_SYSTEM_PROMPT,
                 max_tokens=3000,

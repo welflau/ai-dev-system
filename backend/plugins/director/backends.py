@@ -6,6 +6,7 @@
 """
 from __future__ import annotations
 
+import config
 import json
 import shutil
 from dataclasses import dataclass
@@ -26,6 +27,8 @@ _ALIASES = {
     "jimeng": "dreamina",
     "即梦": "dreamina",
     "minimax_h3": "minimax_h3",
+    "minimaxh3": "minimax_h3",
+    "minimax h3": "minimax_h3",
     "minimax": "minimax_h3",
     "h3": "minimax_h3",
     "mnmx": "minimax_h3",
@@ -79,8 +82,7 @@ def probe_backend(backend: str) -> ProbeResult:
     name = normalize_backend(backend)
     if name == "lightai":
         try:
-            from config import settings
-            ok = bool(getattr(settings, "LIGHTAI_API_KEY", "") or "")
+            ok = bool(getattr(config.settings, "LIGHTAI_API_KEY", "") or "")
         except Exception:
             ok = False
         return ProbeResult(
@@ -129,20 +131,30 @@ def probe_backend(backend: str) -> ProbeResult:
     )
 
 
-def load_video_brief(repo_path: str, slug: Optional[str] = None) -> Dict[str, Any]:
+class VideoBriefError(ValueError):
+    """无法从工单简报安全确定后端或生成规格。"""
+
+
+def load_video_brief(repo_path: str, slug: Optional[str] = None, *, strict: bool = False) -> Dict[str, Any]:
     if not repo_path:
         return {}
     found = find_existing_slug(repo_path, slug)
     if not found:
         return {}
     path = package_dir(repo_path, found) / "video_brief.json"
-    if not path.is_file():
-        return {}
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except Exception:
+        data = json.loads(path.read_text(encoding="utf-8-sig"))
+        if not isinstance(data, dict):
+            raise ValueError("顶层必须是 JSON 对象")
+        if data.get("backend") is not None and not isinstance(data["backend"], str):
+            raise ValueError("backend 必须是后端名称字符串")
+    except FileNotFoundError:
         return {}
-    return data if isinstance(data, dict) else {}
+    except (OSError, ValueError, RecursionError) as exc:
+        if strict:
+            raise VideoBriefError(f"无法读取作品 {found} 的 video_brief.json（{exc}）；请修复简报，未提交视频。") from exc
+        return {}
+    return data
 
 
 def resolve_backend(context: Dict[str, Any]) -> Tuple[str, str]:
@@ -155,20 +167,21 @@ def resolve_backend(context: Dict[str, Any]) -> Tuple[str, str]:
         return normalize_backend(raw), "user"
     repo = str(context.get("repo_path") or "")
     slug = str(context.get("work_slug") or context.get("slug") or "")
-    brief = load_video_brief(repo, slug)
+    brief = load_video_brief(repo, slug, strict=True)
     if brief.get("backend"):
         return normalize_backend(brief.get("backend")), "brief"
     return "lightai", "default"
 
 
 def resolve_mode(context: Dict[str, Any]) -> str:
-    raw = context.get("mode")
-    if raw not in (None, ""):
-        return normalize_mode(raw)
+    mode = normalize_mode(context.get("mode"))
+    if mode in DRAMA_MODES:
+        return mode
     repo = str(context.get("repo_path") or "")
     slug = str(context.get("work_slug") or context.get("slug") or "")
-    brief = load_video_brief(repo, slug)
-    return normalize_mode(brief.get("mode") or "")
+    brief = load_video_brief(repo, slug, strict=True)
+    # 旧工具也把 image2video 等生成方式称为 mode，不应覆盖简报的剧情成本锁。
+    return normalize_mode(brief.get("mode")) or mode
 
 
 def apply_cost_lock(
@@ -186,7 +199,7 @@ def apply_cost_lock(
     mode = resolve_mode(context)
     if mode not in DRAMA_MODES:
         return duration, res, None
-    unlock = bool(context.get("allow_cost_unlock"))
+    unlock = context.get("allow_cost_unlock") is True
     model = str(context.get("model") or "").lower()
     if not unlock and "2.5" in model:
         return duration, res, (

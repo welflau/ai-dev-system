@@ -9,7 +9,7 @@ UEScreenshotAction — 启动 UE 游戏截效果图（v0.19.x）
     -game            # 游戏模式（不开编辑器 UI）
     -windowed        # 窗口模式（不全屏）
     -ResX=1280 -ResY=720
-    -ExecCmds="HighResShot 1920x1080 ue_preview.png; Exit"
+    -ExecCmds="HighResShot 1920x1080 filename=ue_preview.png; Exit"
     -unattended -nopause -nosplash -novsync
 
 注意：
@@ -40,21 +40,42 @@ UEScreenshotAction — 启动 UE 游戏截效果图（v0.19.x）
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 import shutil
-import subprocess
-import threading
 import time
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from uuid import uuid4
+from typing import Any, Dict, List
 
-from actions.base import ActionBase, ActionResult
+from actions.base import ActionResult
+from plugins.ue5.process_action import UEProcessAction, notify
+from plugins.ue5 import command_trace
+from config import BASE_DIR
 from engines.ue_resolver import resolve_project_engine, verify_engine
 
 logger = logging.getLogger("actions.ue_screenshot")
 
 
-class UEScreenshotAction(ActionBase):
+def _screenshot_directories(context, up):
+    # 截图保存到 backend/chat_images/ue_screenshots/（持久化，不在 git 管理的项目目录内）
+    # 由现有 chat_images API serve，可直接在前端显示
+    project_id = context.get("project_id")
+    if context.get("output_dir"):
+        output_dir = Path(context["output_dir"])
+    else:
+        # backend/chat_images/ue_screenshots/<project_id>/
+        base = BASE_DIR / "chat_images" / "ue_screenshots"
+        output_dir = base / (project_id or "unknown")
+    output_dir.mkdir(parents=True, exist_ok=True)
+
+    # UE 原生截图目录
+    ue_shot_dir = up.parent / "Saved" / "Screenshots" / "WindowsEditor"
+    ue_shot_dir.mkdir(parents=True, exist_ok=True)
+    return output_dir, ue_shot_dir
+
+
+class UEScreenshotAction(UEProcessAction):
     """启动 UE 游戏截效果图（类比 Web 的 Playwright 截图）"""
 
     available_for_traits = {"any_of": ["engine:ue5", "engine:ue4"]}
@@ -68,8 +89,6 @@ class UEScreenshotAction(ActionBase):
         return "启动 UE 游戏截效果图，存入项目截图目录"
 
     async def run(self, context: Dict[str, Any]) -> ActionResult:
-        import asyncio
-
         sop_cfg = context.get("sop_config") or {}
         width = int(context.get("screenshot_width") or sop_cfg.get("screenshot_width") or 1920)
         height = int(context.get("screenshot_height") or sop_cfg.get("screenshot_height") or 1080)
@@ -79,32 +98,11 @@ class UEScreenshotAction(ActionBase):
 
         log_cb = context.get("log_callback")
 
-        async def _log(msg: str):
-            logger.info(msg)
-            if log_cb:
-                try:
-                    await log_cb(msg)
-                except Exception:
-                    pass
+        _log = self.log_sink(logger, log_cb)
 
-        uproject_path = context.get("uproject_path") or context.get("uproject")
+        uproject_path = await UEProcessAction.locate_uproject(context, _log, "screenshot")
         engine_path = context.get("engine_path") or context.get("ue_engine_path")
         await _log(f"[screenshot] 入参 engine={engine_path or '(无)'}  uproject={uproject_path or '(无)'}")
-
-        # 探测 .uproject
-        if not uproject_path:
-            project_id = context.get("project_id")
-            if project_id:
-                try:
-                    from git_manager import git_manager
-                    repo_path = git_manager._repo_path(project_id)
-                    if repo_path and Path(repo_path).is_dir():
-                        found = sorted(Path(repo_path).glob("*.uproject"))
-                        if found:
-                            uproject_path = str(found[0])
-                            await _log(f"[screenshot] 已定位 .uproject: {uproject_path}")
-                except Exception as e:
-                    await _log(f"[screenshot] 探测 .uproject 异常: {e}")
 
         # 解析引擎
         engine_info = None
@@ -133,24 +131,10 @@ class UEScreenshotAction(ActionBase):
 
         await _log(f"[screenshot] 引擎: {engine_info.path} ({engine_info.version})")
 
-        # 截图保存到 backend/chat_images/ue_screenshots/（持久化，不在 git 管理的项目目录内）
-        # 由现有 chat_images API serve，可直接在前端显示
-        project_id = context.get("project_id")
-        if context.get("output_dir"):
-            output_dir = Path(context["output_dir"])
-        else:
-            # backend/chat_images/ue_screenshots/<project_id>/
-            from config import BASE_DIR
-            base = BASE_DIR / "chat_images" / "ue_screenshots"
-            output_dir = base / (project_id or "unknown")
-        output_dir.mkdir(parents=True, exist_ok=True)
-
-        # UE 原生截图目录
-        ue_shot_dir = up.parent / "Saved" / "Screenshots" / "WindowsEditor"
-        ue_shot_dir.mkdir(parents=True, exist_ok=True)
+        output_dir, ue_shot_dir = _screenshot_directories(context, up)
 
         # 组命令
-        shot_filename = f"ue_preview_{int(time.time())}.png"
+        shot_filename = f"ue_preview_{uuid4().hex}.png"
         # Editor 模式截图（不加 -game，直接截 Viewport）
         # 优点：不需要等着色器编译，启动快（30-60s）
         # 截图保存到 Saved/Screenshots/WindowsEditor/
@@ -161,33 +145,22 @@ class UEScreenshotAction(ActionBase):
             str(up),
             "-nosplash",
             "-nologo",
-            f"-ExecCmds=HighResShot {width}x{height} {shot_filename}; Exit",
+            f"-ExecCmds=HighResShot {width}x{height} filename={shot_filename}; Exit",
         ]
         cmd_str = " ".join(str(c) for c in cmd)
         await _log(f"[screenshot] cmd: {cmd_str}")
-        from plugins.ue5.command_trace import emit_ue_step, seal_ue_command
-        await emit_ue_step(context, "UE 截图", "start")
+        await command_trace.emit_ue_step(context, "UE 截图", "start")
         trace_cwd = str(up.parent)
         await _log(f"[screenshot] 打开 Editor 截关卡视图（30-90s）...")
 
         # 启动进程（线程模式，与 UBT 同方案）
-        t0 = time.time()
-        loop = asyncio.get_event_loop()
-        queue: asyncio.Queue = asyncio.Queue()
-        _sentinel = object()
+        t0 = time.monotonic()
 
         try:
-            proc = subprocess.Popen(
-                cmd,
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
-                encoding="utf-8",
-                errors="replace",
-            )
+            proc = self.spawn_tool(cmd)
         except Exception as e:
             err_detail = f"{type(e).__name__}: {e!r}"
-            return await seal_ue_command(
+            return await command_trace.seal_ue_command(
                 context,
                 _err(f"启动 UnrealEditor 异常: {err_detail}"),
                 source="ue_screenshot", tool="ue-cmd", step_name="UE 截图",
@@ -195,97 +168,13 @@ class UEScreenshotAction(ActionBase):
                 output=err_detail, ok=False, reason="启动 UnrealEditor 异常",
             )
 
-        await _log(f"[screenshot] subprocess pid={proc.pid}")
-
-        def _reader():
-            try:
-                for line in proc.stdout:
-                    try:
-                        loop.call_soon_threadsafe(queue.put_nowait, line.rstrip())
-                    except RuntimeError:
-                        break  # event loop closed
-            finally:
-                try:
-                    loop.call_soon_threadsafe(queue.put_nowait, _sentinel)
-                except RuntimeError:
-                    pass  # event loop closed, that's OK
-
-        reader = threading.Thread(target=_reader, daemon=True)
-        reader.start()
-
-        # 所有可能的截图输出目录（UE 会往里存）
-        shot_search_dirs = [
-            up.parent / "Saved" / "Screenshots" / "WindowsEditor",
-            up.parent / "Saved" / "Screenshots" / "Windows",
-            up.parent / "Saved" / "Screenshots",
-        ]
-        # 预建目录（防止 UE 找不到目录报错）
-        for d in shot_search_dirs:
-            d.mkdir(parents=True, exist_ok=True)
-
-        deadline = t0 + timeout_seconds
-        collected: List[str] = []
-        found_shots: List[Path] = []
-
-        while True:
-            remaining = deadline - time.time()
-            if remaining <= 0:
-                try:
-                    proc.kill()
-                    proc.wait(timeout=10)   # 多给 10s 让 editor flush 截图
-                except Exception:
-                    pass
-                # kill 后最后扫一次（截图可能刚写完）
-                await asyncio.sleep(2)
-                for d in shot_search_dirs:
-                    if not d.exists(): continue
-                    for p in sorted(d.glob("*.png"), key=lambda x: x.stat().st_mtime, reverse=True):
-                        if p.stat().st_mtime >= t0 - 2:
-                            found_shots.append(p)
-                    if found_shots:
-                        await _log(f"[screenshot] 超时后发现截图: {found_shots[0].name}")
-                        break
-                break
-
-            # 每轮读一条 log（超时 2s 就轮询一次）
-            try:
-                item = await asyncio.wait_for(queue.get(), timeout=min(remaining, 2.0))
-            except asyncio.TimeoutError:
-                if proc.poll() is not None:
-                    break
-            else:
-                if item is _sentinel:
-                    break
-                line = item
-                collected.append(line)
-                if log_cb:
-                    try:
-                        await log_cb(line)
-                    except Exception:
-                        pass
-
-            # 每轮轮询截图目录（2s 节奏），一发现就立刻抢救
-            for d in shot_search_dirs:
-                if not d.exists():
-                    continue
-                for p in sorted(d.glob("*.png"), key=lambda x: x.stat().st_mtime, reverse=True):
-                    if p.stat().st_mtime >= t0 - 2:
-                        found_shots.append(p)
-                if found_shots:
-                    await _log(f"[screenshot] 发现截图 {found_shots[0].name}，立刻保存...")
-                    break
-            if found_shots:
-                # 截图已出现，kill editor（不等 Exit 命令）
-                try:
-                    proc.kill()
-                    proc.wait(timeout=5)
-                except Exception:
-                    pass
-                break
-
-        proc.wait(timeout=5)
-        reader.join(timeout=3)
-        duration_ms = int((time.time() - t0) * 1000)
+        paths = [ue_shot_dir / shot_filename, ue_shot_dir.parent / "Windows" / shot_filename,
+                 ue_shot_dir.parent / shot_filename]
+        async with self.output_of(proc, trim=True) as output:
+            await _log(f"[screenshot] subprocess pid={proc.pid}")
+            shot, collected = await _wait_for_screenshot(output, paths, t0 + timeout_seconds, log_cb)
+        found_shots = [shot] if shot is not None else []
+        duration_ms = int((time.monotonic() - t0) * 1000)
 
         # 拷贝到项目 screenshots 目录
         saved_paths: List[str] = []
@@ -295,13 +184,13 @@ class UEScreenshotAction(ActionBase):
                 shutil.copy2(src, dst)
                 saved_paths.append(str(dst))
                 await _log(f"[screenshot] 已保存: {dst}")
-            except Exception as e:
+            except OSError as e:
                 await _log(f"[screenshot] 拷贝失败: {e}")
 
         output = "\n".join(collected)
         if saved_paths:
             shot_msg = f"截图 {len(saved_paths)} 张（{duration_ms // 1000}s）"
-            return await seal_ue_command(
+            return await command_trace.seal_ue_command(
                 context,
                 ActionResult(
                     success=True,
@@ -322,7 +211,7 @@ class UEScreenshotAction(ActionBase):
             )
         await _log("[screenshot] 未找到截图文件（项目可能无默认地图，或 GPU 不可用导致黑屏）")
         miss_msg = "未找到截图，项目可能无默认地图或 GPU 不可用"
-        return await seal_ue_command(
+        return await command_trace.seal_ue_command(
             context,
             ActionResult(
                 success=False,
@@ -342,6 +231,46 @@ class UEScreenshotAction(ActionBase):
             command=cmd_str, cwd=trace_cwd, exit_code=1, status="error",
             duration_ms=duration_ms, output=output, ok=False, reason=miss_msg,
         )
+
+
+def _completed_png(paths):
+    # 写入中的 PNG 也已经有文件名；等到 IEND 才能终止编辑器并复制。
+    for path in paths:
+        try:
+            with path.open("rb") as stream:
+                if stream.read(8) != b"\x89PNG\r\n\x1a\n":
+                    continue
+                stream.seek(-12, 2)
+                if stream.read() == b"\x00\x00\x00\x00IEND\xaeB\x60\x82":
+                    return path
+        except OSError:
+            continue
+    return None
+
+
+async def _wait_for_screenshot(output, paths, deadline, log_cb):
+    collected = []
+    eof = False
+    while (remaining := deadline - time.monotonic()) > 0:
+        if (shot := _completed_png(paths)) is not None:
+            await output.stop()
+            return shot, collected
+        if eof:
+            if output.proc.poll() is not None:
+                break
+            await asyncio.sleep(min(remaining, 0.2))
+            continue
+        try:
+            line = await asyncio.wait_for(output.queue.get(), min(remaining, 1))
+        except asyncio.TimeoutError:
+            continue
+        if line is output.eof:
+            eof = True
+        else:
+            collected.append(line)
+            await notify(log_cb, line)
+    await output.stop()
+    return _completed_png(paths), collected
 
 
 def _err(msg: str) -> ActionResult:

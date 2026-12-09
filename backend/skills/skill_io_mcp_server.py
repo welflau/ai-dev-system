@@ -245,6 +245,7 @@ def _action_context(extra: dict | None = None) -> dict:
         "repo_path": _REPO,
         "project_id": os.environ.get("SKILL_PROJECT_ID") or "",
         "ticket_id": os.environ.get("SKILL_TICKET_ID") or "",
+        "dispatch_run_id": os.environ.get("SKILL_DISPATCH_RUN_ID") or "",
         "ticket_title": os.environ.get("SKILL_TICKET_TITLE") or "",
         "requirement_id": os.environ.get("SKILL_REQUIREMENT_ID") or "",
         "session_id": os.environ.get("SKILL_SESSION_ID") or "",
@@ -268,7 +269,14 @@ async def _ensure_db() -> None:
         logger.warning("skill_io 连接 DB 失败，确认卡可能写不进对话: %s", e)
 
 
+_video_call_failed = False  # MCP server lifetime is one skill invocation.
+
+
 async def _run_backend_action(name: str, extra: dict | None = None) -> str:
+    global _video_call_failed
+    video = name in ("gen_video", "gen_video_batch")
+    if video and _video_call_failed:
+        return _err("本轮视频工具已失败并停止；保留原片，等待复核，不能再次提交。")
     if not _tool_enabled(name):
         return _err(f"本次 skill 未声明工具 {name}")
     _ensure_backend_path()
@@ -283,8 +291,12 @@ async def _run_backend_action(name: str, extra: dict | None = None) -> str:
     try:
         res = await action.run(_action_context(extra))
     except Exception as e:
+        if video:
+            _video_call_failed = True
         return _err(f"{name} 异常: {e}")
     if not res.success:
+        if video:
+            _video_call_failed = True
         return _err(res.error or f"{name} 失败", **(res.data or {}))
     payload = dict(res.data or {})
     if res.message:
@@ -301,7 +313,7 @@ def _parse_path_list(raw: str) -> list[str]:
             val = json.loads(s)
             if isinstance(val, list):
                 return [str(x) for x in val if str(x).strip()]
-        except Exception:
+        except (TypeError, ValueError):
             pass
     return [p.strip() for p in s.replace(";", ",").split(",") if p.strip()]
 
@@ -380,13 +392,14 @@ async def gen_image(
         return _err(f"无法加载 GenImageAction（SKILL_BACKEND_DIR={_BACKEND_DIR}）: {e}")
 
     try:
-        res = await GenImageAction(subdir=_IMAGE_SUBDIR).run({
+        await _ensure_db()
+        res = await GenImageAction(subdir=_IMAGE_SUBDIR).run(_action_context({
             "_skill_output_root": str(root),
             "prompt": prompt,
             "filename": name,
             "aspect_ratio": aspect_ratio,
             "image_size": image_size,
-        })
+        }))
     except Exception as e:
         return _err(f"生图异常: {e}")
 
@@ -477,9 +490,9 @@ if _tool_enabled("confirm_video_gate"):
 
 if _tool_enabled("probe_backend"):
     @mcp.tool()
-    async def probe_backend(backend: str = "") -> str:
-        """探测 LightAI / LibTV / 即梦是否可用。不可用就停，不要换后端。"""
-        return await _run_backend_action("probe_backend", {"backend": backend})
+    async def probe_backend(backend: str = "", work_slug: str = "") -> str:
+        """探测所选后端的本地配置。MiniMax H3 用 minimax_h3。不可用就停，不要换后端。"""
+        return await _run_backend_action("probe_backend", {"backend": backend, "work_slug": work_slug})
 
 
 if _tool_enabled("gen_video"):
@@ -497,8 +510,11 @@ if _tool_enabled("gen_video"):
         first_frame: str = "",
         last_frame: str = "",
         ref_images: str = "",
+        sound: bool | None = None,
+        ref_audio: str = "",
+        allow_cost_unlock: bool = False,
     ) -> str:
-        """生成一段视频并下载到 works/<slug>/video/。阻塞到完成，不要为同一段重复调用。"""
+        """生成一段视频并下载。H3 用 backend=minimax_h3，不传 engine 或 sound；多参考传项目内 ref_images/ref_audio。只在用户确认成本变动后传 allow_cost_unlock。"""
         extra = {
             "prompt": prompt,
             "filename": filename,
@@ -510,12 +526,23 @@ if _tool_enabled("gen_video"):
             "first_frame": first_frame,
             "last_frame": last_frame,
             "ref_images": _parse_path_list(ref_images),
+            "ref_audio": _parse_path_list(ref_audio),
+            "allow_cost_unlock": allow_cost_unlock,
         }
+        if sound is not None:
+            extra["sound"] = sound
         if backend:
             extra["backend"] = backend
         if engine:
             extra["engine"] = engine
         return await _run_backend_action("gen_video", extra)
+
+
+if _tool_enabled("assemble_video"):
+    @mcp.tool()
+    async def assemble_video() -> str:
+        """在交付阶段把本工单所有有声片段按简报拼成 720p 成片；缺片时不生成。"""
+        return await _run_backend_action("assemble_video")
 
 
 if _tool_enabled("gen_video_batch"):
@@ -526,8 +553,10 @@ if _tool_enabled("gen_video_batch"):
         backend: str = "",
         aspect_ratio: str = "16:9",
         resolution: str = "720p",
+        sound: bool | None = None,
+        allow_cost_unlock: bool = False,
     ) -> str:
-        """按 shot_prompts 批量生成片段 2 及之后。clips 为 JSON 数组 [{filename, prompt, duration?}]。"""
+        """生成片段 2 及之后。clips 为 JSON 数组，逐段给 filename、prompt、duration 和素材。H3 不传 engine 或 sound；只在用户确认成本变动后传 allow_cost_unlock。"""
         parsed = clips
         if isinstance(clips, str):
             try:
@@ -536,10 +565,13 @@ if _tool_enabled("gen_video_batch"):
                 return _err("clips 必须是 JSON 数组")
         extra = {
             "clips": parsed,
+            "allow_cost_unlock": allow_cost_unlock,
             "work_slug": work_slug,
             "aspect_ratio": aspect_ratio,
             "resolution": resolution,
         }
+        if sound is not None:
+            extra["sound"] = sound
         if backend:
             extra["backend"] = backend
         return await _run_backend_action("gen_video_batch", extra)

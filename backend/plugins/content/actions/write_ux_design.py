@@ -10,6 +10,7 @@ WriteUXDesignAction — UX Agent 的核心 Action
 
 适用范围：web / wechat / mobile / desktop / category:game（凡有界面的项目）
 """
+import database
 import json
 import logging
 from typing import Any, Dict
@@ -40,7 +41,6 @@ class WriteUXDesignAction(ActionBase):
         return "产出 UX 交互设计文档（流程图/线框/状态定义/资产清单初稿）"
 
     async def run(self, context: Dict[str, Any]) -> ActionResult:
-        from llm_client import llm_client
 
         ticket_title = context.get("ticket_title", "")
         ticket_desc  = context.get("ticket_description", "")
@@ -51,10 +51,9 @@ class WriteUXDesignAction(ActionBase):
         # 读取 PRD（上一阶段 PlannerAgent 产出）
         prd_content = ""
         try:
-            from database import db
             project_id = context.get("project_id", "")
             ticket_id  = context.get("ticket_id", "")
-            art = await db.fetch_one(
+            art = await database.db.fetch_one(
                 "SELECT content FROM artifacts WHERE ticket_id = ? AND type = 'prd' LIMIT 1",
                 (ticket_id,),
             )
@@ -120,7 +119,7 @@ class WriteUXDesignAction(ActionBase):
             instruction="[MODE: DESIGN] 你是专职 UX 设计师，只关注交互逻辑和组件结构，不关心视觉样式（颜色/字号等）。",
         )
 
-        await node.fill(req=req_context, llm=llm_client, max_tokens=4000)
+        await node.fill(req=req_context, llm=self.model_client, max_tokens=4000)
         output = node.instruct_content
 
         if not output or not output.component_wireframe:

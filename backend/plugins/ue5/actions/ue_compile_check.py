@@ -41,15 +41,14 @@ UECompileCheckAction — 调 UnrealBuildTool 编译项目 + 结构化错误解�
 """
 from __future__ import annotations
 
-import asyncio
-import json
+from dataclasses import dataclass
 import logging
 import re
-import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from actions.base import ActionBase, ActionResult
+from actions.base import ActionResult
+from plugins.ue5.build_action import BuildPlan, UEBuildAction
 from engines.ue_resolver import (
     UEEngineInfo,
     get_ubt_path,
@@ -195,9 +194,20 @@ def _parse_ubt_output(text: str) -> Tuple[List[Dict], List[Dict]]:
 # ==================== Action ====================
 
 
-class UECompileCheckAction(ActionBase):
+@dataclass(frozen=True)
+class _CompilePlan(BuildPlan):
+    target: str
+
+
+class UECompileCheckAction(UEBuildAction):
     """调 UBT 编译 UE 项目 + 解析错误"""
 
+    tool = "UBT"
+    step = "UBT 编译"
+    timeout_label = "UBT"
+    tag = "ubt"
+    wait_limit = 10
+    logger = logger
     available_for_traits = {"any_of": ["engine:ue5", "engine:ue4"]}
 
     @property
@@ -208,7 +218,7 @@ class UECompileCheckAction(ActionBase):
     def description(self) -> str:
         return "调 UnrealBuildTool 编译 UE 项目，产出结构化编译错误列表"
 
-    async def run(self, context: Dict[str, Any]) -> ActionResult:
+    async def _prepare(self, context, _log, _err_log) -> _CompilePlan | ActionResult:
         sop_cfg = context.get("sop_config") or {}
         timeout_seconds = int(
             context.get("timeout_seconds")
@@ -216,43 +226,10 @@ class UECompileCheckAction(ActionBase):
             or 600
         )
 
-        log_cb = context.get("log_callback")
-
-        async def _log(msg: str):
-            logger.info(msg)
-            if log_cb:
-                try:
-                    await log_cb(msg)
-                except Exception:
-                    pass
-
-        async def _err_log(msg: str, detail: Optional[Dict] = None):
-            await _log(f"[error] {msg}")
-            return _err(msg, detail)
-
-        uproject_path = context.get("uproject_path") or context.get("uproject")
+        uproject_path = await self.locate_uproject(context, _log, "ubt")
         engine_path = context.get("engine_path") or context.get("ue_engine_path")
         await _log(f"[ubt] 入参 engine_path={engine_path or '(无)'}  uproject={uproject_path or '(无)'}")
 
-        # 未显式指定 uproject → 从项目 Git 仓库根扫 *.uproject 自动探测
-        if not uproject_path:
-            project_id = context.get("project_id")
-            if project_id:
-                try:
-                    from git_manager import git_manager
-                    repo_path = git_manager._repo_path(project_id)
-                    await _log(f"[ubt] 自动探测 .uproject @ {repo_path}")
-                    if repo_path and Path(repo_path).is_dir():
-                        found = sorted(Path(repo_path).glob("*.uproject"))
-                        if found:
-                            uproject_path = str(found[0])
-                            await _log(f"[ubt] 已定位 .uproject: {uproject_path}")
-                        else:
-                            await _log(f"[ubt] 仓库内无 .uproject 文件")
-                    else:
-                        await _log(f"[ubt] 仓库目录不存在或不是目录: {repo_path}")
-                except Exception as e:
-                    await _log(f"[ubt] 自动探测 .uproject 异常: {e}")
         target_name = context.get("target_name") or context.get("ue_target_name")
         platform = (context.get("target_platform")
                     or context.get("ue_target_platform")
@@ -331,141 +308,17 @@ class UECompileCheckAction(ActionBase):
             for sf in single_files[:1]:
                 cmd.append(f"-SingleFile={sf}")
             await _log(f"[ubt] SingleFile 模式: {single_files[0]}")
-        cmd_str = " ".join(f'"{c}"' if " " in c else c for c in cmd)
-        # 启动前先把命令推出来，即便 subprocess 启动失败也能看到"准备执行什么"
-        await _log(f"[ubt] cmd: {cmd_str}")
-        from plugins.ue5.command_trace import emit_ue_step, seal_ue_command
-        await emit_ue_step(context, "UBT 编译", "start")
-        trace_cwd = str(up.parent)
+        return _CompilePlan(cmd, up, engine_info, timeout_seconds, platform, config_name, target_name)
 
-        # 5. 执行
-        # v0.19.x: 用 subprocess.Popen + 线程队列替代 asyncio.create_subprocess_exec
-        # 原因：Python 3.14 asyncio ProactorEventLoop 在 Windows 上与 UE5.7 UBA 子进程
-        # 管理存在兼容性问题（create_subprocess_exec 抛空异常）。
-        # 线程方案完全绕开 asyncio 子进程，同时通过 asyncio.Queue 保留流式输出。
-        import subprocess as _subprocess
-        import threading as _threading
-
-        log_callback = log_cb
-        progress_cb = context.get("_ticket_progress_cb")
-        t0 = time.time()
-        collected_lines: List[str] = []
-        _sentinel = object()
-
-        try:
-            proc = _subprocess.Popen(
-                cmd,
-                stdin=_subprocess.DEVNULL,
-                stdout=_subprocess.PIPE,
-                stderr=_subprocess.STDOUT,
-                encoding="utf-8",
-                errors="replace",
-            )
-        except FileNotFoundError as fe:
-            logger.error("UBT FileNotFoundError: ubt=%s err=%r", ubt, fe, exc_info=True)
-            return await seal_ue_command(
-                context,
-                await _err_log(f"启动 UBT 失败: {ubt} 不存在或权限不足"),
-                source="ue_compile_check", tool="ubt", step_name="UBT 编译",
-                command=cmd_str, cwd=trace_cwd, exit_code=-1, status="error",
-                output=repr(fe), ok=False, reason="启动 UBT 失败",
-            )
-        except Exception as e:
-            logger.error("UBT Popen Exception type=%s repr=%r", type(e).__name__, e, exc_info=True)
-            err_detail = f"{type(e).__name__}: {e!r}"
-            return await seal_ue_command(
-                context,
-                await _err_log(f"启动 UBT 异常: {err_detail}"),
-                source="ue_compile_check", tool="ubt", step_name="UBT 编译",
-                command=cmd_str, cwd=trace_cwd, exit_code=-1, status="error",
-                output=err_detail, ok=False, reason="启动 UBT 异常",
-            )
-
-        await _log(f"[ubt] subprocess pid={proc.pid}, 开始读 stdout (thread mode)...")
-
-        # 线程读 stdout → asyncio Queue
-        loop = asyncio.get_event_loop()
-        queue: asyncio.Queue = asyncio.Queue()
-
-        def _reader_thread():
-            try:
-                assert proc.stdout is not None
-                for raw_line in proc.stdout:
-                    line = raw_line.rstrip("\r\n")
-                    loop.call_soon_threadsafe(queue.put_nowait, line)
-            finally:
-                loop.call_soon_threadsafe(queue.put_nowait, _sentinel)
-
-        reader = _threading.Thread(target=_reader_thread, daemon=True)
-        reader.start()
-
-        timed_out = False
-        try:
-            deadline = t0 + timeout_seconds
-            while True:
-                remaining = deadline - time.time()
-                if remaining <= 0:
-                    timed_out = True
-                    break
-                try:
-                    item = await asyncio.wait_for(queue.get(), timeout=min(remaining, 5.0))
-                except asyncio.TimeoutError:
-                    # 5s 没输出就继续等（可能在编译 shader）
-                    continue
-                if item is _sentinel:
-                    break
-                line = item
-                collected_lines.append(line)
-                if log_callback is not None:
-                    try:
-                        await log_callback(line)
-                    except Exception:
-                        pass
-                if progress_cb is not None:
-                    try:
-                        await progress_cb(line)
-                    except Exception:
-                        pass
-        except Exception:
-            pass
-
-        if timed_out:
-            try:
-                proc.kill()
-                proc.wait(timeout=5)
-            except Exception:
-                pass
-            reader.join(timeout=2)
-            duration_ms = int((time.time() - t0) * 1000)
-            return await seal_ue_command(
-                context,
-                _err(
-                    f"UBT 超时（{timeout_seconds}s）",
-                    detail={
-                        "duration_ms": duration_ms,
-                        "command": cmd_str,
-                        "engine_used": engine_info.to_dict(),
-                        "partial_output": "\n".join(collected_lines[-100:]),
-                    },
-                ),
-                source="ue_compile_check", tool="ubt", step_name="UBT 编译",
-                command=cmd_str, cwd=trace_cwd, exit_code=-1, status="timeout",
-                duration_ms=duration_ms, output="\n".join(collected_lines),
-                ok=False, reason=f"UBT 超时（{timeout_seconds}s）",
-            )
-
-        proc.wait(timeout=10)
-        reader.join(timeout=5)
-
-        duration_ms = int((time.time() - t0) * 1000)
-        text = "\n".join(collected_lines)
-        exit_code = proc.returncode if proc.returncode is not None else -1
-
+    def _result(self, plan: _CompilePlan, outcome) -> ActionResult:
+        text = outcome.text
+        exit_code = outcome.exit_code
+        duration_ms = outcome.duration_ms
         # 6. 解析
         errors, warnings = _parse_ubt_output(text)
 
         # 7. 找产物
-        products = _find_build_products(up.parent, target_name, platform, config_name)
+        products = _find_build_products(plan.project.parent, plan.target, plan.platform, plan.configuration)
 
         # 8. 打包结果
         head = text[:8192]
@@ -498,27 +351,27 @@ class UECompileCheckAction(ActionBase):
         env_err_msg = (
             f"UBT 异常退出（exit={exit_code}）但无任何 stdout 输出，"
             f"疑似 UBA 子进程 / mutex / 引擎环境问题，非代码编译错误。"
-            f"命令: {cmd_str}"
+            f"命令: {plan.display}"
         )
 
         data: Dict[str, Any] = {
             "status": status,
             "exit_code": exit_code,
             "duration_ms": duration_ms,
-            "command": cmd_str,
+            "command": plan.display,
             "errors": errors,
             "warnings": warnings,
             "raw_head": head,
             "raw_tail": tail,
             "products": products,
             "engine_used": {
-                "path": engine_info.path,
-                "version": engine_info.version,
-                "type": engine_info.type,
+                "path": plan.engine.path,
+                "version": plan.engine.version,
+                "type": plan.engine.type,
             },
-            "target_name": target_name,
-            "target_platform": platform,
-            "target_config": config_name,
+            "target_name": plan.target,
+            "target_platform": plan.platform,
+            "target_config": plan.configuration,
         }
         # 环境级 error 时把诊断信息透传给 orchestrator 的 BLOCKED 分支（读 message/error）
         if status == "error":
@@ -531,31 +384,15 @@ class UECompileCheckAction(ActionBase):
             msg = env_err_msg
         else:
             msg = f"编译失败（{len(errors)} 个 error, {len(warnings)} 个 warning）"
-        return await seal_ue_command(
-            context,
-            ActionResult(
-                success=(status == "success"),
-                data=data,
-                message=msg,
-                error=(env_err_msg if status == "error" else None),
-            ),
-            source="ue_compile_check", tool="ubt", step_name="UBT 编译",
-            command=cmd_str, cwd=trace_cwd, exit_code=exit_code,
-            status="success" if status == "success" else "error",
-            duration_ms=duration_ms, output=text,
-            ok=(status == "success"),
-            reason="" if status == "success" else msg[:120],
+        return ActionResult(
+            success=(status == "success"),
+            data=data,
+            message=msg,
+            error=(env_err_msg if status == "error" else None),
         )
 
 
 # ==================== 辅助 ====================
-
-
-def _err(msg: str, detail: Optional[Dict] = None) -> ActionResult:
-    data = {"status": "error", "errors": [], "warnings": [], "message": msg}
-    if detail:
-        data.update(detail)
-    return ActionResult(success=False, data=data, message=msg, error=msg)
 
 
 def _infer_target_name(uproject: Path, prefer_editor: bool = True) -> Optional[str]:

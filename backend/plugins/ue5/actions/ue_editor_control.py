@@ -35,6 +35,8 @@ UEEditorControlAction — 通过 UnrealClientProtocol (UCP) TCP 桥接操控 UE 
 """
 from __future__ import annotations
 
+import git_manager
+from engines.ue_probe import probe_ucp
 import asyncio
 import json
 import logging
@@ -233,16 +235,15 @@ class UEEditorControlAction(ActionBase):
             writer.close()
             try:
                 await writer.wait_closed()
-            except Exception:
+            except (OSError, RuntimeError):
                 pass
 
     # ==================== Git 安全兜底 ====================
 
     async def _git_stash_before(self, project_id: str) -> Optional[str]:
         try:
-            from git_manager import git_manager
-            rc, out, _ = await git_manager._run_git(
-                git_manager._repo_path(project_id),
+            rc, out, _ = await git_manager.git_manager._run_git(
+                git_manager.git_manager._repo_path(project_id),
                 "stash", "push", "-m", "ai-ucp-before-write",
             )
             if rc == 0 and "Saved" in out:
@@ -254,9 +255,8 @@ class UEEditorControlAction(ActionBase):
 
     async def _git_stash_pop(self, project_id: str, stash_ref: str) -> None:
         try:
-            from git_manager import git_manager
-            await git_manager._run_git(
-                git_manager._repo_path(project_id),
+            await git_manager.git_manager._run_git(
+                git_manager.git_manager._repo_path(project_id),
                 "stash", "pop",
             )
             logger.info("[UCP] git stash pop（写操作失败回滚）")
@@ -265,23 +265,6 @@ class UEEditorControlAction(ActionBase):
 
 
 # ==================== 健康检查（供其他模块调用）====================
-
-async def probe_ucp(host: str = "127.0.0.1", port: int = 9876, timeout: float = 2.0) -> bool:
-    """快速探测 UCP 是否可达（不执行任何操作）"""
-    try:
-        reader, writer = await asyncio.wait_for(
-            asyncio.open_connection(host, port),
-            timeout=timeout,
-        )
-        writer.close()
-        try:
-            await writer.wait_closed()
-        except Exception:
-            pass
-        return True
-    except Exception:
-        return False
-
 
 def _editor_not_running() -> ActionResult:
     return ActionResult(

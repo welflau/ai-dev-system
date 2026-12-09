@@ -213,6 +213,21 @@ def check_gate(
     if gate == "visual":
         return check_mode_assets(repo_path, found, mode)
 
+    if gate == "batch":
+        try:
+            total = int(brief.get("total_clips") or 0)
+        except (TypeError, ValueError):
+            total = 0
+        if not 1 <= total <= 99:
+            return {"ok": False, "mode": mode, "slug": found, "gaps": [
+                _gap("clip_count", "简报缺少可核验的计划段数 total_clips", f"works/{found}/video_brief.json")]}
+        gaps = []
+        for i in range(1, total + 1):
+            p = pkg / "video" / f"片段{i:02d}.mp4"
+            if not p.is_file() or not p.stat().st_size:
+                gaps.append(_gap("video_clip", f"{p.name} 未落盘或为空", f"works/{found}/video/{p.name}"))
+        return {"ok": not gaps, "mode": mode, "slug": found, "gaps": gaps}
+
     if gate in ("clip", "clip_trial"):
         clip = pkg / "video" / "片段01.mp4"
         if not clip.is_file() or clip.stat().st_size <= 0:

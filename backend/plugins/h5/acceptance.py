@@ -14,12 +14,63 @@
 """
 from __future__ import annotations
 
+import database
+import git_manager
 import json
 import logging
 from pathlib import Path
 from typing import Any, Dict, List
+from actions.candidate_tree import candidate_path
 
 logger = logging.getLogger("plugins.h5.acceptance")
+
+
+def _prioritize_source(dev_result, code_map):
+    # 优先挑选本次修改的文件 + src/ 下的核心业务代码
+    dev_files = []
+    if isinstance(dev_result, dict) and isinstance(dev_result.get("files"), dict):
+        dev_files = [
+            k for k in dev_result["files"].keys()
+            if not k.startswith("docs/")
+        ]
+
+    priority_files: List[str] = []
+    for f in dev_files:
+        if f in code_map and f not in priority_files:
+            priority_files.append(f)
+    for f in sorted(code_map.keys()):
+        if f.startswith("src/") and f not in priority_files:
+            priority_files.append(f)
+    for f in sorted(code_map.keys()):
+        if not f.startswith("docs/") and f not in priority_files:
+            priority_files.append(f)
+    return priority_files
+
+
+async def _ticket_sources(store, project_id, ticket_id, root):
+    """Review current files written across this ticket, including earlier development passes."""
+    rows = await store.fetch_all(
+        "SELECT command FROM ticket_commands WHERE project_id=? AND ticket_id=? "
+        "AND agent_type='DevAgent' AND command_type='write_file' AND status='success' "
+        "ORDER BY created_at DESC LIMIT 400", (project_id, ticket_id))
+    sources = {}
+    for row in rows:
+        command = row["command"]
+        if not command.startswith("写入文件: "):
+            continue
+        try:
+            rel = candidate_path(command.removeprefix("写入文件: "))
+        except ValueError:
+            continue
+        file = root / rel
+        if (rel in sources or any(p.startswith(".") or p in {"node_modules","dist","build","docs"} for p in Path(rel).parts)
+                or file.suffix.lower() not in {".html",".css",".ts",".tsx",".js",".jsx",".mjs",".json"}
+                or file.resolve() != file or not file.is_file() or file.stat().st_size > 256_000):
+            continue
+        sources[rel] = file.read_text(encoding="utf-8", errors="replace")
+        if len(sources) == 40:
+            break
+    return sources
 
 
 async def build_acceptance_evidence(context: Dict[str, Any]) -> Dict[str, Any]:
@@ -42,74 +93,62 @@ async def build_acceptance_evidence(context: Dict[str, Any]) -> Dict[str, Any]:
     typecheck_detail: Dict[str, Any] = {}
     if ticket_id:
         try:
-            from database import db
-            rows = await db.fetch_all(
-                """SELECT action, from_status, to_status, message, detail, created_at
-                   FROM ticket_logs
-                   WHERE ticket_id = ? AND action IN ('complete', 'skill_step_done')
-                   ORDER BY created_at DESC LIMIT 30""",
-                (ticket_id,),
-            )
-            for r in rows or []:
-                to_st = str(r.get("to_status") or "")
-                msg = str(r.get("message") or "")
-                raw_det = r.get("detail")
-                det: Dict[str, Any] = {}
-                if isinstance(raw_det, str) and raw_det.strip():
-                    try:
-                        det = json.loads(raw_det)
-                    except Exception:
-                        det = {}
-                elif isinstance(raw_det, dict):
-                    det = raw_det
-
-                if not playtest_detail and (
-                    to_st == "h5_playtest_passed"
-                    or "H5 试玩通过" in msg
-                    or det.get("canvas_found") is not None
-                ):
+            rows = await database.db.fetch_all(
+                """SELECT to_status, detail FROM ticket_logs
+                   WHERE ticket_id = ? AND action IN ('complete', 'unblock')
+                   ORDER BY created_at DESC, rowid DESC LIMIT 80""", (ticket_id,))
+            for row in rows:
+                status = row.get("to_status")
+                if status in {"development_done", "architecture_done", "pending"}:
+                    break  # previous generation is not evidence for this delivery
+                det = row.get("detail") or {}
+                if isinstance(det, str):
+                    det = json.loads(det)
+                if status == "h5_playtest_passed" and not playtest_detail:
                     playtest_detail = det
-                if not typecheck_detail and (
-                    to_st == "h5_typecheck_passed"
-                    or "tsc 通过" in msg
-                ):
+                if status == "h5_typecheck_passed" and not typecheck_detail:
                     typecheck_detail = det
         except Exception as e:
             logger.debug("读取 H5 阶段日志异常（忽略）: %s", e)
 
     sections.append("## 🎮 H5 / Phaser 插件自动化验收证据（真实运行报告）")
-    if typecheck_detail or playtest_detail:
-        sections.append(
-            "- **TypeScript 静态类型检查 (`h5_typecheck`)**：✅ 已通过（0 errors）"
-        )
-        if playtest_detail:
-            c_found = playtest_detail.get("canvas_found", True)
-            c_size = playtest_detail.get("canvas_size") or {}
-            w = c_size.get("width", 800)
-            h = c_size.get("height", 600)
-            errs = playtest_detail.get("errors") or []
-            warns = playtest_detail.get("warnings") or []
-            contrast = playtest_detail.get("contrast_issues") or []
-            shot = playtest_detail.get("screenshot") or ""
-            sections.append(
-                f"- **Playwright 真浏览器运行试玩 (`h5_playtest`)**：✅ 已通过\n"
-                f"  - Canvas 渲染状态：`canvas_found={c_found}`，画布尺寸 `{w}x{h}`（非零有效画布）\n"
-                f"  - 运行时异常（`pageerror` / `console.error` / 资源 404）：`{len(errs)}` 条\n"
-                f"  - 运行时警告：`{len(warns)}` 条\n"
-                f"  - 浅底浅字对比度问题：`{len(contrast)}` 处"
-                + (f"\n  - 试玩自动截图已归档：`{shot}`" if shot else "")
-            )
+    if typecheck_detail:
+        check = ("JavaScript 语法检查" if typecheck_detail.get("validation") == "javascript_syntax"
+                 else "H5 静态检查")
+        sections.append(f"- {check}：工单记录为通过。")
     else:
-        sections.append(
-            "- 前置阶段 `h5_typecheck`（tsc 零错误）与 `h5_playtest`（Vite 打包 + Playwright 无头浏览器挂载 Canvas 零报错）均已通过，工单才流转至本验收阶段。"
-        )
+        sections.append("- 静态检查：未取得本轮通过记录。")
+    if playtest_detail and not playtest_detail.get("runtime_skipped"):
+        sections.append(f"- 浏览器入口运行检查：工单记录为通过。Canvas：{playtest_detail.get('has_canvas', '未记录')}。")
+        for shot in playtest_detail.get("screenshots") or []:
+            sections.append(f"- 运行截图：`{shot}`")
+    else:
+        sections.append("- 浏览器运行：没有本轮实际试玩通过记录。")
 
     # 2. 提取关键源码片段（若 existing_code 没带，直接从仓库硬盘读取）
     code_map: Dict[str, str] = dict(existing_code)
+    owned = {}
+    if project_id and ticket_id:
+        try:
+            root = Path(git_manager.git_manager._repo_path(project_id)).resolve()
+            owned = await _ticket_sources(database.db, project_id, ticket_id, root)
+            code_map.update(owned)
+            if owned:
+                sections.append("本工单历次开发写入、当前仍存在的源码和配置（最后一次修复的文件只是其中一部分）：\n"
+                                + "、".join(f"`{p}`" for p in owned))
+            checks = await database.db.fetch_all(
+                "SELECT tool, status, output FROM ticket_command_log WHERE project_id=? AND ticket_id=? "
+                "AND source='delivery_verification' AND created_at>=COALESCE((SELECT MAX(created_at) "
+                "FROM ticket_commands WHERE project_id=? AND ticket_id=? AND agent_type='DevAgent' "
+                "AND command_type='write_file' AND status='success'),'') ORDER BY created_at DESC LIMIT 6",
+                (project_id,ticket_id,project_id,ticket_id))
+            for check in checks:
+                sections.append(f"本轮独立实测 {check['tool']} ({check['status']})：\n{(check['output'] or '')[-1000:]}")
+        except Exception as exc:
+            logger.debug("无法载入工单历次开发或实测记录: %s", exc)
     if not code_map and project_id:
         try:
-            from git_manager import git_manager
-            repo_dir = Path(git_manager._repo_path(project_id))
+            repo_dir = Path(git_manager.git_manager._repo_path(project_id))
             if repo_dir.is_dir():
                 for p in sorted(repo_dir.rglob("*.ts")):
                     rel = p.relative_to(repo_dir).as_posix()
@@ -117,29 +156,12 @@ async def build_acceptance_evidence(context: Dict[str, Any]) -> Dict[str, Any]:
                         continue
                     try:
                         code_map[rel] = p.read_text(encoding="utf-8", errors="replace")
-                    except Exception:
+                    except (OSError, UnicodeError):
                         pass
         except Exception as e:
             logger.debug("读取 H5 仓库源码异常（忽略）: %s", e)
 
-    # 优先挑选本次修改的文件 + src/ 下的核心业务代码
-    dev_files = []
-    if isinstance(dev_result, dict) and isinstance(dev_result.get("files"), dict):
-        dev_files = [
-            k for k in dev_result["files"].keys()
-            if not k.startswith("docs/")
-        ]
-
-    priority_files: List[str] = []
-    for f in dev_files:
-        if f in code_map and f not in priority_files:
-            priority_files.append(f)
-    for f in sorted(code_map.keys()):
-        if f.startswith("src/") and f not in priority_files:
-            priority_files.append(f)
-    for f in sorted(code_map.keys()):
-        if not f.startswith("docs/") and f not in priority_files:
-            priority_files.append(f)
+    priority_files = list(dict.fromkeys([*owned, *_prioritize_source(dev_result, code_map)]))
 
     if priority_files:
         sections.append("\n## 📄 核心代码实现摘要（供核对需求功能点）")
@@ -161,17 +183,12 @@ async def build_acceptance_evidence(context: Dict[str, Any]) -> Dict[str, Any]:
     return {
         "evidence_markdown": "\n\n".join(sections),
         "extra_check_items": [
-            "TypeScript 编译与 Vite 生产打包是否通过",
-            "Phaser Canvas 画布是否在浏览器中成功挂载且无运行时 console.error / pageerror",
-            "核心源码（Scene / Level / 实体逻辑）是否完整实现了工单要求的功能点",
+            "项目实际需要的构建或静态检查是否通过",
+            "入口能否在目标运行环境打开并响应输入",
+            "交付源码和可重复测试是否覆盖需求中的核心行为",
         ],
         "acceptance_rules": (
-            "- **严禁因为无法直接用工具读取本地截图文件而判 0 分或拒绝验收**！当前为无工具纯文本评审环境，"
-            "上方《🎮 H5 / Phaser 插件自动化验收证据》已经提供了 Playwright 真浏览器对页面的客观检测结果"
-            "（Canvas 是否成功渲染、宽高、运行时 0 报错），且《📄 核心代码实现摘要》提供了真实源码。\n"
-            "- 请综合【Playwright 自动化试玩客观报告】+【核心代码实现摘要】核对工单需求描述：\n"
-            "  1. 若 `h5_playtest` 已确认 Canvas 正常挂载且 0 运行时错误，说明「页面能正常打开并渲染」已满足；\n"
-            "  2. 核对源码实现是否包含了工单要求的元素（如地面、多平台、世界边界、物理碰撞、角色或 UI 等）；\n"
-            "  3. 只要客观试玩报告通过且代码确实实现了需求描述的核心内容，即应判定验收通过（score >= 7）。"
+            "严禁因为无法直接用工具读取本地截图文件而判 0 分。请使用上方记录、源码和测试逐项验收。"
+            "没有证据的项目标为未验证；页面加载或存在画布只能证明入口运行，不能据此判断玩法、另一平台或真机已通过。"
         ),
     }

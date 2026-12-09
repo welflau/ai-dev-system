@@ -34,6 +34,10 @@ Context 自动注入（后端注入，LLM 不可见）：
 """
 from __future__ import annotations
 
+import database
+import git_manager
+from pathlib import Path as _Path
+import json as _json
 import logging
 import re
 from pathlib import Path
@@ -52,6 +56,27 @@ def _sanitize_project_name(name: str) -> str:
     if not s[0].isalpha():
         s = "P" + s
     return s
+
+
+def _recommend_template(context, ephemeral_traits):
+    # 模板推荐
+    force_template = (context.get("force_template") or "").strip()
+    from plugins.ue5.actions.instantiate_ue_template import pick_template_by_traits
+    if force_template:
+        recommended_template = force_template
+        template_reason = f"LLM 强制指定: {force_template}"
+    else:
+        recommended_template = pick_template_by_traits(ephemeral_traits)
+        if not recommended_template:
+            recommended_template = "TP_Blank"
+            template_reason = "ue_templates.yaml 未匹配，兜底到 TP_Blank"
+        else:
+            matched_trait_hints = [t for t in ephemeral_traits
+                                   if t.startswith(("genre:", "category:"))]
+            template_reason = (
+                f"按 traits [{', '.join(matched_trait_hints) or 'engine:ue5'}] 命中 {recommended_template}"
+            )
+    return recommended_template, template_reason
 
 
 class ProposeUEFrameworkAction(ActionBase):
@@ -101,14 +126,12 @@ class ProposeUEFrameworkAction(ActionBase):
             return ActionResult(success=False, error="未注入 project_id（全局聊天不允许调此工具）")
 
         # 读项目 traits + name + repo path
-        from database import db
-        proj = await db.fetch_one(
+        proj = await database.db.fetch_one(
             "SELECT id, name, traits FROM projects WHERE id = ?", (project_id,)
         )
         if not proj:
             return ActionResult(success=False, error=f"项目不存在: {project_id}")
 
-        import json as _json
         try:
             traits_raw = proj.get("traits") or "[]"
             traits = _json.loads(traits_raw) if isinstance(traits_raw, str) else list(traits_raw)
@@ -146,8 +169,7 @@ class ProposeUEFrameworkAction(ActionBase):
         all_engines = detect_installed_engines()
 
         # 找仓库路径
-        from git_manager import git_manager
-        repo_path = git_manager._repo_path(project_id)
+        repo_path = git_manager.git_manager._repo_path(project_id)
         repo_dir = Path(repo_path) if repo_path else None
         target_dir = str(repo_dir) if repo_dir else ""
 
@@ -193,23 +215,7 @@ class ProposeUEFrameworkAction(ActionBase):
                 "recommended": (i == recommended_idx),
             })
 
-        # 模板推荐
-        force_template = (context.get("force_template") or "").strip()
-        from plugins.ue5.actions.instantiate_ue_template import pick_template_by_traits
-        if force_template:
-            recommended_template = force_template
-            template_reason = f"LLM 强制指定: {force_template}"
-        else:
-            recommended_template = pick_template_by_traits(ephemeral_traits)
-            if not recommended_template:
-                recommended_template = "TP_Blank"
-                template_reason = "ue_templates.yaml 未匹配，兜底到 TP_Blank"
-            else:
-                matched_trait_hints = [t for t in ephemeral_traits
-                                       if t.startswith(("genre:", "category:"))]
-                template_reason = (
-                    f"按 traits [{', '.join(matched_trait_hints) or 'engine:ue5'}] 命中 {recommended_template}"
-                )
+        recommended_template, template_reason = _recommend_template(context, ephemeral_traits)
 
         # 目标仓库状态
         repo_is_empty = True
@@ -228,7 +234,6 @@ class ProposeUEFrameworkAction(ActionBase):
             warnings.append("检测到引擎但无一具备 UBT（可能都没完成 setup），请先在 UE 里 GenerateProjectFiles")
 
         # v0.20 UCP：检查插件快照是否可用
-        from pathlib import Path as _Path
         _ucp_snapshot = _Path(__file__).parent.parent.parent / "ue_plugins" / "UnrealClientProtocol"
         install_ucp_available = _ucp_snapshot.is_dir()
 

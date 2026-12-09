@@ -14,6 +14,7 @@ UEUprojectHealAction — UE uproject 自愈
 """
 from __future__ import annotations
 
+import database
 import json
 import logging
 import re
@@ -181,8 +182,7 @@ class UEUprojectHealAction(ActionBase):
     async def _find_uproject(self, project_id: str) -> Optional[Path]:
         """从数据库获取 .uproject 路径"""
         try:
-            from database import db
-            row = await db.fetch_one(
+            row = await database.db.fetch_one(
                 "SELECT uproject_path, git_repo_path FROM projects WHERE id=?", (project_id,)
             )
             if row:
@@ -205,13 +205,12 @@ class UEUprojectHealAction(ActionBase):
         if not unknown_modules:
             return {}
         try:
-            from llm_client import llm_client
             prompt = (
                 "请将以下 UE 模块名映射到对应的 UE 插件名。"
                 "输出纯 JSON，格式：{\"模块名\": \"插件名\"}。\n\n"
                 "模块列表：" + ", ".join(unknown_modules)
             )
-            raw = await llm_client.generate(prompt, max_tokens=200, temperature=0.1)
+            raw = await self.model_client.generate(prompt, max_tokens=200, temperature=0.1)
             raw = raw.strip().lstrip("```json").rstrip("```").strip()
             return json.loads(raw)
         except Exception as e:

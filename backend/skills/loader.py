@@ -20,6 +20,7 @@ SkillLoader — 三层过滤 + rules + 分组压制（v0.17 重构版）
 """
 from __future__ import annotations
 
+import database
 import fnmatch
 import json
 import logging
@@ -464,7 +465,7 @@ class SkillLoader:
             for skill_md in sorted(scan_dir.rglob("SKILL.md")):
                 try:
                     text = skill_md.read_text(encoding="utf-8")
-                except Exception:
+                except (OSError, UnicodeError):
                     continue
                 fm, _ = _parse_frontmatter(text)
                 skill_name = fm.get("name") or skill_md.parent.name
@@ -619,7 +620,7 @@ class SkillLoader:
         for skill_md in sorted(scan_dir.glob("*/SKILL.md")):
             try:
                 text = skill_md.read_text(encoding="utf-8")
-            except Exception:
+            except (OSError, UnicodeError):
                 continue
             fm, _ = _parse_frontmatter(text)
             name = fm.get("name") or skill_md.parent.name
@@ -706,24 +707,7 @@ class SkillLoader:
 
 # ==================== helper ====================
 
-def _match_traits(match_cfg: Optional[dict], traits_set: Set[str]) -> bool:
-    """判断 skill/rule 的 traits_match 是否适用于 project.traits。
-    all_of: 全部命中；any_of: 任一命中；none_of: 都不命中。
-    空配置 → 视为永远匹配（兼容旧 skill）。
-    """
-    if not match_cfg:
-        return True
-    all_of = match_cfg.get("all_of") or []
-    any_of = match_cfg.get("any_of") or []
-    none_of = match_cfg.get("none_of") or []
-
-    if all_of and not all(t in traits_set for t in all_of):
-        return False
-    if any_of and not any(t in traits_set for t in any_of):
-        return False
-    if none_of and any(t in traits_set for t in none_of):
-        return False
-    return True
+from project_traits import matches as _match_traits
 
 
 def _match_paths(current_file: str, patterns: List[str]) -> bool:
@@ -760,8 +744,7 @@ async def get_enabled_packs(project_id: str) -> Set[str]:
     if not project_id:
         return set()
     try:
-        from database import db
-        rows = await db.fetch_all(
+        rows = await database.db.fetch_all(
             "SELECT pack_name FROM project_packs WHERE project_id = ?",
             (project_id,),
         )

@@ -174,7 +174,6 @@ class BlueprintGenAction(ActionBase):
     ) -> Optional[str]:
         """調用 LLM 生成 UE Python 代碼"""
         try:
-            from llm_client import llm_client
 
             user_parts = [f"請生成實現以下功能的 UE Python 代碼：\n\n{description}"]
             if bp_path_hint:
@@ -183,7 +182,7 @@ class BlueprintGenAction(ActionBase):
                 user_parts.append(f"\n父類：{parent_class_hint}")
             user_parts.append("\n\n只輸出 Python 代碼，不要 markdown 代碼塊，不要解釋。")
 
-            response = await llm_client.chat(
+            response = await self.model_client.chat(
                 messages=[
                     {"role": "user", "content": "\n".join(user_parts)},
                 ],

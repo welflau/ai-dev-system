@@ -39,7 +39,8 @@ UEPlaytestAction — 跑 UE Automation Framework 冒烟测试（v0.19 Phase ②A
     }
 
 语义：
-  - exit=0 且无失败测试           → success
+  - 有 Automation 结果、exit=0 且没有失败 → success
+  - 明确无匹配测试、exit=0/1，无模块或崩溃错误 → success
   - exit!=0 或有任何 failed 测试  → playtest_failed（→ orchestrator reject_goto fix_issues）
   - 引擎/uproject 找不到等环境问题 → error（→ orchestrator BLOCKED）
   - 超时且已经解析出测试结果      → playtest_failed（可回开发重试）
@@ -50,21 +51,24 @@ UEPlaytestAction — 跑 UE Automation Framework 冒烟测试（v0.19 Phase ②A
 
 「空队列」问题：
   项目里没有任何匹配 test_filter 的 Automation 测试时，`Automation RunTests` 不产生
-  完成事件，`;Quit` 永远不执行，headless editor 空转到超时。下面的 no_tests 分支
-  （0 测试视为通过）本意是覆盖这种情况，但它在 proc.wait() 之后 —— 进程不退就走不到。
+  完成事件，`;Quit` 永远不执行，headless editor 空转到超时。无匹配测试的兼容分支
+  （只接受明确的无匹配输出）本意是覆盖这种情况，但它在 proc.wait() 之后 —— 进程不退就走不到。
   所以必须靠 -TestExit 给出退出条件，让 UE 自己在队列跑空时退出。
 """
 from __future__ import annotations
 
-import asyncio
-import json
+from dataclasses import dataclass
+from uuid import uuid4
 import logging
 import re
 import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from actions.base import ActionBase, ActionResult
+from actions.base import ActionResult
+from plugins.ue5.process_action import UEProcessAction, ProcessOutcome
+from plugins.ue5 import command_trace
+from plugins.ue5.actions.ue_uproject_heal import _extract_missing_modules as _missing_modules
 from engines.ue_resolver import (
     UEEngineInfo,
     resolve_project_engine,
@@ -218,7 +222,7 @@ def _find_screenshots(screenshot_dir: Path) -> List[str]:
 # ==================== Action ====================
 
 
-class UEPlaytestAction(ActionBase):
+class UEPlaytestAction(UEProcessAction):
     """v0.19：跑 UE Automation Framework 冒烟测试"""
 
     available_for_traits = {"any_of": ["engine:ue5", "engine:ue4"]}
@@ -247,362 +251,184 @@ class UEPlaytestAction(ActionBase):
 
         log_cb = context.get("log_callback")
 
-        async def _log(msg: str):
-            logger.info(msg)
-            if log_cb:
-                try:
-                    await log_cb(msg)
-                except Exception:
-                    pass
+        _log = self.log_sink(logger, log_cb)
 
         async def _err_log(msg: str, detail: Optional[Dict] = None):
             await _log(f"[error] {msg}")
             return _err(msg, detail)
 
-        uproject_path = context.get("uproject_path") or context.get("uproject")
-        engine_path = context.get("engine_path") or context.get("ue_engine_path")
-        await _log(
-            f"[playtest] 入参 engine_path={engine_path or '(无)'}  uproject={uproject_path or '(无)'}"
-        )
+        try:
+            plan = await _prepare(context, _log)
+        except (ValueError, OSError) as exc:
+            return await _err_log(str(exc))
 
-        # 自动探测 .uproject
-        if not uproject_path:
-            project_id = context.get("project_id")
-            if project_id:
-                try:
-                    from git_manager import git_manager
-                    repo_path = git_manager._repo_path(project_id)
-                    if repo_path and Path(repo_path).is_dir():
-                        found = sorted(Path(repo_path).glob("*.uproject"))
-                        if found:
-                            uproject_path = str(found[0])
-                            await _log(f"[playtest] 已定位 .uproject: {uproject_path}")
-                except Exception as e:
-                    await _log(f"[playtest] 自动探测 .uproject 异常: {e}")
-
-        # 解析引擎
-        engine_info: Optional[UEEngineInfo] = None
-        if engine_path:
-            engine_info = verify_engine(engine_path)
-        elif uproject_path:
-            engine_info = resolve_project_engine(uproject_path)
-        else:
-            return await _err_log("缺 engine_path 和 uproject_path，无法定位 UE 引擎")
-
-        if not engine_info or not engine_info.path:
-            return await _err_log("无法定位 UE 引擎，请在项目设置里配置 ue_engine_path")
-
-        if not uproject_path or not Path(uproject_path).is_file():
-            return await _err_log(f".uproject 不存在: {uproject_path}")
-
-        await _log(
-            f"[playtest] 引擎 OK: {engine_info.path} "
-            f"(UE {engine_info.version} [{engine_info.type}])"
-        )
-
-        # UnrealEditor-Cmd.exe 路径
-        editor_cmd = Path(engine_info.path) / "Engine" / "Binaries" / "Win64" / "UnrealEditor-Cmd.exe"
-        if not editor_cmd.is_file():
-            # UE4 fallback
-            editor_cmd = Path(engine_info.path) / "Engine" / "Binaries" / "Win64" / "UE4Editor-Cmd.exe"
-            if not editor_cmd.is_file():
-                return await _err_log(
-                    f"找不到 UnrealEditor-Cmd.exe（{engine_info.path}/Engine/Binaries/Win64/）"
-                )
-
-        # 截图目录（方便 failed 测试排查）
-        up = Path(uproject_path)
-        screenshot_dir = up.parent / "Saved" / "Automation" / "Screenshots"
-        screenshot_dir.mkdir(parents=True, exist_ok=True)
-
-        # 游戏模块 DLL 存在性检查（C++ 项目需先编译才能 playtest）
-        proj_name = up.stem
-        binaries_dir = up.parent / "Binaries" / "Win64"
-        # UE5 Editor 编译产出: UnrealEditor-{ProjectName}.dll
-        # UE4 / 独立包: {ProjectName}.dll 或 {ProjectName}Editor.dll
-        dll_candidates = [
-            binaries_dir / f"UnrealEditor-{proj_name}.dll",   # UE5 Editor
-            binaries_dir / f"{proj_name}.dll",                  # UE4 Game
-            binaries_dir / f"{proj_name}Editor.dll",            # UE4 Editor
-        ]
-        found_dll = next((p for p in dll_candidates if p.is_file()), None)
-        if not found_dll:
-            return await _err_log(
-                f"游戏模块未编译：找不到 {dll_candidates[0].name}（及其他变体）。"
-                f"请先运行「UBT 编译」再执行 Playtest。"
-            )
-        await _log(f"[playtest] 找到游戏模块 DLL: {found_dll.name}")
-
-        # 组命令
-        if test_names:
-            # 用 RunTests Name1+Name2+... 语法
-            exec_cmds = f"Automation RunTests {'+'.join(test_names)};Quit"
-        else:
-            exec_cmds = f"Automation RunTests {test_filter};Quit"
-
-        cmd = [
-            str(editor_cmd),
-            str(up),
-            f'-ExecCmds={exec_cmds}',
-            "-nullrhi",
-            "-unattended",
-            "-nopause",
-            "-nosplash",
-            "-buildmachine",
-            "-NoSound",
-            "-stdout",           # 强制 UE 把日志写到 stdout（否则只写 .log 文件）
-            "-FullStdOutLogOutput",  # 详细 stdout 输出
-            # 队列跑空就退。没有它，项目里没有匹配测试时 `Automation RunTests` 不发
-            # 完成事件，`;Quit` 不执行，editor 空转到 timeout 才被 kill（实测 602s）。
-            '-TestExit=Automation Test Queue Empty',
-            f"-AutomationScreenshotsDir={screenshot_dir}",
-        ]
+        cmd = plan.command(test_names, test_filter)
         cmd_str = " ".join(f'"{c}"' if " " in c else c for c in cmd)
         await _log(f"[playtest] cmd: {cmd_str}")
-        from plugins.ue5.command_trace import emit_ue_step, seal_ue_command
-        await emit_ue_step(context, "UE Automation", "start")
-        trace_cwd = str(up.parent)
+        await command_trace.emit_ue_step(context, "UE Automation", "start")
+        trace = dict(source=self.name, tool="automation", step_name="UE Automation",
+                     command=cmd_str, cwd=str(plan.up.parent))
 
         # 执行（流式）
         # 用 subprocess.Popen + 线程队列，绕开 asyncio.create_subprocess_exec
         # 在 Windows + ProactorEventLoop 上与 UE 进程管理不兼容的问题（空异常）。
-        import subprocess as _subprocess
-        import threading as _threading
 
         progress_cb = context.get("_ticket_progress_cb")
-        t0 = time.time()
-        collected: List[str] = []
-        _sentinel = object()
+        t0 = time.monotonic()
 
         try:
-            proc = _subprocess.Popen(
-                cmd,
-                stdin=_subprocess.DEVNULL,
-                stdout=_subprocess.PIPE,
-                stderr=_subprocess.STDOUT,
-                encoding="utf-8",
-                errors="replace",
-            )
-        except FileNotFoundError as fe:
-            return await seal_ue_command(
-                context,
-                await _err_log(f"启动 Editor-Cmd 失败: {editor_cmd} 不存在或权限不足"),
-                source="ue_playtest", tool="automation", step_name="UE Automation",
-                command=cmd_str, cwd=trace_cwd, exit_code=-1, status="error",
-                output=repr(fe), ok=False, reason="启动 Editor-Cmd 失败",
-            )
-        except Exception as e:
-            import traceback as _tb
-            detail = f"{type(e).__name__}({e.args!r}): str={str(e)!r}"
-            tb_str = _tb.format_exc()
-            # 写文件方便调试（不依赖 SSE 显示）
-            try:
-                with open("playtest_error.txt", "w", encoding="utf-8") as _f:
-                    _f.write(f"{detail}\n{tb_str}\n")
-            except Exception:
-                pass
-            logger.error("Playtest Popen Exception %s\n%s", detail, tb_str)
-            return await seal_ue_command(
-                context,
-                await _err_log(f"启动 Editor-Cmd 异常: {detail}"),
-                source="ue_playtest", tool="automation", step_name="UE Automation",
-                command=cmd_str, cwd=trace_cwd, exit_code=-1, status="error",
-                output=detail, ok=False, reason="启动 Editor-Cmd 异常",
+            proc = self.spawn_tool(cmd)
+        except Exception as exc:
+            logger.exception("启动 Editor-Cmd 失败")
+            message = f"启动 Editor-Cmd 失败: {plan.editor}: {exc}"
+            return await command_trace.seal_ue_command(
+                context, await _err_log(message), **trace, exit_code=-1, status="error",
+                output=repr(exc), ok=False, reason="启动 Editor-Cmd 失败",
             )
 
-        await _log(f"[playtest] subprocess pid={proc.pid}, 开始读 stdout (thread mode)...")
-
-        loop = asyncio.get_event_loop()
-        queue: asyncio.Queue = asyncio.Queue()
-
-        def _reader_thread():
-            try:
-                assert proc.stdout is not None
-                for raw_line in proc.stdout:
-                    line = raw_line.rstrip("\r\n")
-                    loop.call_soon_threadsafe(queue.put_nowait, line)
-            finally:
-                loop.call_soon_threadsafe(queue.put_nowait, _sentinel)
-
-        reader = _threading.Thread(target=_reader_thread, daemon=True)
-        reader.start()
-
-        timed_out = False
-        try:
-            deadline = t0 + timeout_seconds
-            while True:
-                remaining = deadline - time.time()
-                if remaining <= 0:
-                    timed_out = True
-                    break
-                try:
-                    item = await asyncio.wait_for(queue.get(), timeout=min(remaining, 5.0))
-                except asyncio.TimeoutError:
-                    continue
-                if item is _sentinel:
-                    break
-                collected.append(item)
-                if log_cb is not None:
-                    try:
-                        await log_cb(item)
-                    except Exception:
-                        pass
-                if progress_cb is not None:
-                    try:
-                        await progress_cb(item)
-                    except Exception:
-                        pass
-        finally:
-            reader.join(timeout=2)
-
-        if timed_out:
-            try:
-                proc.kill()
-                proc.wait(timeout=5)
-            except Exception:
-                pass
-            duration_ms = int((time.time() - t0) * 1000)
-            partial = "\n".join(collected)
-            parsed_partial = _parse_automation_output(partial)
-            summary = parsed_partial["summary"]
-            failed_count = int(summary.get("failed") or 0)
-            total_count = int(summary.get("total") or 0)
-            has_test_rows = bool(parsed_partial["tests"]) or total_count > 0
-            module_load_errors = _missing_modules(partial)
-            if module_load_errors and failed_count == 0:
-                status = "error"
-                message = (
-                    f"Playtest 超时（{timeout_seconds}s）且检测到模块未加载，"
-                    "按环境问题处理，不打回改业务代码。"
-                )
-            elif not has_test_rows:
-                status = "error"
-                message = (
-                    f"Playtest 超时（{timeout_seconds}s）且没有 Automation 测试输出，"
-                    "疑似引擎启动或环境问题，不打回改业务代码。"
-                )
-            elif failed_count == 0:
-                status = "playtest_failed"
-                message = (
-                    f"Playtest 超时（{timeout_seconds}s）：测试已有结论（"
-                    f"{summary.get('passed', 0)}/{total_count} 通过），但进程未退出。"
-                )
-            else:
-                status = "playtest_failed"
-                message = (
-                    f"Playtest 超时（{timeout_seconds}s）—— 已解析到 "
-                    f"{failed_count}/{total_count} 个失败用例，进程未在期限内退出。"
-                )
-            return await seal_ue_command(
-                context,
-                ActionResult(
-                    success=False,
-                    data={
-                        "status": status,
-                        "exit_code": -1,
-                        "timed_out": True,
-                        "duration_ms": duration_ms,
-                        "command": cmd_str,
-                        "tests": parsed_partial["tests"],
-                        "summary": summary,
-                        "screenshots": _find_screenshots(screenshot_dir),
-                        "engine_used": engine_info.to_dict(),
-                        "test_filter": test_filter,
-                        "test_names": test_names,
-                        "module_load_errors": module_load_errors,
-                        "raw_head": partial[:8192],
-                        "raw_tail": partial[-8192:] if len(partial) > 8192 else "",
-                        "message": message,
-                    },
-                    message=message,
-                    error=message if status == "error" else None,
-                ),
-                source="ue_playtest", tool="automation", step_name="UE Automation",
-                command=cmd_str, cwd=trace_cwd, exit_code=-1, status="timeout",
-                duration_ms=duration_ms, output=partial, ok=False, reason=message[:120],
-            )
-
-        proc.wait(timeout=5)
-        duration_ms = int((time.time() - t0) * 1000)
-        text = "\n".join(collected)
-        exit_code = proc.returncode if proc.returncode is not None else -1
-        await _log(f"[playtest] 进程结束 exit={exit_code} 耗时={int((time.time()-t0)*1000)}ms 输出行数={len(collected)}")
-
-        # 解析
-        parsed = _parse_automation_output(text)
-        tests = parsed["tests"]
-        summary = parsed["summary"]
-
-        # 截图
-        shots = _find_screenshots(screenshot_dir)
-
-        failed_count = summary.get("failed", 0)
-        total_count = summary.get("total", 0)
-        # exit=1 且 0 测试 = 没找到测试用例，视为通过（项目暂无 Automation 测试）
-        no_tests = total_count == 0 and failed_count == 0
-        if (exit_code == 0 or no_tests) and failed_count == 0:
-            status = "success"
-        else:
-            status = "playtest_failed"
-
-        head = text[:8192]
-        tail = text[-8192:] if len(text) > 8192 else ""
-
-        module_load_errors = _missing_modules(head + tail) if status == "playtest_failed" else []
-        if module_load_errors and failed_count == 0 and status == "playtest_failed":
-            status = "error"
-
-        data: Dict[str, Any] = {
-            "status": status,
-            "exit_code": exit_code,
-            "duration_ms": duration_ms,
-            "command": cmd_str,
-            "tests": tests,
-            "summary": summary,
-            "screenshots": shots,
-            "raw_head": head,
-            "raw_tail": tail,
-            "engine_used": engine_info.to_dict(),
-            "test_filter": test_filter,
-            "test_names": test_names,
-            "module_load_errors": module_load_errors,  # TODO G：缺失模块列表
-        }
-
-        if status == "error" and module_load_errors:
-            msg = (
-                "Playtest 检测到模块未加载（"
-                + ", ".join(str(m) for m in module_load_errors[:5])
-                + "），按环境问题处理，不打回改业务代码。"
-            )
-            data["message"] = msg
-        elif status == "success":
-            msg = f"Playtest 通过 ({summary['passed']}/{summary['total']}，耗时 {duration_ms // 1000}s)"
-        else:
-            msg = f"Playtest 失败 ({summary['failed']}/{summary['total']} failed)"
-        logger.info(msg)
-        return await seal_ue_command(
-            context,
-            ActionResult(
-                success=(status == "success"),
-                data=data,
-                message=msg,
-                error=msg if status == "error" else None,
-            ),
-            source="ue_playtest", tool="automation", step_name="UE Automation",
-            command=cmd_str, cwd=trace_cwd, exit_code=exit_code,
-            status="success" if status == "success" else "error",
-            duration_ms=duration_ms, output=text,
-            ok=(status == "success"),
-            reason="" if status == "success" else msg[:120],
+        outcome = await self.collect_process(
+            proc, t0, timeout_seconds, 5,
+            lambda: _log(f"[playtest] subprocess pid={proc.pid}, 开始读 stdout (thread mode)..."),
+            log_cb, progress_cb,
+        )
+        await _log(f"[playtest] 进程结束 exit={outcome.exit_code} 耗时={outcome.duration_ms}ms 输出行数={len(outcome.lines)}")
+        text = outcome.text
+        result = _result(outcome, text, plan, cmd_str, test_filter, test_names, timeout_seconds)
+        return await command_trace.seal_ue_command(
+            context, result, **trace, exit_code=outcome.exit_code,
+            status="timeout" if outcome.timed_out else "success" if result.success else "error",
+            duration_ms=outcome.duration_ms, output=text, ok=result.success,
+            reason="" if result.success else result.message[:120],
         )
 
 
-def _missing_modules(text: str) -> list:
-    try:
-        from plugins.ue5.actions.ue_uproject_heal import _extract_missing_modules
-        return _extract_missing_modules(text) or []
-    except Exception:
-        return []
+@dataclass
+class _PlaytestPlan:
+    up: Path
+    engine: UEEngineInfo
+    editor: Path
+    shots: Path
+
+    def command(self, names, test_filter):
+        selection = "+".join(names) if names else test_filter
+        return [
+            str(self.editor), str(self.up), f"-ExecCmds=Automation RunTests {selection};Quit",
+            "-nullrhi", "-unattended", "-nopause", "-nosplash", "-buildmachine", "-NoSound",
+            "-stdout", "-FullStdOutLogOutput", "-TestExit=Automation Test Queue Empty",
+            f"-AutomationScreenshotsDir={self.shots}",
+        ]
+
+
+async def _prepare(context, _log):
+    uproject_path = await UEProcessAction.locate_uproject(context, _log, "playtest")
+    engine_path = context.get("engine_path") or context.get("ue_engine_path")
+    await _log(
+        f"[playtest] 入参 engine_path={engine_path or '(无)'}  uproject={uproject_path or '(无)'}"
+    )
+
+    # 解析引擎
+    engine_info: Optional[UEEngineInfo] = None
+    if engine_path:
+        engine_info = verify_engine(engine_path)
+    elif uproject_path:
+        engine_info = resolve_project_engine(uproject_path)
+    else:
+        raise ValueError("缺 engine_path 和 uproject_path，无法定位 UE 引擎")
+
+    if not engine_info or not engine_info.path:
+        raise ValueError("无法定位 UE 引擎，请在项目设置里配置 ue_engine_path")
+
+    if not uproject_path or not Path(uproject_path).is_file():
+        raise ValueError(f".uproject 不存在: {uproject_path}")
+
+    await _log(
+        f"[playtest] 引擎 OK: {engine_info.path} "
+        f"(UE {engine_info.version} [{engine_info.type}])"
+    )
+
+    # UnrealEditor-Cmd.exe 路径
+    editor_cmd = Path(engine_info.path) / "Engine" / "Binaries" / "Win64" / "UnrealEditor-Cmd.exe"
+    if not editor_cmd.is_file():
+        # UE4 fallback
+        editor_cmd = Path(engine_info.path) / "Engine" / "Binaries" / "Win64" / "UE4Editor-Cmd.exe"
+        if not editor_cmd.is_file():
+            raise ValueError(
+                f"找不到 UnrealEditor-Cmd.exe（{engine_info.path}/Engine/Binaries/Win64/）"
+            )
+
+    # 截图目录（方便 failed 测试排查）
+    up = Path(uproject_path)
+    screenshot_dir = up.parent / "Saved" / "Automation" / "Screenshots" / uuid4().hex
+    screenshot_dir.mkdir(parents=True, exist_ok=True)
+
+    # 游戏模块 DLL 存在性检查（C++ 项目需先编译才能 playtest）
+    proj_name = up.stem
+    binaries_dir = up.parent / "Binaries" / "Win64"
+    # UE5 Editor 编译产出: UnrealEditor-{ProjectName}.dll
+    # UE4 / 独立包: {ProjectName}.dll 或 {ProjectName}Editor.dll
+    dll_candidates = [
+        binaries_dir / f"UnrealEditor-{proj_name}.dll",   # UE5 Editor
+        binaries_dir / f"{proj_name}.dll",                  # UE4 Game
+        binaries_dir / f"{proj_name}Editor.dll",            # UE4 Editor
+    ]
+    found_dll = next((p for p in dll_candidates if p.is_file()), None)
+    if not found_dll:
+        raise ValueError(
+            f"游戏模块未编译：找不到 {dll_candidates[0].name}（及其他变体）。"
+            f"请先运行「UBT 编译」再执行 Playtest。"
+        )
+    await _log(f"[playtest] 找到游戏模块 DLL: {found_dll.name}")
+    return _PlaytestPlan(up, engine_info, editor_cmd, screenshot_dir)
+
+
+_NO_TESTS = re.compile(
+    r"LogAutomation\w*:[^\n]*(?:no (?:automation )?tests (?:were )?(?:matched|found)|found 0 (?:automation )?tests\b)",
+    re.IGNORECASE,
+)
+_FATAL = re.compile(r"\b(?:fatal error:|unhandled exception:|lowlevelfatalerror\b)", re.IGNORECASE)
+
+
+def _verdict(outcome, text, parsed, modules, timeout):
+    summary = parsed["summary"]
+    total, failed = summary["total"], summary["failed"]
+    has_rows = bool(parsed["tests"]) or total > 0
+    if outcome.timed_out:
+        if failed:
+            return "playtest_failed", f"Playtest 超时（{timeout}s）：已解析到 {failed}/{total} 个失败用例。"
+        if modules or not has_rows:
+            return "error", f"Playtest 超时（{timeout}s）：模块未加载或没有 Automation 测试输出。"
+        return "playtest_failed", f"Playtest 超时（{timeout}s）：测试已有结论，但进程未退出。"
+    if failed:
+        return "playtest_failed", f"Playtest 失败 ({failed}/{total} failed)"
+    if modules:
+        return "error", f"Playtest 检测到模块未加载（{', '.join(modules[:5])}），按环境问题处理。"
+    if _FATAL.search(text):
+        return ("playtest_failed" if has_rows else "error"), f"Playtest 引擎异常退出（exit={outcome.exit_code}）"
+    if not has_rows:
+        if outcome.exit_code in (0, 1) and _NO_TESTS.search(text):
+            return "success", "Playtest 未找到匹配用例 (0/0)"
+        return "error", f"Playtest 没有 Automation 测试结果（exit={outcome.exit_code}），请检查引擎日志。"
+    if outcome.exit_code == 0:
+        return "success", f"Playtest 通过 ({summary['passed']}/{total}，耗时 {outcome.duration_ms // 1000}s)"
+    return "playtest_failed", f"Playtest 异常退出（exit={outcome.exit_code}，{summary['passed']}/{total} 通过）"
+
+
+def _result(outcome: ProcessOutcome, text, plan, command, test_filter, test_names, timeout):
+    parsed = _parse_automation_output(text)
+    modules = _missing_modules(text)
+    status, message = _verdict(outcome, text, parsed, modules, timeout)
+    data = dict(
+        **parsed, status=status, exit_code=outcome.exit_code, duration_ms=outcome.duration_ms,
+        command=command, screenshots=_find_screenshots(plan.shots), engine_used=plan.engine.to_dict(),
+        test_filter=test_filter, test_names=test_names, module_load_errors=modules,
+        raw_head=text[:8192], raw_tail=text[-8192:] if len(text) > 8192 else "",
+    )
+    if outcome.timed_out:
+        data["timed_out"] = True
+    if status == "error" or outcome.timed_out:
+        data["message"] = message
+    return ActionResult(success=status == "success", data=data, message=message,
+                        error=message if status == "error" else None)
 
 
 def _err(msg: str, detail: Optional[Dict] = None) -> ActionResult:

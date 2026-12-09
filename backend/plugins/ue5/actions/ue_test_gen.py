@@ -43,12 +43,16 @@ play_test 阶段从来没有验证过任何东西。这个 Action 补上生成�
 """
 from __future__ import annotations
 
+from optional_effects import best_effort
+import database
+import subprocess
 import logging
 import os
 import re
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+from repositories import projects as project_repo
 from actions.base import ActionBase, ActionResult
 
 logger = logging.getLogger("actions.ue_test_gen")
@@ -310,7 +314,6 @@ class UETestGenAction(ActionBase):
         self, context: Dict[str, Any], header_abs: Path, header_src: str,
         class_names: List[str], include_line: str, feedback: str,
     ) -> str:
-        from llm_client import llm_client
 
         module = header_abs.parent.name
         prompt = f"""为下面这个 UE C++ 类写最小 Automation 测试。直接返回完整 .cpp 源码，不要 markdown 围栏、不要解释。
@@ -396,7 +399,7 @@ UMyComponent* Comp = Owner->FindComponentByClass<UMyComponent>();
 {('## 上一轮的问题（必须全部修掉）' + chr(10) + feedback) if feedback else ''}"""
 
         try:
-            out = await llm_client.chat(
+            out = await self.model_client.chat(
                 [{"role": "user", "content": prompt}],
                 temperature=0.2, max_tokens=2500,
             )
@@ -559,7 +562,6 @@ UMyComponent* Comp = Owner->FindComponentByClass<UMyComponent>();
 
     def _git_changed(self, repo_path: Path) -> List[str]:
         try:
-            import subprocess
             r = subprocess.run(
                 ["git", "show", "--name-only", "--pretty=format:", "HEAD"],
                 cwd=str(repo_path), capture_output=True, text=True, timeout=15,
@@ -578,7 +580,7 @@ UMyComponent* Comp = Owner->FindComponentByClass<UMyComponent>();
                 if any(cur.glob("*.Build.cs")):
                     return cur
                 cur = cur.parent
-        except Exception:
+        except (OSError, RuntimeError):
             pass
         return None
 
@@ -602,7 +604,7 @@ UMyComponent* Comp = Owner->FindComponentByClass<UMyComponent>();
                     try:
                         rel = h.relative_to(anchor.resolve()).as_posix()
                         return f'#include "{rel}"'
-                    except Exception:
+                    except (OSError, ValueError):
                         pass
             rel = os.path.relpath(str(h), str(d)).replace("\\", "/")
             return f'#include "{rel}"'
@@ -631,10 +633,7 @@ UMyComponent* Comp = Owner->FindComponentByClass<UMyComponent>();
             from git_manager import git_manager, PROJECTS_DIR
             if project_id not in git_manager._custom_paths:
                 try:
-                    from database import db
-                    row = await db.fetch_one(
-                        "SELECT git_repo_path FROM projects WHERE id = ?", (project_id,),
-                    )
+                    row = await project_repo.find_repo_location(database.db, project_id)
                     custom = ((row or {}).get("git_repo_path") or "").strip()
                     if custom and custom != str(PROJECTS_DIR / project_id):
                         git_manager.set_project_path(project_id, custom)
@@ -650,7 +649,7 @@ UMyComponent* Comp = Owner->FindComponentByClass<UMyComponent>();
         try:
             if d.is_dir() and not any(d.iterdir()):
                 d.rmdir()
-        except Exception:
+        except (OSError, RuntimeError):
             pass
 
     @staticmethod
@@ -658,12 +657,10 @@ UMyComponent* Comp = Owner->FindComponentByClass<UMyComponent>();
         logger.info(text)
         if not cb:
             return
-        try:
+        with best_effort("UE test generation progress"):
             r = cb(text)
             if hasattr(r, "__await__"):
                 await r
-        except Exception:
-            pass
 
     @staticmethod
     def _skip(reason: str) -> ActionResult:

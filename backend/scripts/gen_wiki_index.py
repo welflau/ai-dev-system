@@ -51,7 +51,7 @@ def scan_wiki(wiki_dir: Path) -> list[dict]:
             continue
         try:
             text = md_file.read_text(encoding="utf-8")
-        except Exception:
+        except (OSError, UnicodeError):
             continue
         fm, body = _parse_frontmatter(text)
         if not fm.get("title"):

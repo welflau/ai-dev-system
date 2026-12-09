@@ -17,6 +17,8 @@ x-workflow:
       glob: "video_package.json"
     - kind: video_cover
       glob: "video_cover.png"
+    - kind: video_master
+      glob: "成片.mp4"
   required_traits:
     all_of:
       - category:video
@@ -36,6 +38,7 @@ x-runner:
     - write_file
     - read_file
     - gen_image
+    - assemble_video
   outputs:
     root: "works/{work_slug}"
     write_mode: repo
@@ -43,6 +46,7 @@ x-runner:
     globs:
       - "video_package.json"
       - "video_cover.png"
+      - "成片.mp4"
   budget:
     max_rounds: 6
     max_seconds: 600
@@ -51,6 +55,6 @@ x-runner:
 
 # 成片交付
 
-列出 `works/<slug>/video/` 下全部 mp4，写入 `works/<slug>/video_package.json`：mode、backend、clips[{filename,path,bytes}]、missing[]。不要自动拼接。提示用户到剪辑软件里拼接。
+核对简报中的总段数与 `works/<slug>/video/` 实际文件，写入 `works/<slug>/video_package.json`：mode、backend、clips[{filename,path,bytes}]、missing[]。委托只要分段时不拼接。若委托明确需要整片，且为支持的 720p 有声片，调用 `mcp__skill_io__assemble_video`（API 工具名 `assemble_video`），成功才把工具返回的真实路径写入 master；缺片或合成失败保留原片并说明原因。
 
 Animated Explainer：读 `director-knowledge/modes/animated-explainer/video-cover-image-guide.md`，用 `gen_image` 生成封面，保存为 `works/<slug>/video_cover.png`（沿用已确认人物与 style）。其他 Mode 可跳过封面。

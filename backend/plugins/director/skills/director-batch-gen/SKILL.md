@@ -50,3 +50,7 @@ x-runner:
 # 批量生成
 
 跳过片段 1。其余片段一次调用 `gen_video_batch`。缺 Key 或任一片段没有成功终态就停止，已成功的文件保留。不要让模型自己轮询。
+片号必须在本工单简报的 total_clips 内。只有一段且试片已落盘时传 clips=[]，复用试片继续交付。
+
+委托要求旁白或对白时，每段 Prompt 沿用定稿台词和已确认的音色描述。LightAI 批量调用传 `sound=true`；H3 不传 engine 或 sound，按 `director-knowledge/tools/gen-video.md` 传参考素材，逐段核实成片音轨。
+逐段填写该镜头需要的已确认角色图（first_frame 或 ref_images），不要把片段 1 当作每个镜头的首帧。重试只提交尚未成功的片段。

@@ -39,7 +39,7 @@ async def run_cli(
         except asyncio.TimeoutError:
             try:
                 proc.kill()
-            except Exception:
+            except OSError:
                 pass
             return 124, "", f"CLI 超时 {timeout}s: {' '.join(argv[:4])}"
         out = (out_b or b"").decode("utf-8", errors="replace")

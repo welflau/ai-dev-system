@@ -43,14 +43,14 @@ UE 的「部署」≠ Web 的「起 http.server」，而是把项目 Cook + Pak 
 """
 from __future__ import annotations
 
-import asyncio
+from dataclasses import dataclass
 import logging
 import re
-import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from actions.base import ActionBase, ActionResult
+from actions.base import ActionResult
+from plugins.ue5.build_action import BuildPlan, UEBuildAction
 from engines.ue_resolver import (
     UEEngineInfo,
     resolve_project_engine,
@@ -91,16 +91,27 @@ def _dir_size_bytes(path: Path) -> int:
             if p.is_file():
                 try:
                     total += p.stat().st_size
-                except Exception:
+                except OSError:
                     pass
-    except Exception:
+    except OSError:
         pass
     return total
 
 
-class UEPackageAction(ActionBase):
+@dataclass(frozen=True)
+class _PackagePlan(BuildPlan):
+    archive: Path
+
+
+class UEPackageAction(UEBuildAction):
     """调 RunUAT BuildCookRun 打包 UE 项目"""
 
+    tool = "RunUAT"
+    step = "RunUAT 打包"
+    timeout_label = "Package"
+    tag = "package"
+    wait_limit = 5
+    logger = logger
     available_for_traits = {"any_of": ["engine:ue5", "engine:ue4"]}
 
     @property
@@ -111,7 +122,7 @@ class UEPackageAction(ActionBase):
     def description(self) -> str:
         return "调 RunUAT BuildCookRun 打包 UE 项目，Cook + Pak + Archive"
 
-    async def run(self, context: Dict[str, Any]) -> ActionResult:
+    async def _prepare(self, context, _log, _err_log) -> _PackagePlan | ActionResult:
         sop_cfg = context.get("sop_config") or {}
         timeout_seconds = int(
             context.get("timeout_seconds")
@@ -134,41 +145,12 @@ class UEPackageAction(ActionBase):
             context.get("include_build", sop_cfg.get("include_build", True))
         )
 
-        log_cb = context.get("log_callback")
-
-        async def _log(msg: str):
-            logger.info(msg)
-            if log_cb:
-                try:
-                    await log_cb(msg)
-                except Exception:
-                    pass
-
-        async def _err_log(msg: str, detail: Optional[Dict] = None):
-            await _log(f"[error] {msg}")
-            return _err(msg, detail)
-
-        uproject_path = context.get("uproject_path") or context.get("uproject")
+        uproject_path = await self.locate_uproject(context, _log, "package")
         engine_path = context.get("engine_path") or context.get("ue_engine_path")
         await _log(
             f"[package] 入参 engine={engine_path or '(无)'}  uproject={uproject_path or '(无)'}  "
             f"platform={platform} config={configuration}"
         )
-
-        # 探测 .uproject
-        if not uproject_path:
-            project_id = context.get("project_id")
-            if project_id:
-                try:
-                    from git_manager import git_manager
-                    repo_path = git_manager._repo_path(project_id)
-                    if repo_path and Path(repo_path).is_dir():
-                        found = sorted(Path(repo_path).glob("*.uproject"))
-                        if found:
-                            uproject_path = str(found[0])
-                            await _log(f"[package] 自动定位 .uproject: {uproject_path}")
-                except Exception as e:
-                    await _log(f"[package] 探测 .uproject 异常: {e}")
 
         # 解析引擎
         engine_info: Optional[UEEngineInfo] = None
@@ -224,128 +206,17 @@ class UEPackageAction(ActionBase):
         ]
         if include_build:
             cmd.append("-build")
-        cmd_str = " ".join(f'"{c}"' if " " in c else c for c in cmd)
-        await _log(f"[package] cmd: {cmd_str}")
-        from plugins.ue5.command_trace import emit_ue_step, seal_ue_command
-        await emit_ue_step(context, "RunUAT 打包", "start")
-        trace_cwd = str(Path(uproject_path).parent)
+        return _PackagePlan(cmd, up, engine_info, timeout_seconds, platform, configuration, archive_dir)
 
-        # 执行（subprocess.Popen + 线程队列，与 ue_compile_check 保持一致）
-        import subprocess as _subprocess
-        import threading as _threading
-
-        progress_cb = context.get("_ticket_progress_cb")
-        t0 = time.time()
-        collected: List[str] = []
-        _sentinel = object()
-
-        try:
-            proc = _subprocess.Popen(
-                cmd,
-                stdin=_subprocess.DEVNULL,
-                stdout=_subprocess.PIPE,
-                stderr=_subprocess.STDOUT,
-                encoding="utf-8",
-                errors="replace",
-            )
-        except FileNotFoundError as fe:
-            return await seal_ue_command(
-                context,
-                await _err_log(f"启动 RunUAT 失败: {run_uat} 不存在或权限不足"),
-                source="ue_package", tool="runuat", step_name="RunUAT 打包",
-                command=cmd_str, cwd=trace_cwd, exit_code=-1, status="error",
-                output=repr(fe), ok=False, reason="启动 RunUAT 失败",
-            )
-        except Exception as e:
-            logger.error("Package Popen Exception type=%s repr=%r", type(e).__name__, e, exc_info=True)
-            err_detail = f"{type(e).__name__}: {e!r}"
-            return await seal_ue_command(
-                context,
-                await _err_log(f"启动 RunUAT 异常: {err_detail}"),
-                source="ue_package", tool="runuat", step_name="RunUAT 打包",
-                command=cmd_str, cwd=trace_cwd, exit_code=-1, status="error",
-                output=err_detail, ok=False, reason="启动 RunUAT 异常",
-            )
-
-        await _log(f"[package] subprocess pid={proc.pid}, 开始读 stdout (thread mode)...")
-
-        loop = asyncio.get_event_loop()
-        queue: asyncio.Queue = asyncio.Queue()
-
-        def _reader_thread():
-            try:
-                assert proc.stdout is not None
-                for raw_line in proc.stdout:
-                    line = raw_line.rstrip("\r\n")
-                    loop.call_soon_threadsafe(queue.put_nowait, line)
-            finally:
-                loop.call_soon_threadsafe(queue.put_nowait, _sentinel)
-
-        reader = _threading.Thread(target=_reader_thread, daemon=True)
-        reader.start()
-
-        timed_out = False
-        try:
-            deadline = t0 + timeout_seconds
-            while True:
-                remaining = deadline - time.time()
-                if remaining <= 0:
-                    timed_out = True
-                    break
-                try:
-                    item = await asyncio.wait_for(queue.get(), timeout=min(remaining, 5.0))
-                except asyncio.TimeoutError:
-                    continue
-                if item is _sentinel:
-                    break
-                collected.append(item)
-                if log_cb is not None:
-                    try:
-                        await log_cb(item)
-                    except Exception:
-                        pass
-                if progress_cb is not None:
-                    try:
-                        await progress_cb(item)
-                    except Exception:
-                        pass
-        finally:
-            reader.join(timeout=2)
-
-        if timed_out:
-            try:
-                proc.kill()
-                proc.wait(timeout=5)
-            except Exception:
-                pass
-            duration_ms = int((time.time() - t0) * 1000)
-            return await seal_ue_command(
-                context,
-                _err(
-                    f"Package 超时（{timeout_seconds}s）",
-                    detail={
-                        "duration_ms": duration_ms,
-                        "command": cmd_str,
-                        "engine_used": engine_info.to_dict(),
-                        "partial_output": "\n".join(collected[-100:]),
-                    },
-                ),
-                source="ue_package", tool="runuat", step_name="RunUAT 打包",
-                command=cmd_str, cwd=trace_cwd, exit_code=-1, status="timeout",
-                duration_ms=duration_ms, output="\n".join(collected),
-                ok=False, reason=f"Package 超时（{timeout_seconds}s）",
-            )
-
-        proc.wait(timeout=5)
-        duration_ms = int((time.time() - t0) * 1000)
-        text = "\n".join(collected)
-        exit_code = proc.returncode if proc.returncode is not None else -1
-
+    def _result(self, plan: _PackagePlan, outcome) -> ActionResult:
+        text = outcome.text
+        exit_code = outcome.exit_code
+        duration_ms = outcome.duration_ms
         parsed = _parse_uat_output(text)
         errors = parsed["errors"]
         warnings = parsed["warnings"]
 
-        archive_size = _dir_size_bytes(archive_dir)
+        archive_size = _dir_size_bytes(plan.archive)
 
         if exit_code == 0 and not errors:
             status = "success"
@@ -359,16 +230,16 @@ class UEPackageAction(ActionBase):
             "status": status,
             "exit_code": exit_code,
             "duration_ms": duration_ms,
-            "command": cmd_str,
-            "archive_dir": str(archive_dir),
+            "command": plan.display,
+            "archive_dir": str(plan.archive),
             "archive_size_bytes": archive_size,
             "errors": errors,
             "warnings": warnings,
             "raw_head": head,
             "raw_tail": tail,
-            "engine_used": engine_info.to_dict(),
-            "platform": platform,
-            "configuration": configuration,
+            "engine_used": plan.engine.to_dict(),
+            "platform": plan.platform,
+            "configuration": plan.configuration,
         }
 
         size_mb = archive_size / (1024 * 1024)
@@ -377,24 +248,8 @@ class UEPackageAction(ActionBase):
             if status == "success"
             else f"打包失败 ({len(errors)} errors)"
         )
-        return await seal_ue_command(
-            context,
-            ActionResult(
-                success=(status == "success"),
-                data=data,
-                message=msg,
-            ),
-            source="ue_package", tool="runuat", step_name="RunUAT 打包",
-            command=cmd_str, cwd=trace_cwd, exit_code=exit_code,
-            status="success" if status == "success" else "error",
-            duration_ms=duration_ms, output=text,
-            ok=(status == "success"),
-            reason="" if status == "success" else msg[:120],
+        return ActionResult(
+            success=(status == "success"),
+            data=data,
+            message=msg,
         )
-
-
-def _err(msg: str, detail: Optional[Dict] = None) -> ActionResult:
-    data = {"status": "error", "errors": [], "warnings": [], "message": msg}
-    if detail:
-        data.update(detail)
-    return ActionResult(success=False, data=data, message=msg, error=msg)

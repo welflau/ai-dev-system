@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 
+import shlex
 import asyncio
 import logging
 import os
@@ -112,6 +113,36 @@ def resolve_tsc_cmd(repo: Path) -> Optional[List[str]]:
     return None
 
 
+def _typecheck_result(cmd, proc, duration_ms, raw, errors, warnings, hints, record_id):
+    cmd_str = " ".join(str(c) for c in cmd)
+    data = {
+        "exit_code": proc.returncode,
+        "duration_ms": duration_ms,
+        "command": cmd_str,
+        "errors": errors[:40],
+        "warnings": warnings[:20],
+        "hints": hints,
+        "raw_tail": raw[-4000:],
+        "task_id": record_id,
+    }
+    if proc.returncode == 0 and not errors:
+        data["status"] = "success"
+        return ActionResult(success=True, data=data, message="tsc 通过")
+
+    data["status"] = "typecheck_failed"
+    clean_raw = re.sub(r"\x1b\[[0-9;?]*[ -/]*[@-~]", "", raw or "").strip()
+    brief = "; ".join(
+        f"{e['file']}:{e['line']} {e['code']} {e['msg'][:60]}"
+        for e in errors[:3]
+    ) or (clean_raw[:200] if clean_raw else "tsc 失败且无法解析错误")
+    return ActionResult(
+        success=False,
+        data=data,
+        message=f"tsc 失败 · {len(errors)} errors · {brief}",
+        error=brief,
+    )
+
+
 class H5TypecheckAction(ActionBase):
     available_for_traits = {"any_of": ["framework:phaser"]}
 
@@ -133,6 +164,11 @@ class H5TypecheckAction(ActionBase):
                 error="缺 repo_path",
             )
         root = Path(repo)
+        from plugins.h5.actions.static_site import static_scripts, check_scripts
+        from plugins.h5.actions.h5_playtest import _trace_from_context, run_and_trace
+        scripts = static_scripts(root)
+        if scripts is not None:
+            return await check_scripts(root, scripts, _trace_from_context(context), run_and_trace)
         if not (root / "tsconfig.json").is_file():
             return ActionResult(
                 success=False,
@@ -229,7 +265,6 @@ class H5TypecheckAction(ActionBase):
         ticket_id = str(context.get("ticket_id") or "")
         if ticket_id:
             try:
-                import shlex
                 from command_log import record_traced_command
                 record_id = await record_traced_command(
                     source="h5_typecheck",
@@ -248,30 +283,4 @@ class H5TypecheckAction(ActionBase):
             except Exception as e:
                 logger.debug("tsc 命令记录失败（非致命）: %s", e)
 
-        cmd_str = " ".join(str(c) for c in cmd)
-        data = {
-            "exit_code": proc.returncode,
-            "duration_ms": duration_ms,
-            "command": cmd_str,
-            "errors": errors[:40],
-            "warnings": warnings[:20],
-            "hints": hints,
-            "raw_tail": raw[-4000:],
-            "task_id": record_id,
-        }
-        if proc.returncode == 0 and not errors:
-            data["status"] = "success"
-            return ActionResult(success=True, data=data, message="tsc 通过")
-
-        data["status"] = "typecheck_failed"
-        clean_raw = re.sub(r"\x1b\[[0-9;?]*[ -/]*[@-~]", "", raw or "").strip()
-        brief = "; ".join(
-            f"{e['file']}:{e['line']} {e['code']} {e['msg'][:60]}"
-            for e in errors[:3]
-        ) or (clean_raw[:200] if clean_raw else "tsc 失败且无法解析错误")
-        return ActionResult(
-            success=False,
-            data=data,
-            message=f"tsc 失败 · {len(errors)} errors · {brief}",
-            error=brief,
-        )
+        return _typecheck_result(cmd, proc, duration_ms, raw, errors, warnings, hints, record_id)

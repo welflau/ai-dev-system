@@ -3,6 +3,7 @@ InstallUCPAction — AI 对话中为当前 UE 项目部署 UnrealClientProtocol 
 
 当用户说「安装 UCP」「部署 UnrealClientProtocol」「Editor 连不上帮我装插件」时调用。
 """
+import database
 import json
 import logging
 from pathlib import Path
@@ -113,8 +114,7 @@ class InstallUCPAction(ActionBase):
 
 async def _get_project_repo_and_traits(project_id: str) -> Tuple[Optional[str], List[str]]:
     try:
-        from database import db
-        row = await db.fetch_one(
+        row = await database.db.fetch_one(
             "SELECT git_repo_path, traits FROM projects WHERE id = ?",
             (project_id,),
         )

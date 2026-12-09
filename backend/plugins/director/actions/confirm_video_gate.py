@@ -1,6 +1,12 @@
 """发出人审确认卡并让 skill 停等。"""
 from __future__ import annotations
 
+from optional_effects import best_effort
+import database
+import events
+import utils
+from pathlib import Path as _P
+from urllib.parse import quote
 import json
 import logging
 from typing import Any, Dict, List
@@ -77,7 +83,6 @@ class ConfirmVideoGateAction(ActionBase):
         repo = str(context.get("repo_path") or "")
         try:
             from actions.gen_image import IMAGE_BLOCK_STOP, read_image_blocked_marker
-            from pathlib import Path as _P
             for raw in (
                 context.get("_skill_output_root"),
                 str(_P(repo) / "works") if repo else "",
@@ -92,6 +97,13 @@ class ConfirmVideoGateAction(ActionBase):
         except Exception:
             pass
         if gate and gate not in ("none", "-"):
+            if gate == "brief" and context.get("ticket_id"):
+                from video_clip_plan import load_ticket_plan
+                try:
+                    load_ticket_plan(repo, slug, context["ticket_id"], context.get("project_id"))
+                except (ValueError, OSError, RuntimeError) as exc:
+                    return ActionResult(success=False, error=f"简报不能送审：{exc}",
+                                        data={"waiting_human": False, "gate": gate})
             from plugins.director.mode_check import check_gate
             report = check_gate(gate, repo, slug, mode)
             if not report.get("ok"):
@@ -125,7 +137,6 @@ class ConfirmVideoGateAction(ActionBase):
             if project_id and lower.endswith(
                 (".mp4", ".webm", ".png", ".jpg", ".jpeg", ".webp", ".wav", ".mp3")
             ):
-                from urllib.parse import quote
                 url = f"/api/projects/{project_id}/git/file-raw?path={quote(rel)}"
                 preview_urls.append({"path": rel, "url": url})
                 if not public_url:
@@ -137,6 +148,7 @@ class ConfirmVideoGateAction(ActionBase):
 
         payload = {
             "type": "confirm_video_gate",
+            "gate": gate,
             "waiting_human": True,
             "title": title,
             "summary": summary,
@@ -151,9 +163,7 @@ class ConfirmVideoGateAction(ActionBase):
 
         if project_id:
             try:
-                from database import db
-                from utils import generate_id, now_iso
-                latest = await db.fetch_one(
+                latest = await database.db.fetch_one(
                     """SELECT session_id FROM chat_messages
                        WHERE project_id = ?
                          AND session_id IS NOT NULL AND session_id != ''
@@ -165,10 +175,10 @@ class ConfirmVideoGateAction(ActionBase):
                     str(context.get("session_id") or ""),
                     (latest or {}).get("session_id"),
                 )
-                msg_id = generate_id("MSG")
+                msg_id = utils.generate_id("MSG")
                 payload["_message_id"] = msg_id
                 payload["session_id"] = session_id
-                await db.insert("chat_messages", {
+                await database.db.insert("chat_messages", {
                     "id": msg_id,
                     "project_id": project_id,
                     "role": "assistant",
@@ -177,16 +187,13 @@ class ConfirmVideoGateAction(ActionBase):
                     "action_data": json.dumps(payload, ensure_ascii=False),
                     "action_state": "pending",
                     "session_id": session_id,
-                    "created_at": now_iso(),
+                    "created_at": utils.now_iso(),
                 })
-                try:
-                    from events import event_manager
-                    await event_manager.publish_to_project(
+                with best_effort("chat_mcp_action: video gate"):
+                    await events.event_manager.publish_to_project(
                         project_id, "chat_mcp_action",
                         {"action": payload, "msg_id": msg_id, "session_id": session_id},
                     )
-                except Exception:
-                    pass
             except Exception as e:
                 logger.warning("写入 confirm_video_gate 消息失败: %s", e)
 
