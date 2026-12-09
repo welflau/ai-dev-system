@@ -1,18 +1,32 @@
 # -*- mode: python ; coding: utf-8 -*-
-"""
-AI Dev System — PyInstaller 打包配置
+r"""
+Arda Develop System — PyInstaller 打包配置
 用法：
   cd F:\A_Works\ai-dev-system
   pyinstaller desktop.spec
-输出：dist/AI-Dev-System/AI-Dev-System.exe（目录模式，启动更快）
+输出：dist/Arda-Develop-System/Arda-Develop-System.exe（目录模式，启动更快）
 """
 
 import os
 import sys
+from hashlib import sha256
 from pathlib import Path
+from packaging.requirements import Requirement
+from PyInstaller.utils.hooks import check_requirement
 
 ROOT    = Path(SPECPATH)           # F:\A_Works\ai-dev-system
 BACKEND = ROOT / "backend"
+PACKAGE_NAME = "Arda-Develop-System"
+
+# Windows 打包机与测试环境可能使用不同的 Web 框架，先按后端自己的版本约束验收。
+web_mismatches = []
+for line in (BACKEND / "requirements.txt").read_text(encoding="utf-8").splitlines():
+    entry = line.split("#", 1)[0].strip()
+    if entry and Requirement(entry).name.lower() in {"fastapi", "starlette"} and not check_requirement(entry):
+        web_mismatches.append(entry)
+if web_mismatches:
+    raise SystemExit("Desktop build requires " + ", ".join(web_mismatches)
+                     + "; install backend/requirements.txt in the build environment.")
 
 # ── 数据文件（目标路径相对于打包根目录）────────────────────────────────────────
 datas = [
@@ -23,6 +37,7 @@ datas = [
     (str(BACKEND / "sop"),                   "sop"),
     (str(BACKEND / "templates"),             "templates"),
     (str(BACKEND / "config_packs"),          "config_packs"),
+    (str(BACKEND / "artifacts" / "kinds.yaml"), "artifacts"),
     (str(BACKEND / "knowledge_config.yaml"), "."),
     (str(BACKEND / "mcp_servers.json"),      "."),
     # 图标
@@ -57,6 +72,27 @@ hiddenimports = [
     "app_runtime.startup_data",
     "config",
     "database",
+    "db_migrations",
+    "llm.cli.stream_parser",
+    "llm.cli.reader",
+    "llm.cli.invocation",
+    "llm.client",
+    "llm.cli.adapters",
+    "llm.cli.models",
+    "llm.cli.settings_args",
+    "llm.cli.runner",
+    "llm.cli.ticket_feed",
+    "llm.protocol",
+    "llm.public_config",
+    "llm.pricing",
+    "llm.process_registry",
+    "llm.routing",
+    "llm.context",
+    "llm.conversation_store",
+    "llm.tool_prompt",
+    "llm.providers.anthropic",
+    "llm.providers.openai",
+    "project_launch",
     "orchestrator",
     "orchestration",
     "orchestration.result_flow",
@@ -93,6 +129,19 @@ hiddenimports = [
     "orchestration.ticket_pipeline",
     "llm_client",
     "agent_registry",
+    "plugins.acceptance",
+    "ci.loader",
+    "ci.strategies.web",
+    "ci.strategies.ue",
+    "ci.strategies.default",
+    "ci_pipeline",
+    "actions.resolve_merge_conflict",
+    "environment_state",
+    "aicr",
+    "scripts.skill_audit",
+    "engines.ue_assets",
+    "engines.ue_probe",
+    "repositories.environments",
     "agents",
     "agents.chat_assistant",
     "agents.base",
@@ -131,6 +180,8 @@ hiddenimports = [
     "api.chat",
     "api.chat.blackboard",
     "services.chat.agent_reply",
+    "services.chat.assistant_turn",
+    "services.chat.pm_prompts",
     "services.chat.blackboard",
     "services.chat.blackboard_sections",
     "services.chat.blackboard_topics",
@@ -147,6 +198,14 @@ hiddenimports = [
     "services.chat.session_lists",
     "services.chat.message_fields",
     "services.chat.project_history",
+    "repositories.projects",
+    "repositories.requirements",
+    "repositories.tickets",
+    "repositories.ticket_logs",
+    "repositories.ticket_state",
+    "repositories.knowledge",
+    "knowledge_documents",
+    "knowledge_search",
     "services.chat.session_messages",
     "services.chat.session_trace",
     "api.projects",
@@ -161,6 +220,17 @@ hiddenimports = [
     "PIL",
     "PIL.Image",
 ]
+
+# Plugin discovery walks physical plugin directories, then imports action packages by name.
+# Include their modules in the PYZ and their manifests, prompts and templates in the same layout.
+for file in sorted((BACKEND / "plugins").rglob("*")):
+    if not file.is_file() or any(part.startswith(".") or part == "__pycache__" for part in file.relative_to(BACKEND).parts):
+        continue
+    if file.suffix == ".py":
+        module = file.relative_to(BACKEND).with_suffix("").as_posix().replace("/", ".")
+        hiddenimports.append(module.removesuffix(".__init__"))
+    elif file.suffix.lower() in {".json", ".yaml", ".yml", ".md", ".ts", ".html", ".png", ".wav"}:
+        datas.append((str(file), file.parent.relative_to(BACKEND).as_posix()))
 
 # ── 分析 ──────────────────────────────────────────────────────────────────────
 a = Analysis(
@@ -177,18 +247,24 @@ a = Analysis(
         "tkinter", "matplotlib", "numpy", "pandas",
         "scipy", "IPython", "jupyter",
     ],
+    module_collection_mode={"plugins": "pyz+py"},  # Discovery checks physical actions/ directories.
     noarchive=False,
     optimize=0,
 )
 
 pyz = PYZ(a.pure)
 
+# PyInstaller compares the icon path when reusing an EXE, so change it when the bytes change.
+icon_data = (ROOT / "frontend" / "assets" / "arda-logo.ico").read_bytes()
+icon_path = Path(workpath) / f"arda-logo-{sha256(icon_data).hexdigest()[:16]}.ico"
+icon_path.write_bytes(icon_data)
+
 exe = EXE(
     pyz,
     a.scripts,
     [],
     exclude_binaries=True,
-    name="AI-Dev-System",
+    name=PACKAGE_NAME,
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
@@ -199,15 +275,19 @@ exe = EXE(
     target_arch=None,
     codesign_identity=None,
     entitlements_file=None,
-    icon=str(ROOT / "assets" / "icon.ico"),
+    icon=str(icon_path),
 )
 
 coll = COLLECT(
     exe,
     a.binaries,
-    a.datas,
+    # skills/ 和 sop/ 按目录收录；本机运行产生的字节码不是发行资源。
+    [entry for entry in a.datas if not (
+        Path(entry[0]).parts[0] in {"skills", "sop"} and
+        ("__pycache__" in Path(entry[0]).parts or Path(entry[0]).suffix.lower() in {".pyc", ".pyo"})
+    )],
     strip=False,
     upx=True,
     upx_exclude=[],
-    name="AI-Dev-System",
+    name=PACKAGE_NAME,
 )

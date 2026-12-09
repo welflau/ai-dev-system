@@ -7,6 +7,26 @@ on:
     branches: [ main, develop ]
 
 jobs:
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: scripts/frontend
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'  # Render the production asset map for the offline browser fixture.
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: scripts/frontend/package-lock.json
+      - run: npm ci
+      - run: npm run check
+      - run: npx --no-install playwright install --with-deps chromium
+      - run: npm run smoke
+
   # 后端测试
   backend-test:
     runs-on: ubuntu-latest
@@ -25,7 +45,7 @@ jobs:
       run: |
         python -m pip install --upgrade pip
         pip install -r backend/requirements.txt
-        pip install pytest pytest-asyncio pytest-cov
+        pip install pytest pytest-asyncio pytest-cov 'coverage>=7.6'
 
     - name: Verify import
       working-directory: backend
@@ -39,7 +59,18 @@ jobs:
       working-directory: backend
       timeout-minutes: 20
       run: |
-        python -m pytest
+        python -m pytest --cov --cov-config=.coveragerc --cov-report=
+
+    - name: Report first-party statement coverage
+      run: |
+        python scripts/coverage_report.py --output "${RUNNER_TEMP}/ads-coverage.json" >> "$GITHUB_STEP_SUMMARY"
+
+    - name: Upload coverage detail
+      uses: actions/upload-artifact@v4
+      with:
+        name: backend-coverage
+        path: ${{ runner.temp }}/ads-coverage.json
+        if-no-files-found: error
 
   # 代码质量检查
   lint:
@@ -71,6 +102,8 @@ jobs:
 
     steps:
     - uses: actions/checkout@v5
+      with:
+        fetch-depth: 0
 
     - name: Set up Python
       uses: actions/setup-python@v6
@@ -90,3 +123,11 @@ jobs:
           echo "::error::backend/layers_baseline.json 缺失，P0 基线不可丢"; exit 1;
         }
         python scripts/check_layers.py
+
+    - name: Refactor metrics
+      env:
+        PREVIOUS_REV: ${{ github.event.pull_request.base.sha || github.event.before }}
+      run: |
+        python -m unittest discover -s scripts/tests
+        python scripts/check_api_routes.py
+        python scripts/code_metrics.py --check --previous-rev "$PREVIOUS_REV"

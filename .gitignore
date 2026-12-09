@@ -53,6 +53,7 @@ Thumbs.db
 
 # Node
 node_modules/
+/scripts/frontend/test-results/
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*

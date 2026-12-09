@@ -2,10 +2,10 @@ name: 文档 HTML 同步检查
 on:
   push:
     branches: [main, develop]
-    paths: ['docs/**', 'dev-notes/**', 'scripts/docs-html/**', '.github/workflows/docs-html.yml']
+    paths: ['ROADMAP.md', 'ROADMAP.html', 'docs/**', 'dev-notes/**', 'scripts/docs-html/**', '.github/workflows/docs-html.yml']
   pull_request:
     branches: [main, develop]
-    paths: ['docs/**', 'dev-notes/**', 'scripts/docs-html/**', '.github/workflows/docs-html.yml']
+    paths: ['ROADMAP.md', 'ROADMAP.html', 'docs/**', 'dev-notes/**', 'scripts/docs-html/**', '.github/workflows/docs-html.yml']
 
 permissions:
   contents: read
