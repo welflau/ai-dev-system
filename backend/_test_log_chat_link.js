@@ -62,8 +62,9 @@ check('链接服务导入同一份 Feed action 集合',
 const view = timeline.slice(timeline.indexOf('async def view('));
 const merge = view.indexOf('items = merge(logs, comments)');
 const anchors = view.indexOf('await timeline_links.chat_anchors(store, ticket_id, items)');
+const viewReturn = Math.max(view.indexOf('return {'), view.indexOf('return result'));
 check('工单时间轴调用视图并在返回前标注锚点',
-    py.includes('await ticket_timeline.view(get_store(), ticket_id)') && anchors >= 0 && view.indexOf('return {') > anchors);
+    py.includes('await ticket_timeline.view(get_store(), ticket_id)') && anchors >= 0 && viewReturn > anchors);
 check('锚点标注在时间轴排序之后',
     timeline.includes('items.sort(key=timeline_links.sort_time)') && merge >= 0 && anchors > merge);
 check('对话配对非空且时间足够接近才标注回复',

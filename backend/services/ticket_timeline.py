@@ -71,7 +71,7 @@ def _classify_tier(item: dict) -> str:
     return "secondary"
 
 
-def stages(row, ticket_id, items) -> tuple:
+def stages(row, ticket_id, items, *, sop=None) -> tuple:
     """给时间轴条目标注所属 SOP 阶段 / UI 大组（前端按此做树形分组）。
 
     返回 (items, groups)：groups 是 UI 大组的声明序，前端拿它定树干顺序。
@@ -90,14 +90,13 @@ def stages(row, ticket_id, items) -> tuple:
     拿不到 traits / compose 失败 → 原样返回不标注，前端退回平铺（现状），不报错。
     """
     try:
-        traits = json.loads((row or {}).get("traits") or "[]")
-        if not isinstance(traits, list) or not traits:
-            return items, []
-
         from sop.loader import build_stage_index, compose_sop
-        idx = build_stage_index(
-            compose_sop(traits=traits, ticket_type=(row or {}).get("type"))
-        )
+        if sop is None:
+            traits = json.loads((row or {}).get("traits") or "[]")
+            if not isinstance(traits, list) or not traits:
+                return items, []
+            sop = compose_sop(traits=traits, ticket_type=(row or {}).get("type"))
+        idx = build_stage_index(sop)
     except Exception as e:
         logger.warning("时间轴阶段标注失败（%s），退回平铺: %s", ticket_id, e)
         return items, []
@@ -344,14 +343,22 @@ def merge(logs, comments):
 
 
 
-async def view(store, ticket_id):
+async def view(store, ticket_id, *, include_sop=False):
     logs, comments = await rows.logs_and_comments(store, ticket_id)
     items = merge(logs, comments)
     ticket = await rows.context(store, ticket_id)
-    items, groups = stages(ticket, ticket_id, items)
+    sop = None
+    if include_sop:
+        from services.canvas_sop import effective_sop, project_sop
+        sop = effective_sop(ticket)
+    items, groups = stages(ticket, ticket_id, items, sop=sop)
+    result = {"timeline": items, "total": len(items), "stage_groups": groups}
+    if include_sop:
+        result["sop"] = project_sop(sop, ticket, items)
     _promote_in_flight_steps(items, ticket_status=(ticket or {}).get("status") or "")
     await timeline_links.chat_anchors(store, ticket_id, items)
     await timeline_links.command_refs(store, ticket_id, items)
     await annotate_media_previews(store, ticket_id, items)
     await gate_files(store, ticket, ticket_id, items)
-    return {"timeline": items, "total": len(items), "stage_groups": groups}
+    result["total"] = len(items)
+    return result

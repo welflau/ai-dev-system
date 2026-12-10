@@ -39,7 +39,7 @@ test('工单、阶段和产物卡按来源预览：真实视频封面、文本�
     await expect.poll(()=>page.locator('dialog video').evaluate(v=>v.readyState)).toBeGreaterThan(1);
     await page.getByRole('button',{name:'关闭',exact:true}).last().click();
     await project.getByRole('combobox',{name:'选择产物预览'}).selectOption({label:'分镜脚本'});await expect(project.locator('.pc-preview-face')).toContainText('弗罗多走出家门');
-    await card('req:R').getByText('展开需求').click();await card('ticket:T').getByText('查看执行与产物').click();
+    await card('req:R').getByText('进入需求').click();await card('ticket:T').getByText('进入工作流').click();
     for(const k of ['stage:trial','event:e','file:shots/clip.webm','job:J'])await expect(card(k).locator('.pc-preview-face')).toBeAttached();
     await card('stage:trial').getByRole('button',{name:'下一份产物'}).click();
     await expect(card('stage:trial').locator('img')).toHaveAttribute('src',/^data:image\/jpeg/);
@@ -79,9 +79,9 @@ test('执行轮廓跟随真实状态，在原视角停止；任务独立完成�
     await page.emulateMedia({reducedMotion:'no-preference'});expect(await motions()).toEqual(['pc-trace']);
     await page.emulateMedia({reducedMotion:'reduce'});expect(await motions()).toEqual([]);
     await expect(card('req:R1').locator('.pc-activity')).toBeVisible();
-    await card('req:R1').getByText('展开需求').click();
+    await card('req:R1').getByText('进入需求').click();
     await expect(card('ticket:T1')).toHaveClass(/pc-working/);
-    await page.clock.install();await card('ticket:T1').getByText('查看执行与产物').click();
+    await page.clock.install();await card('ticket:T1').getByText('进入工作流').click();
     await expect(card('stage:director_clip_trial')).toHaveClass(/pc-working/);
     await expect(card('stage:script')).not.toHaveClass(/pc-working/);
     await expect(card('job:J1')).toHaveClass(/pc-working/);
@@ -163,7 +163,7 @@ test('从标题或空白处平移不选中文字，松开后仍可操作节点',
     const before=await world.boundingBox();
     await page.keyboard.press('ArrowRight');
     expect((await world.boundingBox()).x).toBeLessThan(before.x);
-    await node.getByRole('button',{name:'展开需求'}).click();
+    await node.getByRole('button',{name:'进入需求'}).click();
     await expect(page.getByRole('navigation',{name:'画布路径'}).locator('[aria-current]')).toHaveText(title);
 });
 
@@ -200,7 +200,7 @@ test('新需求事件更新总览；子画布保持范围并可定位并列的�
     await created('R2','第二个需求');
     await expect(req('R2')).toContainText('第二个需求');
     expect(await camera()).toBe(original);
-    await req('R1').getByText('展开需求').click();
+    await req('R1').getByText('进入需求').click();
     await created('R3','聊天中创建的需求');
     const path=canvas.getByRole('navigation',{name:'画布路径'});
     await expect(path.locator('[aria-current]')).toHaveText('已有需求');
@@ -241,8 +241,8 @@ test('从第一次 Verify 定位到工单看到失败记录，反查仍回到同
     await page.locator('.project-open').first().click();
     await page.locator('[data-tab="canvas"]').click();
     const canvas=page.locator('#tab-canvas');
-    await canvas.getByText('展开需求').click();
-    await canvas.getByText('查看执行与产物').click();
+    await canvas.getByText('进入需求').click();
+    await canvas.getByText('进入工作流').click();
     await expect(canvas.getByText('收起记录')).toBeVisible();
     const first=canvas.locator('[data-key="event:verify-0"]');
     await first.getByText('定位到工单').click();
@@ -251,4 +251,74 @@ test('从第一次 Verify 定位到工单看到失败记录，反查仍回到同
     await expect(evidence).toContainText('first failed');
     await evidence.getByText('定位到画布').click();
     await expect(first).toHaveClass(/pc-selected/);
+
+    const path=canvas.getByRole('navigation',{name:'画布路径'});
+    const world=canvas.locator('.pc-world');
+    const transform=()=>world.evaluate(el=>el.style.transform);
+    const initial=await transform();
+    await canvas.getByRole('button',{name:'放大',exact:true}).click();
+    await canvas.locator('.pc-field').press('ArrowRight');
+    const saved=await transform();
+    expect(saved).not.toEqual(initial);
+    const breadcrumb=container=>container.getByRole('navigation',{name:'工单来源'});
+    const locate=()=>first.getByRole('button',{name:'定位到工单'}).click();
+    const checkReturn=async()=>{
+        await expect(path.locator('[aria-current]')).toHaveText('检查工单抽屉 · 工作流');
+        await expect(first).toHaveClass(/pc-selected/);
+        await expect(canvas.getByText('收起记录')).toBeVisible();
+        await expect.poll(transform).toBe(saved);
+    };
+
+    await locate();
+    await breadcrumb(page.locator('#drawerBody')).getByRole('button',{name:'返回画布'}).click();
+    await checkReturn();
+
+    await locate();
+    await expect(breadcrumb(page.locator('#drawerBody'))).toBeVisible();
+    await page.getByRole('button',{name:'隐藏右侧面板'}).click();
+    await breadcrumb(page.locator('#tab-board')).getByRole('button',{name:'返回画布'}).click();
+    await checkReturn();
+});
+
+test('从回收站工单返回画布保留历史范围和视角',async({page})=>{
+    const pid='smoke-p', req='R';
+    const ticket={id:'TK-000002',title:'历史工单',status:'trashed',previous_status:'done',requirement_id:req,artifact_count:0};
+    await page.route('**/canvas?**',r=>{
+        const params=new URL(r.request().url()).searchParams;
+        return r.fulfill({json:params.has('ticket_id')?
+            {ticket,events:[],artifacts:[],files:[],jobs:[],previews:[]}:
+            {project:{id:pid,name:'离线示例项目'},requirements:[{id:req,title:'历史需求'}],
+                tickets:params.get('include_history')==='true'?[ticket]:[]}});
+    });
+    await page.route('**/ticket-trash',r=>r.fulfill({json:{tickets:[ticket]}}));
+    await page.addInitScript(()=>localStorage.setItem('ads.chat.fullscreen','0'));
+    await page.goto('/app',{waitUntil:'domcontentloaded'});
+    await page.locator('.project-open').first().click();
+    await page.locator('[data-tab="canvas"]').click();
+    const canvas=page.locator('#tab-canvas');
+    const tools=canvas.getByRole('button',{name:'画布工具'});
+    const history=canvas.getByRole('checkbox',{name:'包含回收站'});
+    await tools.click();
+    await history.click();
+    await expect(canvas.getByText('1 张工单 · 0 条产物登记')).toBeVisible();
+    await canvas.getByText('进入需求').click();
+    const card=canvas.locator(`[data-key="ticket:${ticket.id}"]`);
+    await card.getByRole('button',{name:'展开工作流'}).click();
+    const transform=()=>canvas.locator('.pc-world').evaluate(el=>el.style.transform);
+    const initial=await transform();
+    await canvas.getByRole('button',{name:'放大',exact:true}).click();
+    await canvas.locator('.pc-field').press('ArrowRight');
+    const saved=await transform();
+    expect(saved).not.toEqual(initial);
+
+    await card.getByRole('button',{name:'定位到工单'}).click();
+    const trash=page.getByRole('dialog',{name:'工单回收站'});
+    await expect(trash.locator('.canvas-trash-entry.canvas-located')).toContainText(ticket.title);
+    await trash.getByRole('navigation',{name:'工单来源'}).getByRole('button',{name:'返回画布'}).click();
+    await expect(trash).toBeHidden();
+    await expect(canvas.getByRole('navigation',{name:'画布路径'}).locator('[aria-current]')).toHaveText('历史需求');
+    await expect(card.getByRole('button',{name:'收起工作流'})).toBeVisible();
+    await expect.poll(transform).toBe(saved);
+    await tools.click();
+    await expect(history).toBeChecked();
 });

@@ -27,6 +27,37 @@ async def store(monkeypatch):
 
 
 @pytest.mark.asyncio
+@pytest.mark.real_plugin_skills
+@pytest.mark.real_builtin_skills
+async def test_canvas_shows_effective_director_sop_before_any_execution(store):
+    await store.execute("UPDATE projects SET traits=? WHERE id=?", ('["category:video","pipeline:video"]', "q"))
+    for tid, kind in (("video", "feature"), ("redo", "polish")):
+        await store.insert("tickets", dict(id=tid, project_id="q", requirement_id="q", title=tid,
+                                          status="pending", type=kind, created_at="now", updated_at="now"))
+
+    video = await projects.get_project_canvas("q", ticket_id="video")
+    assert video["events"] == []
+    stages = [s for s in video["sop"]["stages"] if s["id"].startswith("director_")]
+    assert [s["id"] for s in stages] == [
+        "director_brief", "director_script", "director_visual", "director_prompts",
+        "director_clip_trial", "director_batch_gen", "director_deliver",
+    ]
+    assert {s["status"] for s in stages} == {"pending"}
+    assert {s["id"] for s in stages if s["human_gate"]} == {
+        "director_brief", "director_script", "director_visual", "director_clip_trial",
+    }
+    assert {"from": "director_brief", "to": "director_script", "kind": "artifact",
+            "artifact": "video_brief", "required": True} in video["sop"]["edges"]
+
+    await store.execute("UPDATE tickets SET status=? WHERE id=?", ("director_brief_ready", "video"))
+    review = await projects.get_project_canvas("q", ticket_id="video")
+    assert [s["id"] for s in review["sop"]["stages"] if s["status"] == "review"] == ["director_brief"]
+
+    redo = await projects.get_project_canvas("q", ticket_id="redo")
+    assert [s["id"] for s in redo["sop"]["stages"] if s["id"].startswith("director_")] == ["director_polish"]
+
+
+@pytest.mark.asyncio
 async def test_read_scope_and_content_do_not_cross_project_or_restore_history(store):
     assert (await projects.get_project_canvas("p"))["tickets"] == []
     view = await projects.get_project_canvas("p", include_history=True)

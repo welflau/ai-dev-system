@@ -3,6 +3,7 @@ import {
     showToast, toDisplayStatus, toggleArtifactGroup, tryFormatJson,
 } from './agents.js';
 import { api } from './api.js';
+import { canvasReturnBreadcrumb, isCanvasTicketVisit } from './project-canvas.js';
 import { getStatusColor } from './commands.js';
 import { createRenderActions } from './dom/list-controls.js';
 import { escHtml, escapeHtml } from './dom/text.js';
@@ -340,11 +341,13 @@ async function openTicketDrawer(ticketId, {canvasOrigin = null} = {}) {
     // 联动聊天面板 — 设置当前工单上下文
     chatState.chatCurrentTicketId = ticketId;
     const openForProject = projectState.currentProjectId;
+    const isCurrent = () => openForProject === projectState.currentProjectId && openSequence === drawerOpenSequence
+        && (!canvasOrigin || isCanvasTicketVisit(canvasOrigin));
 
     try {
         const data = await api(`/projects/${projectState.currentProjectId}/tickets/${ticketId}${canvasOrigin ? '?readonly=true' : ''}`);
         // 请求在路上时用户已切项目：禁止把旧项目工单画进新项目右栏
-        if (projectState.currentProjectId !== openForProject || openSequence !== drawerOpenSequence) return;
+        if (!isCurrent()) return;
         const drawerTitle = document.getElementById('drawerTitle');
         const drawerBody = document.getElementById('drawerBody');
         _bindTicketDrawerScrollPersist();
@@ -368,7 +371,7 @@ async function openTicketDrawer(ticketId, {canvasOrigin = null} = {}) {
             const _osStatus = await api(`/projects/${projectState.currentProjectId}/openspec/status`);
             _hasOS = !!(_osStatus.initialized);
         } catch { _hasOS = null; }
-        if (openForProject !== projectState.currentProjectId || openSequence !== drawerOpenSequence) return;
+        if (!isCurrent()) return;
         const _capBanner = _hasOS === null ? '<div class="spec-note">暂时无法读取项目的 OpenSpec 配置</div>' : _buildCapabilityBanner(controls, _hasSP, _hasOS);
         const _aigcStamp = _buildAigcStamp(controls, data);
         const _layerBar  = _buildThreeLayerBar(controls, _hasSP, _hasOS, data);
@@ -752,6 +755,9 @@ async function openTicketDrawer(ticketId, {canvasOrigin = null} = {}) {
         </div>`;
 
         controls.mount(drawerBody, html);
+        if (canvasOrigin?.camera) {
+            drawerBody.querySelector('#drawerStickyNav').prepend(canvasReturnBreadcrumb(canvasOrigin, data.title, () => closeDrawer({persistRight:false})));
+        }
         _bindTicketDrawerScrollPersist();
 
         // OpenSpec 内容异步加载
@@ -786,7 +792,7 @@ async function openTicketDrawer(ticketId, {canvasOrigin = null} = {}) {
         _startTicketActionProgress(ticketId);
         // 打开工单从顶部看基本信息；最大化/切 Tab 才恢复滚动，避免一进来就掉进时间轴
         _loadUnifiedTimeline(ticketId).finally(() => {
-            if (openSequence !== drawerOpenSequence || projectState.currentProjectId !== openForProject) return;
+            if (!isCurrent()) return;
             ticketState.ticketDrawerScrollRestoring = false;
             const el = _ticketDrawerScrollEl();
             if (el) el.scrollTop = 0;
@@ -798,6 +804,7 @@ async function openTicketDrawer(ticketId, {canvasOrigin = null} = {}) {
             }
         });
     } catch (e) {
+        if (!isCurrent()) return;
         ticketState.ticketDrawerScrollRestoring = false;
         // 打开失败时清掉可能已加上的 Dock 占位，避免主区留白
         _clearDockedDrawerReserve();

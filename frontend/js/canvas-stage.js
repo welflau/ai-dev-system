@@ -18,7 +18,13 @@ export function createStage(host,graph,handlers){
   for(const n of l.nodes){
    const c=uiNode('article','pc-node'+(n.warn?' pc-warning':''));c.dataset.key=n.key;c.tabIndex=-1;
    const tag=uiNode('small','pc-kind',n.kind),h=uiNode('h4','',n.title),note=uiNode('p','',n.note),actions=uiNode('div','pc-actions');
-   c.append(tag,h,note,actions);nodes.set(n.key,c);
+   c.append(tag,h,note);
+   if(n.contract?.length){
+    const contract=uiNode('div','pc-stage-contract');
+    for(const line of n.contract)contract.append(uiNode('p','',line));
+    c.append(contract);
+   }
+   c.append(actions);nodes.set(n.key,c);
    if(n.warn)tag.append(uiNode('span','pc-alert-label',n.warn));
    if(n.activity){
     c.classList.add('pc-working');tag.append(uiNode('span','pc-activity',n.activity));
@@ -31,9 +37,19 @@ export function createStage(host,graph,handlers){
    if(n.projectRequirements)actions.append(stageButton('查看项目需求',handlers.projectRequirements));
    if(n.requirement)actions.append(stageButton('打开需求详情',()=>handlers.requirement(n.requirement)));
    if(n.fitGroup)actions.append(stageButton('查看全部工单',fit));
-   if(n.scope)actions.append(stageButton(n.kind==='需求'?'展开需求':'查看执行与产物',()=>handlers.scope(n.scope)));
+   if(n.scope){
+    const open=handlers.branchOpen(n),name=n.kind==='需求'?'需求':'工作流';
+    const toggle=stageButton((open?'收起':'展开')+name,()=>handlers.toggleBranch(n,toggle));
+    toggle.title=open?'在当前画布收起下级':'在当前画布展开下级';
+    toggle.setAttribute('aria-expanded',String(open));
+    actions.append(toggle,stageButton('进入'+name,()=>handlers.enter(n),'pc-button pc-enter'));
+   }
    if(n.attachment)actions.append(stageButton('查看附件',()=>handlers.inspect(n)));
-   if(n.expand){const open=handlers.expanded.has(n.key),toggle=stageButton(open?'收起记录':'展开记录',()=>handlers.toggle(n.key));toggle.setAttribute('aria-expanded',String(open));actions.append(toggle)}
+   if(n.expand){
+    const open=handlers.recordsOpen(n),toggle=stageButton(open?'收起记录':'展开记录',()=>handlers.toggleRecords(n));
+    toggle.setAttribute('aria-expanded',String(open));
+    actions.append(toggle,stageButton('进入阶段',()=>handlers.enter(n),'pc-button pc-enter'));
+   }
    if(n.flowKey||n.sopStage)actions.append(stageButton('查看现行流程',()=>handlers.flow(n)));
    if(n.asset||n.path||n.preview||n.event||n.job||n.version)actions.append(stageButton(n.preview?'打开预览':n.event||n.job?'查看记录':n.version?'查看快照':'查看产物',()=>handlers.inspect(n)));
    if(n.tid)actions.append(stageButton('定位到工单',()=>handlers.ticket(n),'pc-button pc-locate'));
@@ -48,21 +64,28 @@ export function createStage(host,graph,handlers){
   }
   world.append(col);
  }
+ const sopTypes={next:'阶段顺序',artifact:'产物依赖',rework:'返工分支'};
+ const visibleTypes=new Set();
  for(const e of graph.edges){
   if(!nodes.has(e.from)||!nodes.has(e.to))continue;
   const path=document.createElementNS(ns,'path'),title=document.createElementNS(ns,'title');
-  title.textContent=e.label;path.append(title);path.setAttribute('class',e.label==='前置'?'pc-dep':'pc-edge');
+  const type=Object.hasOwn(sopTypes,e.kind)?e.kind:null;
+  if(type)visibleTypes.add(type);
+  title.textContent=e.label;path.append(title);path.setAttribute('class',type?'pc-edge pc-sop-'+type:e.label==='前置'?'pc-dep':'pc-edge');
   path.setAttribute('marker-end','url(#pc-arrow)');wires.append(path);links.set(path,e);
  }
- const defs=document.createElementNS(ns,'defs');defs.innerHTML='<marker id="pc-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="5" markerHeight="5" orient="auto"><path d="M0 0L8 4 0 8Z" fill="currentColor"/></marker>';wires.prepend(defs);
+ const defs=document.createElementNS(ns,'defs');defs.innerHTML='<marker id="pc-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="5" markerHeight="5" orient="auto"><path d="M0 0L8 4 0 8Z" fill="context-stroke"/></marker>';wires.prepend(defs);
  let x=18,y=18,z=1;const fingers=new Map(),pending=new Set();
  function paint(){world.style.transform='translate('+x+'px,'+y+'px) scale('+z+')';out.value=Math.round(z*100)+'%'}
  function edges(){
   const w=world.getBoundingClientRect(),rects=new Map();
   for(const [k,c] of nodes){const r=c.getBoundingClientRect();rects.set(k,{l:(r.left-w.left)/z,r:(r.right-w.left)/z,c:(r.top+r.height/2-w.top)/z})}
   for(const [path,e] of links){const a=rects.get(e.from),b=rects.get(e.to);let m=(a.r+b.l)/2;
-   path.setAttribute('d',a.l===b.l?'M'+a.l+' '+a.c+' C'+(a.l-24)+' '+a.c+', '+(b.l-24)+' '+b.c+', '+b.l+' '+b.c:
-    'M'+a.r+' '+a.c+' C'+m+' '+a.c+', '+m+' '+b.c+', '+b.l+' '+b.c)}
+   if(a.l===b.l){
+    const right=e.kind==='artifact'||e.kind==='rework',start=right?a.r:a.l,end=right?b.r:b.l;
+    const bend=start+(e.kind==='rework'?45:right?24:-24);
+    path.setAttribute('d',`M${start} ${a.c} C${bend} ${a.c}, ${bend} ${b.c}, ${end} ${b.c}`);
+   }else path.setAttribute('d','M'+a.r+' '+a.c+' C'+m+' '+a.c+', '+m+' '+b.c+', '+b.l+' '+b.c)}
  }
  function zoom(next,cx,cy){const v=Math.max(.18,Math.min(2.5,next));x=cx-(cx-x)*v/z;y=cy-(cy-y)*v/z;z=v;paint()}
  function fit(){z=Math.max(.18,Math.min(1.16,(field.clientWidth-32)/Math.max(1,world.offsetWidth),(field.clientHeight-60)/Math.max(1,world.offsetHeight)));x=(field.clientWidth-world.offsetWidth*z)/2;y=Math.max(12,(field.clientHeight-30-world.offsetHeight*z)/2);paint()}
@@ -75,6 +98,13 @@ export function createStage(host,graph,handlers){
  const controls=uiNode('div','pc-camera'),out=uiNode('output','');controls.append(stageButton('−',()=>zoom(z/1.2,field.clientWidth/2,field.clientHeight/2)),out,
   stageButton('＋',()=>zoom(z*1.2,field.clientWidth/2,field.clientHeight/2)),stageButton('适配',fit));
  controls.firstChild.setAttribute('aria-label','缩小');controls.children[2].setAttribute('aria-label','放大');field.append(controls);
+ if(visibleTypes.size){
+  const legend=uiNode('div','pc-sop-legend');legend.setAttribute('aria-label','工作流连线图例');
+  for(const [type,label] of Object.entries(sopTypes)){
+   if(visibleTypes.has(type))legend.append(uiNode('span','pc-sop-'+type,label));
+  }
+  field.append(legend);
+ }
  field.addEventListener('wheel',e=>{e.preventDefault();const b=field.getBoundingClientRect();zoom(z*Math.exp(-Math.sign(e.deltaY)*.12),e.clientX-b.left,e.clientY-b.top)},{passive:false});
  field.addEventListener('pointerdown',e=>{
   if(e.button!==0)return;

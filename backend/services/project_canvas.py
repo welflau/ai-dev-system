@@ -100,7 +100,7 @@ async def detail(store, pid, tid, history):
     if not t:
         return None
     t["provider_pause"] = await lightai_pause.current(store,pid,t)
-    timeline, artifacts, jobs = await asyncio.gather(ticket_timeline.view(store, tid), repo.outputs(store, pid, tid),
+    timeline, artifacts, jobs = await asyncio.gather(ticket_timeline.view(store, tid, include_sop=True), repo.outputs(store, pid, tid),
                                                     repo.jobs(store, pid, tid))
     events, files, previews = _timeline_records(timeline["timeline"], pid, tid, _output_aliases(artifacts))
     # 任务的落盘路径可能是绝对路径，只公开已绑定项目内的相对结果，不回传外部目录或供应商 URL。
@@ -119,4 +119,5 @@ async def detail(store, pid, tid, history):
                     j["result_path"] = path
             except (OSError, ValueError, RuntimeError):
                 pass
-    return {"ticket": t, "events": events, "artifacts": artifacts, "files": files, "previews": previews, "jobs": jobs}
+    return {"ticket": t, "sop": timeline.get("sop"), "events": events, "artifacts": artifacts,
+            "files": files, "previews": previews, "jobs": jobs}

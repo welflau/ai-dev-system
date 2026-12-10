@@ -3,6 +3,7 @@ import { api } from './api.js';
 import { uiNode } from './dom/list-controls.js';
 import { projectState } from './state.js';
 import { switchTab } from './navigation.js';
+import { canvasReturnBreadcrumb } from './project-canvas.js';
 
 let onChange;
 
@@ -13,7 +14,7 @@ const button = (text, run, primary = false) => {
     return el;
 };
 
-async function openSelection(pid, ticket, restore, canvasOrigin = null) {
+async function openSelection(pid, ticket, restore, canvasOrigin = null, originTitle = '') {
     if (!pid || projectState.currentProjectId !== pid) return;
     document.getElementById('ticketTrashDialog')?.close();
     const dialog = uiNode('dialog', 'ticket-trash-dialog');
@@ -96,6 +97,7 @@ async function openSelection(pid, ticket, restore, canvasOrigin = null) {
     send.textContent = restore ? '恢复' : '移入回收站';
     send.disabled = true;
     footer.append(addRelated, cancel, send);
+    if (canvasOrigin?.camera) dialog.append(canvasReturnBreadcrumb(canvasOrigin, originTitle, () => dialog.close()));
     dialog.append(title, hint, list, msg, footer);
     dialog.addEventListener('close', () => dialog.remove(), {once: true});
     document.body.append(dialog);
@@ -189,4 +191,4 @@ export function initTicketTrash(refresh) {
     }
 }
 
-export function locateHistoricalTicket(pid, origin) {return openSelection(pid, null, true, origin)}
+export function locateHistoricalTicket(pid, origin, title) {return openSelection(pid, null, true, origin, title)}

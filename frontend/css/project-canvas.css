@@ -36,6 +36,7 @@
 .pc-signal-item:is(:hover,:focus-visible){background:var(--bg);color:var(--accent)}
 .pc-warning .pc-kind{display:flex;align-items:center;justify-content:space-between;gap:4px}
 .pc-nav ol{min-width:0}
+.pc-ticket-origin{margin-bottom:6px}
 .pc-nav .pc-new-req{flex:none;margin-left:auto;padding:1px 6px;color:var(--accent)}
 .pc-nav ol{display:flex;align-items:center;gap:6px;height:26px;margin:0;padding:0;list-style:none}
 .pc-nav li{display:flex;align-items:center;gap:6px;min-width:0}
@@ -48,6 +49,10 @@
 .pc-crumb{background:transparent;border:0;padding:2px}
 .pc-crumb:focus-visible{outline:1px solid var(--accent)}
 .pc-button:hover,.pc-crumb:hover,.pc-button[aria-pressed=true]{color:var(--accent);border-color:var(--accent)}
+.pc-back{flex:none;white-space:nowrap}
+.pc-actions .pc-enter{color:var(--accent)}
+.pc-actions .pc-button[aria-expanded=true]{color:var(--accent);background:color-mix(in srgb,var(--accent) 10%,var(--bg-elevated))}
+.pc-actions .pc-button:disabled{opacity:.65;cursor:wait}
 .pc-locate,.canvas-locate-btn{color:var(--accent)}
 .pc-results{display:flex;flex-wrap:wrap;gap:4px;max-height:100px;overflow:auto}
 .pc-results:empty{display:none}
@@ -65,3 +70,12 @@
 .pc-preview-caption span{flex:1;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}.pc-preview-caption small{white-space:nowrap;font-variant-numeric:tabular-nums}
 .pc-preview-caption button{font:16px/20px system-ui;color:var(--text);padding:0 4px;border:0;background:transparent;cursor:pointer}
 .pc-preview-caption select{min-width:0;flex:1;background:var(--bg);color:var(--text-secondary);border:0;font:inherit}
+.pc-sop-next{--pc-wire-color:var(--accent);--pc-wire-style:solid}
+.pc-sop-artifact{--pc-wire-color:#2c9f89;--pc-wire-style:dashed;stroke-dasharray:6 4}
+.pc-sop-rework{--pc-wire-color:#d68a43;--pc-wire-style:dotted;stroke-dasharray:2 4}
+.pc-edge:is(.pc-sop-next,.pc-sop-artifact,.pc-sop-rework){stroke:var(--pc-wire-color);stroke-width:2;pointer-events:stroke}
+.pc-stage-contract{margin:0 0 8px;font-size:11px;color:var(--text-secondary);overflow-wrap:anywhere}
+.pc-node .pc-stage-contract p{margin:3px 0}
+.pc-sop-legend{position:absolute;top:10px;right:10px;display:flex;gap:8px 12px;flex-wrap:wrap;max-width:calc(100% - 20px);padding:6px 8px;border:1px solid var(--border);border-radius:6px;background:var(--bg-elevated);color:var(--text-secondary);font-size:11px;pointer-events:none}
+.pc-sop-legend span{display:inline-flex;align-items:center;gap:5px}
+.pc-sop-legend span::before{content:'';width:16px;border-top:2px var(--pc-wire-style) var(--pc-wire-color)}
