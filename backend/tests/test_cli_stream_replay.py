@@ -1,5 +1,6 @@
 """在真正的 CLI 流入口回放离线输出，不运行供应商程序或连接业务数据库。"""
 import asyncio
+import base64
 import json
 from pathlib import Path
 import tempfile
@@ -111,6 +112,44 @@ async def test_agy_project_stream_uses_scoped_tools_and_reports_denial(replay):
 
 async def collect(client, **options):
     return [e async for e in client._call_cli_stream(MESSAGES, 0.4, 100, **options)]
+
+
+async def test_codebuddy_chat_passes_current_images_to_read_and_cleans_them_up(replay):
+    client, proc, _ = replay(ndjson({"type": "result", "result": "read attachments"}))
+    lc.set_llm_context(project_id="studio", agent_type="ChatAssistant", action="chat_stream")
+
+    def image(raw, mime):
+        return {"type": "image", "source": {
+            "type": "base64", "media_type": mime, "data": base64.b64encode(raw).decode(),
+        }}
+
+    first, second = b"image fixture no. 1", b"image fixture no. 2"
+    messages = [
+        {"role": "system", "content": "project instructions"},
+        {"role": "user", "content": [image(b"previous image", "image/png")]},
+        {"role": "user", "content": [image(first, "image/png"), image(second, "image/jpeg")]},
+    ]
+    attached_dirs = []
+
+    def inspect_stdin(data):
+        folder = Path(proc.args[proc.args.index("--add-dir") + 1])
+        attached_dirs.append(folder)
+        assert folder != Path(proc.cwd)
+        assert {p.name: p.read_bytes() for p in folder.iterdir()} == {
+            "attachment-1.png": first, "attachment-2.jpg": second,
+        }
+        prompt = data.decode()
+        assert "<ads_context>\nproject instructions\n</ads_context>" in prompt
+        assert "Read" in prompt
+        for path in folder.iterdir():
+            assert str(path) in prompt
+        assert base64.b64encode(first).decode() not in prompt
+
+    proc.stdin.write.side_effect = inspect_stdin
+    events = [e async for e in client._call_cli_stream(messages, 0.4, 100, resume_session_id="old")]
+    assert "--resume" in proc.args
+    assert [e["delta"] for e in events if e["type"] == "text_delta"] == ["read attachments"]
+    assert len(attached_dirs) == 1 and not attached_dirs[0].exists()
 
 
 @pytest.mark.parametrize("open_stdout", [True, False])

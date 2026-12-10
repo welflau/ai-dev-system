@@ -1,4 +1,6 @@
 """Prepare one provider command without logging user input or credentials."""
+import base64
+import binascii
 from contextlib import ExitStack
 from dataclasses import dataclass, field
 import logging
@@ -12,6 +14,7 @@ from repositories import projects
 
 logger = logging.getLogger("llm")
 _RESUMABLE = {"claude", "claude-internal", "codebuddy", "tclaude", "cursor", "agy"}
+_IMAGE_SUFFIXES = {"image/png": ".png", "image/jpeg": ".jpg", "image/gif": ".gif", "image/webp": ".webp"}
 
 
 async def _working_directory(context):
@@ -35,6 +38,52 @@ def _remove_temporary(path):
         Path(path).unlink(missing_ok=True)
     except OSError as exc:
         logger.warning("未能清理 CLI 临时文件: %s", exc)
+
+
+def _codebuddy_chat_images(messages, files: ExitStack) -> tuple[list, str]:
+    """Give CodeBuddy's Read tool the latest user's images without putting base64 in its prompt."""
+    content = next((m.get("content") for m in reversed(messages) if m.get("role") == "user"), None)
+    if not isinstance(content, list):
+        return [], ""
+
+    folder = None
+    paths = []
+    unreadable = 0
+    for block in content:
+        if not isinstance(block, dict) or block.get("type") != "image":
+            continue
+        source = block.get("source")
+        if not isinstance(source, dict) or source.get("type") != "base64":
+            unreadable += 1
+            continue
+        media_type = source.get("media_type")
+        suffix = _IMAGE_SUFFIXES.get(media_type) if isinstance(media_type, str) else None
+        data = source.get("data")
+        if not suffix or not isinstance(data, str):
+            unreadable += 1
+            continue
+        try:
+            raw = base64.b64decode(data, validate=True)
+            if not raw:
+                unreadable += 1
+                continue
+            if folder is None:
+                folder = Path(files.enter_context(tempfile.TemporaryDirectory(prefix="ads-chat-images-")))
+            path = folder / f"attachment-{len(paths) + 1}{suffix}"
+            path.write_bytes(raw)
+            paths.append(path)
+        except (binascii.Error, ValueError, OSError):
+            unreadable += 1
+
+    notes = []
+    if paths:
+        notes.append("本条用户消息附带图片。请先用 Read 按下列顺序逐张读取，每次读取一张并等待结果，再根据图像内容回答：")
+        notes.extend(f"- {path}" for path in paths)
+        notes.append("如果工具未能读取图片，请明确说明，勿猜测图片内容。回复不需要列出这些临时路径。")
+    if unreadable:
+        notes.append(f"另有 {unreadable} 张本轮图片未能准备，请告知用户重新发送。"
+                     if paths else f"本轮 {unreadable} 张图片未能准备，请告知用户重新发送。")
+    return (["--add-dir", str(folder)] if paths else []), "\n".join(notes)
 
 
 @dataclass(repr=False)
@@ -82,6 +131,12 @@ async def prepare_cli(client, messages, context, resume_session_id=""):
         settings_args, settings_file = client._build_settings_args(kind, cwd)
         files.callback(_remove_temporary, settings_file)
         args += settings_args or []
+        if kind == "codebuddy" and (context.agent_type == "ChatAssistant" or "chat" in (context.action or "").lower()):
+            image_args, image_note = _codebuddy_chat_images(messages, files)
+            args += image_args
+            if image_note:
+                prompt = "\n\n".join(filter(None, (prompt, image_note)))
+                stdin_data = prompt.encode("utf-8")
         if adapter.get("prompt_as_arg"):
             arg, prompt_file = client._prepare_prompt_arg(args, prompt)
             files.callback(_remove_temporary, prompt_file)

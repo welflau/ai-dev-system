@@ -129,6 +129,26 @@
 .metric-item-clickable { cursor: pointer; }
 .metric-item-clickable:hover { background: var(--bg-elevated); }
 
+/* 新建 AI 任务：飞向顶栏的小图标 + 计数弹跳（dom/fly-to-metric.js） */
+.fly-to-metric-chip {
+    position: fixed;
+    z-index: 3000;
+    width: 22px;
+    height: 22px;
+    display: grid;
+    place-items: center;
+    font-size: 14px;
+    border-radius: 50%;
+    background: var(--bg-elevated, var(--bg-secondary, #262637));
+    border: 1px solid var(--border);
+    box-shadow: 0 2px 12px rgba(0, 0, 0, 0.35);
+    pointer-events: none;
+}
+#metric-aigen.metric-bump { animation: metric-bump 0.65s ease; }
+@keyframes metric-bump {
+    30% { background: rgba(124, 106, 247, 0.3); transform: scale(1.14); }
+}
+
 /* ==================== Hook 可观测浮层 ==================== */
 .hooks-panel {
     position: fixed;

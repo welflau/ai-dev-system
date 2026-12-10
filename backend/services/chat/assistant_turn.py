@@ -107,6 +107,7 @@ def _is_non_path_hint(args_hint: str) -> bool:
 
 # 混进路径列表的 shell 命令：args_hint 原样（带括号）或含命令连接符
 _COMMAND_LIKE = _re.compile(r"^\(|(?:^|\s)(?:&&|\|\||;|`)\s")
+_TEMP_CHAT_IMAGE = _re.compile(r"(?:^|/)ads-chat-images-[^/]+/attachment-\d+\.(?:png|jpg|gif|webp)$")
 
 
 def _looks_like_command(path: str) -> bool:
@@ -172,7 +173,7 @@ def _build_touched_files_block(paths: list[str], repo_root: str = "") -> str:
         if not rel or rel in seen:
             continue
         # 过滤明显非文件的噪声
-        if len(rel) > 260 or _looks_like_command(rel):
+        if len(rel) > 260 or _looks_like_command(rel) or _TEMP_CHAT_IMAGE.search(rel):
             continue
         seen.add(rel)
         normed.append(rel)
