@@ -2768,9 +2768,42 @@
 
                     <!-- ===== Tab: 生视频（系统公共云端层 cloud_video/）===== -->
                     <div id="aiPanel-video" style="display:none;">
+                        <!-- 生视频有几个后端，各自一页：LightAI 与鼠鼠 MiniMax H3 是两套不同的 API，配置不混在一起 -->
+                        <div style="display:flex; gap:6px; margin-bottom:14px; padding:4px; background:var(--bg-elevated); border-radius:var(--radius-sm);">
+                            <button type="button" class="video-provider-tab active" data-video-provider="lightai">LightAI</button>
+                            <button type="button" class="video-provider-tab" data-video-provider="h3">鼠鼠 MiniMax H3</button>
+                            <button type="button" class="video-provider-tab" data-video-provider="videoclaw">VideoClaw</button>
+                        </div>
+
+                        <!-- 后端一：LightAI（默认后端；与「图片生成」是同一组 API Base URL / Key） -->
+                        <div id="videoPane-lightai">
+                            <p style="font-size:12px; color:var(--text-muted); margin:0 0 12px; line-height:1.6;">
+                                LightAI 是生视频的默认后端。它和左侧「图片生成」用的是同一个 LightAI 账号、同一组
+                                <code>API Base URL</code> 和 <code>API Key</code>，所以不在这里重复填 Key。
+                            </p>
+                            <div style="display:flex; align-items:center; gap:8px; margin-bottom:12px;">
+                                <span id="videoLightaiBadge" style="font-size:11px; padding:2px 8px; border-radius:10px;">状态检查中…</span>
+                            </div>
+                            <div class="form-group">
+                                <label>API Base URL</label>
+                                <div id="videoLightaiBase" style="font-size:13px; color:var(--text); padding:8px 0;">读取中…</div>
+                            </div>
+                            <div class="form-group">
+                                <label>API Key</label>
+                                <div id="videoLightaiKeyState" style="font-size:13px; color:var(--text); padding:8px 0;">读取中…</div>
+                            </div>
+                            <div id="videoLightaiTestResult" style="display:none; padding:10px; border-radius:var(--radius-sm); font-size:13px; margin:4px 0 8px;"></div>
+                            <div style="display:flex; gap:8px;">
+                                <button class="btn" data-ui-action="testLightAIConnection" style="flex:1;">🎬 测试 LightAI 连接</button>
+                                <button class="btn btn-secondary" data-ui-action="switchAICfgTab" data-ui-arg="lightai" style="flex:1;">去「图片生成」改 Key</button>
+                            </div>
+                        </div>
+
+                        <!-- 后端二：鼠鼠工具 MiniMax H3（第三方卡密中转） -->
+                        <div id="videoPane-h3" style="display:none;">
                         <div style="margin-bottom:12px; padding:10px 12px; background:rgba(251,191,36,0.06); border:1px solid rgba(251,191,36,0.25); border-radius:var(--radius-sm); font-size:11px; color:var(--text-muted); line-height:1.6;">
-                            ⚠️ MiniMax H3 是第三方「鼠鼠工具」卡密中转（runlive.top，<code>X-Card-Key</code>），
-                            <strong>不是 MiniMax 官方 API</strong>；官方 api_key + GroupID 不能填在这里。
+                            ⚠️ 这是第三方「鼠鼠工具」卡密中转（runlive.top，<code>X-Card-Key</code>），
+                            <strong>不是 MiniMax 官方 API</strong>，也和 LightAI 无关；官方 api_key + GroupID 不能填在这里。
                             启用 H3 后，在作品简报中指定 <code>backend=minimax_h3</code> 才会选用它；也可在生成时显式指定后端。默认仍是 LightAI。
                         </div>
                         <div style="display:flex; align-items:center; gap:8px; margin-bottom:12px;">
@@ -2855,41 +2888,34 @@
                             </div>
                         </details>
 
-                        <!-- VideoClaw sidecar -->
-                        <details style="margin:10px 0; border:1px solid var(--border); border-radius:var(--radius-sm); padding:8px 10px;">
-                            <summary style="cursor:pointer; font-size:12px; font-weight:600;">VideoClaw sidecar（独立进程，无密钥）</summary>
-                            <div style="margin-top:10px;">
-                                <p style="font-size:11px; color:var(--text-muted); margin:0 0 10px;">
-                                    sidecar 自己的 dashscope / ark Key 在 VC 仓库 <code>backend/config.yaml</code>，不在这里配置。
-                                </p>
-                                <div class="form-group">
-                                    <label>Base URL</label>
-                                    <input type="text" id="videoClawBaseUrl" placeholder="http://127.0.0.1:8100">
-                                </div>
-                                <div class="form-row">
-                                    <div class="form-group">
-                                        <label>通用超时（秒）</label>
-                                        <input type="number" id="videoClawTimeout" placeholder="600">
-                                    </div>
-                                    <div class="form-group">
-                                        <label>生视频超时（秒）</label>
-                                        <input type="number" id="videoClawVideoTimeout" placeholder="900">
-                                    </div>
-                                </div>
-                                <label style="display:flex;align-items:center;gap:6px;font-weight:400;">
-                                    <input type="checkbox" id="videoClawEnabled"> 启用 sidecar
-                                </label>
-                            </div>
-                        </details>
-
-                        <!-- LightAI provider 提示 -->
-                        <div id="videoLightaiHint" style="margin:10px 0; padding:10px; background:var(--bg-elevated, rgba(255,255,255,0.03)); border-radius:var(--radius-sm); font-size:11px; color:var(--text-muted); line-height:1.6;">
-                            lightai provider 与「图片生成」共用 <code>LIGHTAI_API_KEY</code>，
-                            请在该 Tab 配置；这里不重复输入。
+                        <div id="videoTestResult" style="display:none; padding:10px; border-radius:var(--radius-sm); font-size:13px; margin-top:4px; margin-bottom:8px;"></div>
+                        <button class="btn" data-ui-action="testVideoConnection" id="videoTestBtn" style="width:100%;">🎬 测试 MiniMax H3 连接（联网验卡）</button>
                         </div>
 
-                        <div id="videoTestResult" style="display:none; padding:10px; border-radius:var(--radius-sm); font-size:13px; margin-top:4px; margin-bottom:8px;"></div>
-                        <button class="btn" data-ui-action="testVideoConnection" id="videoTestBtn" style="width:100%;">🎬 测试生视频连接（联网验卡）</button>
+                        <!-- 后端三：VideoClaw sidecar（独立进程，无密钥） -->
+                        <div id="videoPane-videoclaw" style="display:none;">
+                            <p style="font-size:12px; color:var(--text-muted); margin:0 0 12px; line-height:1.6;">
+                                VideoClaw 是独立的本地进程，不走 LightAI，也不走 MiniMax H3。
+                                sidecar 自己的 dashscope / ark Key 在 VC 仓库 <code>backend/config.yaml</code>，不在这里配置。
+                            </p>
+                            <div class="form-group">
+                                <label>Base URL</label>
+                                <input type="text" id="videoClawBaseUrl" placeholder="http://127.0.0.1:8100">
+                            </div>
+                            <div class="form-row">
+                                <div class="form-group">
+                                    <label>通用超时（秒）</label>
+                                    <input type="number" id="videoClawTimeout" placeholder="600">
+                                </div>
+                                <div class="form-group">
+                                    <label>生视频超时（秒）</label>
+                                    <input type="number" id="videoClawVideoTimeout" placeholder="900">
+                                </div>
+                            </div>
+                            <label style="display:flex;align-items:center;gap:6px;font-weight:400;">
+                                <input type="checkbox" id="videoClawEnabled"> 启用 sidecar
+                            </label>
+                        </div>
                     </div>
 
                     <!-- ===== Tab: 资产搜索 ===== -->

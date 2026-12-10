@@ -1002,6 +1002,13 @@
     color: rgba(245,158,11,0.8);
     font-style: italic;
 }
+/* 流式进行中：面板最后一行的「当前动作 · 已持续时长」，每秒刷新 */
+.crp-live-status {
+    padding: 4px 10px 6px;
+    font-size: 11px;
+    color: var(--text-muted);
+    font-style: italic;
+}
 
 /* AICR 反馈提示 */
 .ctp-aicr-hint {
@@ -1053,6 +1060,26 @@
 }
 .ai-cfg-tab.active {
     background: var(--primary-muted, var(--ads-fb-99-102-241-0015));
+    color: var(--primary);
+    font-weight: 600;
+}
+/* 「生视频」里的后端切换：LightAI / 鼠鼠 MiniMax H3 / VideoClaw */
+.video-provider-tab {
+    flex: 1;
+    padding: 8px 10px;
+    background: none;
+    border: none;
+    border-radius: var(--radius-sm);
+    color: var(--text-muted);
+    font-size: 13px;
+    cursor: pointer;
+    transition: background 0.15s, color 0.15s;
+}
+.video-provider-tab:hover {
+    color: var(--text);
+}
+.video-provider-tab.active {
+    background: var(--bg-card);
     color: var(--primary);
     font-weight: 600;
 }

@@ -104,6 +104,24 @@ function switchAICfgTab(tab) {
     });
 }
 
+/** 「生视频」面板里的后端页签：LightAI / 鼠鼠 MiniMax H3 / VideoClaw 各占一页 */
+function switchVideoProviderTab(name) {
+    ['lightai', 'h3', 'videoclaw'].forEach(t => {
+        document.querySelector(`.video-provider-tab[data-video-provider="${t}"]`)?.classList.toggle('active', t === name);
+        const pane = document.getElementById(`videoPane-${t}`);
+        if (pane) pane.style.display = t === name ? 'block' : 'none';
+    });
+}
+
+let _videoProviderTabsBound = false;
+function _bindVideoProviderTabs() {
+    if (_videoProviderTabsBound) return;
+    _videoProviderTabsBound = true;
+    document.querySelectorAll('.video-provider-tab[data-video-provider]').forEach(btn => {
+        btn.addEventListener('click', () => switchVideoProviderTab(btn.dataset.videoProvider));
+    });
+}
+
 
 
 let _cliDefaultCmds  = {};
@@ -387,11 +405,14 @@ async function showLLMConfigModal() {
     // 加载系统公共云端生视频配置（独立端点）
     await loadVideoConfig();
     // 清除测试结果
-    ['llmTestResult', 'lightaiTestResult', 'videoTestResult'].forEach(id => {
+    ['llmTestResult', 'lightaiTestResult', 'videoTestResult', 'videoLightaiTestResult'].forEach(id => {
         const el = document.getElementById(id);
         if (el) { el.style.display = 'none'; el.textContent = ''; }
     });
     document.getElementById('lightaiRefreshCard').style.display = 'none';
+    // 生视频面板回到第一页（LightAI）
+    _bindVideoProviderTabs();
+    switchVideoProviderTab('lightai');
     // 回到 LLM Tab
     switchAICfgTab('llm');
     openModal('llmConfigModal');
@@ -446,15 +467,29 @@ async function loadVideoConfig() {
             badge.style.background = ok ? 'rgba(34,197,94,.12)' : 'rgba(251,191,36,.12)';
             badge.style.color = ok ? 'var(--ads-c-22c55e, #22c55e)' : 'var(--text-muted)';
         }
-        const hint = document.getElementById('videoLightaiHint');
-        if (hint && s.lightai) {
-            hint.innerHTML = s.lightai.configured
-                ? '✅ lightai provider 已配置（与「图片生成」共用 <code>LIGHTAI_API_KEY</code>），无需在此重复输入。'
-                : '⚪ lightai provider 未配置：请在「图片生成」Tab 填 <code>LIGHTAI_API_KEY</code>（两处共用同一个 Key）。';
-        }
+        // LightAI 页只展示「图片生成」那组 Base URL / Key 的状态：同一个账号，不在这里另填
+        const laiBaseEl = document.getElementById('videoLightaiBase');
+        if (laiBaseEl) laiBaseEl.textContent = document.getElementById('lightaiBaseUrl')?.value || '（未填写）';
+        _setLightaiVideoBadge(!!s.lightai?.configured);
     } catch (e) {
         if (badge) { badge.textContent = '⚠️ 状态读取失败'; badge.style.color = 'var(--text-muted)'; }
+        const laiBadge = document.getElementById('videoLightaiBadge');
+        if (laiBadge) { laiBadge.textContent = '⚠️ 状态读取失败'; laiBadge.style.color = 'var(--text-muted)'; }
     }
+}
+
+/** 「生视频」LightAI 页的状态徽标和 Key 说明 */
+function _setLightaiVideoBadge(configured) {
+    const badge = document.getElementById('videoLightaiBadge');
+    if (badge) {
+        badge.textContent = configured ? '✅ 已配置' : '⚪ 未配置';
+        badge.style.background = configured ? 'rgba(34,197,94,.12)' : 'rgba(251,191,36,.12)';
+        badge.style.color = configured ? 'var(--ads-c-22c55e, #22c55e)' : 'var(--text-muted)';
+    }
+    const keyEl = document.getElementById('videoLightaiKeyState');
+    if (keyEl) keyEl.textContent = configured
+        ? '已配置（与「图片生成」共用同一个 Key，不回显）'
+        : '未配置：点下方按钮到「图片生成」填写 LightAI API Key';
 }
 
 function _collectVideoPayload() {
@@ -517,7 +552,7 @@ async function testVideoConnection() {
     } catch (e) {
         if (el) { el.textContent = `❌ 测试失败: ${e.message}`; el.style.background = 'rgba(239,68,68,.10)'; el.style.color = '#ef4444'; }
     } finally {
-        if (btn) { btn.disabled = false; btn.textContent = '🎬 测试生视频连接（联网验卡）'; }
+        if (btn) { btn.disabled = false; btn.textContent = '🎬 测试 MiniMax H3 连接（联网验卡）'; }
     }
 }
 
@@ -867,6 +902,14 @@ async function testLightAIConnection() {
         resultEl.textContent = `❌ 请求失败: ${e.message}`;
     } finally {
         btn.disabled = false; btn.textContent = '🖼️ 测试 LightAI';
+        // 「生视频」的 LightAI 页是另一个元素，同一份结果同步显示过去
+        const mirror = document.getElementById('videoLightaiTestResult');
+        if (mirror) {
+            mirror.style.display = resultEl.style.display;
+            mirror.style.background = resultEl.style.background;
+            mirror.style.color = resultEl.style.color;
+            mirror.textContent = resultEl.textContent;
+        }
     }
 }
 

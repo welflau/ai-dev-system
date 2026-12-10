@@ -579,15 +579,49 @@ function _renderAiGenTasksPanel(d) {
     tasks.forEach(t => {
         const sm = statusMeta[t.status] || ['•', 'var(--text-muted)'];
         const label = (t.prompt || t.id || '').slice(0, 24);
+        const times = _aiTaskTimes(t);
         html += '<tr>'
             + '<td style="color:' + sm[1] + ';" title="' + escHtml(t.status === 'tracking_lost' ? '本地跟踪中断，云端结果未知' : t.status || '') + '">' + sm[0] + '</td>'
             + '<td>' + (t.kind === 'image' ? '🖼️ 图' : '🎬 视频') + '</td>'
             + '<td><code>' + escHtml((t.provider || t.source || '—').slice(0, 14)) + '</code></td>'
-            + '<td title="' + escHtml(t.prompt || t.id || '') + '">' + escHtml(label) + '</td>'
+            + '<td title="' + escHtml(t.prompt || t.id || '') + '">' + escHtml(label)
+            + (times.text ? '<div style="font-size:10px;color:var(--text-muted);margin-top:2px;white-space:nowrap;" title="' + escHtml(times.title) + '">' + escHtml(times.text) + '</div>' : '')
+            + '</td>'
             + '</tr>';
     });
     html += '</tbody></table>';
     body.innerHTML = html;
+}
+
+/** 任务的时间行：发起 / 结束 / 耗时。接口给的是 ISO 串（utils.now_iso），这里只做截取显示 */
+function _aiTaskTimes(t) {
+    const start = t.started_at || t.queued_at || t.created_at || '';
+    const end = t.finished_at || '';
+    if (!start) return { text: '', title: '' };
+    const shown = (ts) => {
+        const m = /^(\d{4})-(\d{2}-\d{2})[T ](\d{2}:\d{2}:\d{2})/.exec(String(ts));
+        return m ? m[2] + ' ' + m[3] : String(ts);
+    };
+    const epoch = (ts) => Date.parse(String(ts).replace(' ', 'T').replace(/(\.\d{3})\d+/, '$1'));
+    const a = epoch(start), b = epoch(end);
+    let cost = '';
+    if (end && Number.isFinite(a) && Number.isFinite(b) && b >= a) cost = ' · 耗时 ' + _fmtTaskDuration(b - a);
+    const endText = end
+        ? shown(end)
+        : (t.status === 'running' ? '进行中' : t.status === 'waiting' ? '排队中' : '—');
+    return {
+        text: '发起 ' + shown(start) + ' · 结束 ' + endText + cost,
+        title: '发起 ' + start + (end ? '，结束 ' + end : ''),
+    };
+}
+
+function _fmtTaskDuration(ms) {
+    const s = Math.round(ms / 1000);
+    if (s < 60) return s + ' 秒';
+    const m = Math.floor(s / 60), r = s % 60;
+    if (m < 60) return r ? m + ' 分 ' + r + ' 秒' : m + ' 分钟';
+    const h = Math.floor(m / 60);
+    return h + ' 小时 ' + (m % 60) + ' 分';
 }
 
 async function _loadAsyncTasksPanel() {

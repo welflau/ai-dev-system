@@ -659,10 +659,43 @@ async function _sendChatStreaming(url, body) {
     let _panelStartTime = 0;          // 面板开始时间（计算总耗时）
     const _roundSteps = [];           // [{tool,summary,duration_ms,args_hint}]（用于持久化）
 
+    // 面板最后一行的实时状态：当前正在做的事 + 这一步已经持续了多久（每秒刷新，流结束即移除）
+    let _liveAction = null;           // { label, startedAt }
+    let _liveStatusEl = null;
+    let _liveTimer = null;
+    const _fmtStepElapsed = (ms) => {
+        const sec = Math.max(0, Math.floor(ms / 1000));
+        return sec >= 60 ? `${Math.floor(sec / 60)} 分 ${sec % 60} 秒` : `${sec} 秒`;
+    };
+    const _renderLiveStatus = () => {
+        if (!_roundsPanel || !_liveAction) return;
+        if (!_liveStatusEl) _liveStatusEl = document.createElement('div');
+        _liveStatusEl.className = 'crp-live-status';
+        _liveStatusEl.textContent = `⟳ ${_liveAction.label} · ${_fmtStepElapsed(Date.now() - _liveAction.startedAt)}`;
+        // 始终贴在面板最后：工具步骤和「已停止」提示会插到它前面
+        if (_liveStatusEl.parentNode !== _roundsPanel || _roundsPanel.lastElementChild !== _liveStatusEl) {
+            _roundsPanel.appendChild(_liveStatusEl);
+        }
+    };
+    const _setLiveAction = (label) => {
+        if (!_roundsPanel || !label) return;
+        // 同一件事持续期间沿用最初的开始时间；换了事才重新计时
+        if (!_liveAction || _liveAction.label !== label) _liveAction = { label, startedAt: Date.now() };
+        _renderLiveStatus();
+        if (!_liveTimer) _liveTimer = setInterval(() => { _roundsPanel ? _renderLiveStatus() : _stopLiveStatus(); }, 1000);
+    };
+    const _stopLiveStatus = () => {
+        if (_liveTimer) { clearInterval(_liveTimer); _liveTimer = null; }
+        _liveAction = null;
+        _liveStatusEl?.remove();
+        _liveStatusEl = null;
+    };
+
     // 收尾思考面板：标记运行中轮次/步骤为完成、移除空轮次。
     // 错误分支和流异常都提前 return / 走 fallback，不会经过流结束清理，必须手动调用
     const _finalizeRoundsPanel = (suffix) => {
         if (!_roundsPanel) return;
+        _stopLiveStatus();
         if (_curRoundEl) {
             const _hasContent = (_curRoundBuf || '').trim().length > 0
                 || ((_curRoundBody && _curRoundBody.children.length) || 0) > 0;
@@ -745,6 +778,7 @@ async function _sendChatStreaming(url, body) {
                     _cliSessionAdoptTurnId(data.turn_id);
 
                 } else if (eventName === 'text_delta') {
+                    _setLiveAction('正在生成答复');
                     // 第一个 text_delta：移除 chatTyping，显示流式气泡
                     if (bubbleWrapper.style.display === 'none') {
                         document.getElementById('chatTyping')?.remove();
@@ -833,6 +867,7 @@ async function _sendChatStreaming(url, body) {
                         _roundsHeader = _roundsPanel.querySelector('.crp-rounds-title');
                     }
                     if (_roundsHeader) _roundsHeader.textContent = `思考中… · ${_roundCount} 轮 · ${_stepCount} 步`;
+                    _setLiveAction('思考中');
                     // 结束上一轮（标记为完成）
                     if (_curRoundEl) {
                         _curRoundEl.classList.remove('crp-round-running');
@@ -858,6 +893,7 @@ async function _sendChatStreaming(url, body) {
                     scrollChatToBottom();
 
                 } else if (eventName === 'thinking_delta') {
+                    _setLiveAction('思考中');
                     _curRoundBuf += data.delta || '';
                     // 穿插模式：没有活跃 thinking 块时新建一个（tool 后面继续思考时插入新块）
                     if (!_curRoundThinkingEl && _curRoundBody) {
@@ -970,6 +1006,9 @@ async function _sendChatStreaming(url, body) {
                         _stepCount++;
                         if (_roundsHeader) _roundsHeader.textContent = `${_roundCount} 轮 · ${_stepCount} 步`;
                         setTraceRoundOpen(_curRoundEl, true);
+                        // 实时状态行用步骤行的显示名；没归类的通用工具显示「调用工具」
+                        const _liveLabel = stepEl.querySelector('.ctp-step-label')?.textContent || '';
+                        _setLiveAction(/^(?:🔧 )/.test(_liveLabel) ? '调用工具' : _liveLabel);
                     }
                     // CLI 工具：注册后台任务并显示聊天框上方 Task 图标
                     if (data.task_id) {
@@ -1014,6 +1053,8 @@ async function _sendChatStreaming(url, body) {
                         }
                         refreshActivityGroup(stepEl.closest('.chat-activity-group'));
                     }
+                    // 工具结束后模型接着思考，从这一刻重新计时
+                    _setLiveAction('思考中');
                     if (_typingBubble) _typingBubble.innerHTML = `<span class="chat-typing-text">正在生成答案…</span>`;
                     // CLI 工具：更新 /tasks 面板任务状态
                     if (_doneTaskId) {
@@ -1065,6 +1106,7 @@ async function _sendChatStreaming(url, body) {
         }
 
     } catch (e) {
+        _stopLiveStatus();
         if (!ownsPanel()) return;
         chatState.streamAbortController = null;
         // Esc 中止：显示已有内容，不 fallback
@@ -1108,6 +1150,8 @@ async function _sendChatStreaming(url, body) {
         return await originalApi(url.replace('/stream', ''), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     }
 
+    // 流结束：实时状态行撤掉，耗时汇总改由面板标题给出
+    _stopLiveStatus();
     if (!ownsPanel()) return;
     chatState.streamAbortController = null;
     // 流结束：取消节流，完整 Markdown 渲染
