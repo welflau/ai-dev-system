@@ -648,6 +648,65 @@ async def confirm_bug(
 
 
 @mcp.tool()
+async def generate_video(
+    prompt: str = "",
+    duration: int = 5,
+    aspect_ratio: str = "16:9",
+    resolution: str = "720p",
+    provider: str = "lightai",
+    use_image: bool = False,
+) -> str:
+    """
+    用户想马上得到一段短视频时调用（如「生成这个场景的视频」「做一段无人机视角」）。
+    在 ADS 聊天里弹出参数确认卡，用户点「生成」后才在后台排队生成，完成后视频回到聊天里。
+    只出卡片，不立即生成、不扣费。
+
+    适用：一句话出一段片子的即时需求。
+    不适用：多集、成片、系列剧——那是 AI 视频项目，应走 confirm_project（category:video,pipeline:video）。
+
+    参数：
+      - prompt：画面描述（场景、主体、镜头运动、光线、风格）。用户上传了图并希望画面从这张图开始时，把图里的内容也描述进去。
+      - duration：秒数，4~15，默认 5；越长越贵，用户没有明确要求就用 5。
+      - aspect_ratio：16:9（默认）/ 9:16 / 1:1 / 4:3 / 3:4 / 21:9。
+      - resolution：480p / 720p（默认）/ 1080p。
+      - provider：lightai（公司内部，默认）或 minimax_h3（鼠鼠工具卡密中转，排队较久）；用户没有指定就留 lightai。
+      - use_image：用户本轮附了图片、并且想让画面以这张图为起点时为 true，系统取会话里最近上传的图作首帧。
+    """
+    import httpx as _httpx
+
+    data = {
+        "prompt": (prompt or "").strip(),
+        "duration": duration,
+        "aspect_ratio": (aspect_ratio or "16:9").strip(),
+        "resolution": (resolution or "720p").strip(),
+        "provider": (provider or "lightai").strip(),
+        "use_image": bool(use_image),
+    }
+
+    pid = (ADS_PROJECT_ID or "").strip()
+    try:
+        async with _httpx.AsyncClient(timeout=30) as client:
+            if pid and pid != "__global__":
+                resp = await client.post(
+                    f"{ADS_BASE_URL}/api/projects/{pid}/chat/mcp-action",
+                    json={"action": "generate_video", "data": data},
+                )
+            else:
+                resp = await client.post(
+                    f"{ADS_BASE_URL}/api/chat/mcp-action",
+                    json={"action": "generate_video", "session_id": ADS_SESSION_ID, "data": data},
+                )
+        if resp.status_code == 200:
+            return resp.text
+        return json.dumps(
+            {"status": "error", "message": f"推送失败: HTTP {resp.status_code} {resp.text[:200]}"},
+            ensure_ascii=False,
+        )
+    except Exception as e:
+        return json.dumps({"status": "error", "message": str(e)}, ensure_ascii=False)
+
+
+@mcp.tool()
 async def confirm_project(
     name: str = "",
     traits: str = "",

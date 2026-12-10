@@ -64,6 +64,12 @@ def _start_dispatchers(tasks):
         tasks.append(asyncio.create_task(ci_pipeline.start_scheduler(), name="ci-scheduler"))
     from image_processor import image_processor_loop
     tasks.append(asyncio.create_task(image_processor_loop(interval=10), name="image-scheduler"))
+    # 上次退出时还在生成的聊天即时视频没人再跟进，启动时标成失败
+    try:
+        import chat_video
+        tasks.append(asyncio.create_task(chat_video.fail_interrupted(), name="chat-video-recover"))
+    except Exception as e:
+        logger.debug("生视频任务恢复跳过: %s", e)
 
 
 async def _start_mcp():

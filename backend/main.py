@@ -304,6 +304,11 @@ _generated_images_dir = _BASE_DIR / "generated-images"
 _generated_images_dir.mkdir(exist_ok=True)
 app.mount("/generated-images", StaticFiles(directory=str(_generated_images_dir)), name="generated-images")
 
+# 挂载聊天即时生成的视频目录（生视频确认卡的结果回显）
+_generated_videos_dir = _BASE_DIR / "generated-videos"
+_generated_videos_dir.mkdir(exist_ok=True)
+app.mount("/generated-videos", StaticFiles(directory=str(_generated_videos_dir)), name="generated-videos")
+
 # 挂载美术资产库目录（G_ArtRes，供资产库缩略图访问）。
 # 文件路径格式为相对 G_ArtRes 根目录（如 icons/lucide/xxx.svg），前端用
 # window.artAssetsBase + file_path 拼接访问。private/、.git/、node_modules/

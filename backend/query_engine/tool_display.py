@@ -12,6 +12,7 @@ _ARGS_HINT_KEY: Dict[str, str] = {
     "generate_document": "filename", "confirm_save_doc": "filename",
     "confirm_requirement": "title", "confirm_bug": "title",
     "confirm_project": "name", "confirm_direct_ticket": "title",
+    "generate_video": "prompt",
     "load_skill": "skill_id", "read_local_file": "path", "ue_call": "command",
     "glob": "pattern", "grep": "pattern", "list_directory": "path",
     "shell": "command", "web_search": "query",

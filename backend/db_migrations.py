@@ -218,7 +218,33 @@ async def migrate_conversation_run(conn):
         await conn.execute("ALTER TABLE llm_conversations ADD COLUMN dispatch_run_id TEXT")
 
 
-MIGRATIONS = (migrate_v1, migrate_project_git_policy, migrate_conversation_run)
+async def migrate_chat_video(conn):
+    """聊天即时生视频：确认卡点「生成」后入队，后台生成，完成后 SSE 推回聊天。"""
+    await conn.execute("""
+        CREATE TABLE IF NOT EXISTS video_requests (
+            id               TEXT PRIMARY KEY,
+            project_id       TEXT,
+            provider         TEXT NOT NULL,
+            prompt           TEXT NOT NULL,
+            first_frame      TEXT,
+            duration         REAL NOT NULL DEFAULT 5,
+            aspect_ratio     TEXT NOT NULL,
+            resolution       TEXT NOT NULL,
+            status           TEXT NOT NULL DEFAULT 'waiting',
+            result_url       TEXT,
+            result_path      TEXT,
+            error            TEXT,
+            external_task_id TEXT,
+            session_id       TEXT,
+            message_id       TEXT,
+            created_at       TEXT NOT NULL,
+            updated_at       TEXT NOT NULL
+        )
+    """)
+    await conn.execute("CREATE INDEX IF NOT EXISTS idx_vr_status ON video_requests(status)")
+
+
+MIGRATIONS = (migrate_v1, migrate_project_git_policy, migrate_conversation_run, migrate_chat_video)
 
 
 async def _schema_version(conn):

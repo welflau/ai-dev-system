@@ -10,9 +10,37 @@ from .payloads import (
     ConfirmCloseRequirementRequest,
     ConfirmCreateProjectRequest,
     ConfirmGenerateImageRequest,
+    ConfirmGenerateVideoRequest,
     ConfirmRequirementRequest,
     SaveToRepoRequest,
 )
+
+
+async def _confirm_video(project_scope: str, req: ConfirmGenerateVideoRequest) -> dict:
+    """生视频确认卡点「生成」：入队并在后台生成，不在这次请求里等结果。"""
+    from chat_video import CardConflict, CardMissing, request_id_of, request_video
+    try:
+        tag = await request_video(
+            prompt=req.prompt, provider=req.provider, duration=req.duration,
+            aspect_ratio=req.aspect_ratio, resolution=req.resolution, use_image=req.use_image,
+            project_id=project_scope, session_id=req.session_id, message_id=req.message_id,
+        )
+    except CardMissing as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except CardConflict as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    return {"tag": tag, "request_id": request_id_of(tag), "message": "生视频请求已入队"}
+
+
+async def _video_status(store, request_id: str, project_scope: str) -> dict:
+    """任务状态：全局聊天按空 project_id 查，项目聊天按项目 id 查。"""
+    from chat_video import get_request, public_status
+    row = await get_request(store, request_id)
+    if not row or (row["project_id"] or "") != project_scope:
+        raise HTTPException(404, "没有这个生视频任务")
+    return public_status(row)
 
 
 def register_project(router, get_store):
@@ -39,6 +67,16 @@ def register_project(router, get_store):
         except CardConflict as exc:
             raise HTTPException(409, str(exc)) from exc
         return {"tag": tag, "message": "生图请求已入队"}
+
+    @router.post("/confirm-generate-video")
+    async def confirm_generate_video(project_id: str, req: ConfirmGenerateVideoRequest):
+        """用户在生视频确认卡上点「生成」后入队"""
+        return await _confirm_video(project_id, req)
+
+    @router.get("/video-requests/{request_id}")
+    async def video_request_status(project_id: str, request_id: str):
+        """聊天即时生视频任务的状态（刷新后恢复占位 / 结果用）"""
+        return await _video_status(get_store(), request_id, project_id)
 
     @router.post("/confirm-create-bug")
     async def confirm_create_bug(project_id: str, req: ConfirmBugRequest):
@@ -116,6 +154,8 @@ def register_project(router, get_store):
 
     return (
         confirm_generate_image,
+        confirm_generate_video,
+        video_request_status,
         confirm_create_bug,
         confirm_close_requirement,
         confirm_create_requirement,
@@ -124,7 +164,16 @@ def register_project(router, get_store):
     )
 
 
-def register_global(router):
+def register_global(router, get_store=None):
+    @router.post("/confirm-generate-video")
+    async def global_confirm_generate_video(req: ConfirmGenerateVideoRequest):
+        """全局聊天里点生视频确认卡的「生成」"""
+        return await _confirm_video("", req)
+
+    @router.get("/video-requests/{request_id}")
+    async def global_video_request_status(request_id: str):
+        return await _video_status(get_store(), request_id, "")
+
     @router.post("/confirm-create-project")
     async def confirm_create_project(req: ConfirmCreateProjectRequest):
         """用户点击"确认创建"按钮后真正落库创建项目。"""
@@ -133,4 +182,4 @@ def register_global(router):
             raise HTTPException(400, result.data.get("message") or result.error or "创建失败")
         return result.data
 
-    return confirm_create_project
+    return global_confirm_generate_video, global_video_request_status, confirm_create_project

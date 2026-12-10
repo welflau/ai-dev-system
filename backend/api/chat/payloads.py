@@ -110,6 +110,17 @@ class ConfirmGenerateImageRequest(BaseModel):
     session_id: Optional[str] = None
 
 
+class ConfirmGenerateVideoRequest(BaseModel):
+    prompt: str
+    provider: str = "lightai"          # lightai / minimax_h3
+    duration: float = 5                # 秒，4~15
+    aspect_ratio: str = "16:9"         # 16:9 / 9:16 / 1:1 / 4:3 / 3:4 / 21:9
+    resolution: str = "720p"           # 480p / 720p / 1080p（鼠鼠 H3 生效）
+    use_image: bool = False            # 用会话里最近上传的图作首帧
+    message_id: Optional[str] = None   # 确认卡所在消息；带上则与卡片状态同事务提交
+    session_id: Optional[str] = None
+
+
 class ConfirmCloseRequirementRequest(BaseModel):
     requirement_id: str
     reason: str = "用户通过聊天助手关闭"

@@ -15,6 +15,7 @@ TOOL_LABELS: dict = {
     "confirm_requirements_batch": "📋 识别多个需求",
     "confirm_bug": "🐛 识别 BUG",
     "confirm_project": "🏗 识别新建项目",
+    "generate_video": "🎬 准备生成视频",
     "open_project": "📂 打开项目",
     "close_requirement": "🚫 关闭需求",
     "pause_requirement": "⏸ 暂停需求",

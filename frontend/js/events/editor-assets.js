@@ -6,9 +6,9 @@ import { loadDeliveryPage } from '../delivery.js';
 import { createRenderActions } from '../dom/list-controls.js';
 import { escapeHtml } from '../dom/text.js';
 import { launchUEEditor } from '../project-settings.js';
-import { registerProjectEvent } from '../sse.js';
+import { registerGlobalEvent, registerProjectEvent } from '../sse.js';
 import { projectState } from '../state.js';
-import { _showUEScreenshotsInChat } from '../ticket-artifacts.js';
+import { _showUEScreenshotsInChat, onVideoGenerated } from '../ticket-artifacts.js';
 
 export function initEventsEditorAssets() {
     registerProjectEvent('ue_instantiate_started', (e) => {
@@ -176,6 +176,13 @@ export function initEventsEditorAssets() {
             document.querySelectorAll(`.chat-genimg-spinner[data-req-id="${reqId}"]`).forEach(el => el.remove());
         } catch {}
     });
+    // 聊天即时生视频：后台生成完成，把「生成中」占位换成视频 / 失败原因
+    //（项目内走项目频道；全局助手走全局频道）
+    const _onVideoGeneratedEvent = (e) => {
+        try { onVideoGenerated(JSON.parse(e.data)); } catch {}
+    };
+    registerProjectEvent('video_generated', _onVideoGeneratedEvent);
+    registerGlobalEvent('video_generated', _onVideoGeneratedEvent);
     registerProjectEvent('ue_baseline_compile_result', (e) => {
         const data = JSON.parse(e.data);
         const ok = data.status === 'success';

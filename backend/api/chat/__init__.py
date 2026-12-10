@@ -114,6 +114,7 @@ from .payloads import (
     ConfirmRequirementRequest,
     ConfirmBugRequest,
     ConfirmGenerateImageRequest,
+    ConfirmGenerateVideoRequest,
     ConfirmCloseRequirementRequest,
     ActionStatePatchRequest,
     GlobalChatRequest,
@@ -266,7 +267,8 @@ chat_with_ai, chat_stream = project_messages.register(
     router, get_store=_get_store, build_context=lambda *args: _build_project_context(*args),
     agent_reply=_chat_via_agent, legacy_reply=_chat_via_legacy, stream=_chat_stream_generator,
 )
-(confirm_generate_image, confirm_create_bug, confirm_close_requirement, confirm_create_requirement,
+(confirm_generate_image, confirm_generate_video, video_request_status,
+ confirm_create_bug, confirm_close_requirement, confirm_create_requirement,
  save_chat_to_repo, patch_message_action_state) = confirmations.register_project(router, _get_store)
 router.include_router(project_cli_task_reads)
 cancel_cli_task = cli_cancellation.register_project(router, _cancel_cli_task_impl)
@@ -298,5 +300,5 @@ global_chat_router.include_router(global_session_messages)
 global_chat_router.include_router(global_trace_router)
 global_chat_thinking_stream = global_messages.register_thinking(global_chat_router, _notifications.open_reader)
 global_mcp_action = mcp_callbacks.register_global(global_chat_router, _stash_global_mcp_action)
-confirm_create_project = confirmations.register_global(global_chat_router)
+global_confirm_generate_video, global_video_status, confirm_create_project = confirmations.register_global(global_chat_router, _get_store)
 get_projects_brief = global_messages.register_project_list(global_chat_router, _get_store)

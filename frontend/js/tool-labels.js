@@ -76,6 +76,7 @@ const _TOOL_LABELS = {
     confirm_requirements_batch: '📋 识别多个需求',
     confirm_bug: '🐛 识别 BUG',
     confirm_project: '🏗 识别新建项目',
+    generate_video: '🎬 准备生成视频',
     confirm_video_gate: '🎬 确认视频产物',
     close_requirement: '🚫 关闭需求',
     pause_requirement: '⏸ 暂停需求',

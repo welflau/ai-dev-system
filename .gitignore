@@ -85,6 +85,7 @@ logs/
 # 只有从 git 树检出干净副本再跑才会暴露（283 passed 而非 364）。
 /artifacts/
 generated-images/
+backend/generated-videos/
 backend/projects/
 backend/A_Works/
 *.pem

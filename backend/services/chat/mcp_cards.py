@@ -20,6 +20,13 @@ def _one_of(value, choices, default):
 
 
 async def draft(store, project_id, name, data):
+    if name == "generate_video":
+        # 即时生视频：不建项目、不拆需求，出参数卡，用户点「生成」才入队
+        from chat_video import normalize_options
+        opts = normalize_options(data)
+        if not opts["prompt"]:
+            return {"status": "error", "message": "视频画面描述不能为空"}
+        return {"action": {"type": "generate_video", **opts}}
     if name == "close_requirement":
         card = await requirement_lifecycle.close_card(
             store, project_id, data.get("requirement_id"), (data.get("reason") or "").strip())
@@ -57,6 +64,8 @@ def history_text(card):
         return card.get("message") or f"项目「{card.get('project_name', '')}」已存在"
     if kind == "confirm_project":
         return f"项目草稿「{card.get('name', '')}」已生成，请在下方确认："
+    if kind == "generate_video":
+        return f"生视频参数卡：{(card.get('prompt') or '')[:40]}，请在下方确认："
     label = {"confirm_bug": "缺陷", "confirm_direct_ticket": "工单", "confirm_requirement": "需求"}[kind]
     return f"{label}草稿「{title}」已生成，请在下方确认："
 

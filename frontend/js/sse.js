@@ -25,6 +25,13 @@ function registerProjectEvent(type, listener) {
     projectEventListeners.push([type, listener]);
 }
 
+// 全局频道（/api/events/global）的事件登记：connectGlobalSSE（observability.js）建连时统一挂上
+const globalEventListeners = [];
+
+function registerGlobalEvent(type, listener) {
+    globalEventListeners.push([type, listener]);
+}
+
 function connectSSE(projectId) {
     disconnectSSE();
     const epoch = projectFeed.epoch;
@@ -72,6 +79,8 @@ export {
     _debouncedSSERefresh,
     connectSSE,
     disconnectSSE,
+    globalEventListeners,
     projectFeed,
+    registerGlobalEvent,
     registerProjectEvent,
 };

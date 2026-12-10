@@ -76,6 +76,7 @@ from actions.chat.manage_skill import ManageSkillAction                    # Ski
 from actions.chat.set_session_flag import SetSessionFlagAction, get_session_flag  # L9 Feature Flags
 from actions.chat.create_github_repo import CreateGithubRepoAction         # GitHub 建仓库
 from actions.chat.confirm_skill import ConfirmSkillAction                  # TODO H：Skill 草案确认
+from actions.chat.generate_video import GenerateVideoAction                # 即时生视频（确认卡 → 后台生成）
 from chat_tool_labels import TOOL_LABELS as _TOOL_LABELS_PY
 from plugins.registry import require_action_class
 
@@ -265,6 +266,7 @@ class _ChatToolExecutor:
         "confirm_requirements_batch": 1,
         "confirm_bug": 1,
         "confirm_project": 1,
+        "generate_video": 1,          # 即时生视频：确认卡必须让前端渲染
         "propose_ue_framework": 1,   # v0.18 A.6
         # Tier 2 — 重要产出物 / 诊断视图
         "document_generated": 2,
@@ -631,6 +633,7 @@ class ChatAssistantAgent(BaseAgent):
         SetSessionFlagAction,          # L9 运行时行为开关
         CreateGithubRepoAction,        # GitHub 建仓库（AiDS-Projects 组织）
         ConfirmSkillAction,            # TODO H：Skill 草案确认/拒绝
+        GenerateVideoAction,           # 即时生视频：确认卡，点了才后台生成
     ]
     react_mode = ReactMode.REACT
     max_react_loop = 6   # 工具调用可能多轮（搜索+fetch），留足余量输出最终回答

@@ -35,7 +35,7 @@ import { loadRequirements } from './requirements.js';
 import { chatState, projectState, ticketState } from './state.js';
 import {
     patchActionState, renderActionStateSummary, renderCIBuildDiagnosisCard,
-    renderGenerateImageCard, renderIcebreakCard, renderUEFrameworkCard,
+    renderGenerateImageCard, renderGenerateVideoCard, renderIcebreakCard, renderUEFrameworkCard,
     runAutoNextAfterProjectCreated,
 } from './ticket-artifacts.js';
 import { openTicketDrawer } from './ticket-drawer.js';
@@ -722,6 +722,9 @@ function _buildAnyActionCardHtml(controls, action) {
     }
     if (t === 'error_alert') {
         return renderErrorAlertCard(controls, action);
+    }
+    if (t === 'generate_video') {
+        return renderGenerateVideoCard(controls, action);
     }
     return '';
 }
@@ -1566,6 +1569,9 @@ function appendChatBubble(role, content, timestamp = null, action = null, images
         actionHtml = renderActionStateSummary(controls, action);
     } else if (action && action.type === 'generate_image') {
         actionHtml = renderGenerateImageCard(controls, action);
+    } else if (action && action.type === 'generate_video') {
+        // 待确认 → 参数卡；已执行 → 生成中占位（函数内部按 _state 分流）
+        actionHtml = renderGenerateVideoCard(controls, action);
     } else if (action && action.type) {
         // 未在此处显式处理的 action type（如 error_alert、group_agent_reply 等）
         // 走通用路由器，避免丢失内容

@@ -19,6 +19,15 @@ def register_global(router, stash):
         """
         action_name = (req.action or "").lower().strip()
         data = dict(req.data or {})
+        if action_name == "generate_video":
+            # 即时生视频：同样只暂存参数卡，流式结束时补发
+            from chat_video import normalize_options
+            opts = normalize_options(data)
+            if not opts["prompt"]:
+                return {"status": "error", "message": "视频画面描述不能为空"}
+            card = {"type": "generate_video", **opts}
+            stash(req.session_id, card)
+            return {"status": "ok", "action": card}
         if action_name != "confirm_project":
             logger.warning("global_mcp_action: 未知 action=%s", action_name)
             return {"status": "no_action", "reason": f"unknown action: {action_name}"}

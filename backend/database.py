@@ -1075,6 +1075,28 @@ CREATE TABLE IF NOT EXISTS ai_gen_tasks (
 CREATE INDEX IF NOT EXISTS idx_aigen_status  ON ai_gen_tasks(status);
 CREATE INDEX IF NOT EXISTS idx_aigen_kind    ON ai_gen_tasks(kind);
 CREATE INDEX IF NOT EXISTS idx_aigen_created ON ai_gen_tasks(created_at DESC);
+
+-- 聊天里即时生成视频的请求（确认卡点「生成」后入队，后台生成，完成后经 SSE 推回聊天）。
+CREATE TABLE IF NOT EXISTS video_requests (
+    id               TEXT PRIMARY KEY,           -- VID-YYYYMMDD-xxxxxx
+    project_id       TEXT,                       -- 项目聊天为项目 id；全局聊天为空
+    provider        TEXT NOT NULL,               -- lightai / minimax_h3
+    prompt          TEXT NOT NULL,
+    first_frame     TEXT,                        -- 首帧图本地路径（取自会话里用户最近上传的图）
+    duration        REAL NOT NULL DEFAULT 5,    -- 秒
+    aspect_ratio    TEXT NOT NULL,               -- 界面选项：16:9 / 9:16 / 1:1 / 4:3 / 3:4 / 21:9
+    resolution      TEXT NOT NULL,               -- 界面选项：480p / 720p / 1080p
+    status          TEXT NOT NULL DEFAULT 'waiting',  -- waiting / running / done / failed
+    result_url      TEXT,                       -- /generated-videos/<id>.mp4
+    result_path     TEXT,
+    error           TEXT,
+    external_task_id TEXT,                      -- 上游 task_id
+    session_id      TEXT,
+    message_id      TEXT,                       -- 产生这张确认卡的消息
+    created_at      TEXT NOT NULL,
+    updated_at      TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_vr_status ON video_requests(status);
 """
 
 

@@ -10,6 +10,7 @@ import {
 } from './chat-thinking.js';
 import { scrollChatToBottom } from './commands.js';
 import { createRenderActions } from './dom/list-controls.js';
+import { globalEventListeners } from './sse.js';
 import { escHtml, escapeHtml } from './dom/text.js';
 import { switchTab } from './navigation.js';
 import { chatState, projectState } from './state.js';
@@ -109,6 +110,10 @@ function connectGlobalSSE() {
             const data = JSON.parse(e.data);
             _onAgentAlert(data);
         });
+        // 其他模块登记的全局频道事件（如聊天即时生视频的 video_generated）
+        for (const [type, listener] of globalEventListeners) {
+            _globalEventSource.addEventListener(type, e => listener(e));
+        }
         _globalEventSource.addEventListener('cli_task_start', (e) => {
             const d = JSON.parse(e.data);
             _cliTaskRegister(d.task_id, d.title, d.tool || 'run_command', 'running');

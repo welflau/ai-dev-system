@@ -12,9 +12,10 @@ import {
     _applyTicketLiveStreamToTasks, _openTasksPanel, _openTicketTasksPanel,
     _syncRunningCliTasksForProject,
 } from './chat-thinking.js';
-import { autoResizeChatInput, getStatusColor } from './commands.js';
+import { autoResizeChatInput, getStatusColor, scrollChatToBottom } from './commands.js';
 import { loadDeliveryPage } from './delivery.js';
 import { createRenderActions } from './dom/list-controls.js';
+import { flyToAiTasksMetric } from './dom/fly-to-metric.js';
 import { escHtml, escapeHtml } from './dom/text.js';
 import { showProjectDetail, switchTab } from './navigation.js';
 import { refreshBoard } from './projects.js';
@@ -112,7 +113,8 @@ function renderActionStateSummary(controls, action) {
         const tag = action._result?.tag || '';
         const promptPreview = escapeHtml((action.prompt || '').slice(0, 40));
         summary = `生图已入队：${promptPreview}${(action.prompt || '').length > 40 ? '…' : ''}` +
-                  (tag ? ` <code style="font-size:11px;">${escapeHtml(tag)}</code>` : '');
+                  (tag ? ` <code style="font-size:11px;">${escapeHtml(tag)}</code>` : '');    } else if (action.type === 'generate_video' && isExec) {
+        summary = `生视频已入队：${escapeHtml((action.prompt || '').slice(0, 40))}`;
     } else if (!isExec && result.reason) {
         summary = `取消原因：${escapeHtml(result.reason)}`;
     }
@@ -179,13 +181,15 @@ function runAutoNextAfterProjectCreated(projectId, autoNext) {
 /**
  * 生图参数确认卡片
  */
+const GEN_IMAGE_ENGINE_LABELS = { '': '系统默认', gemini: 'Gemini（推荐）', gemini2: 'Gemini 2', jimeng: '即梦', midjourney: 'Midjourney' };
+
 function renderGenerateImageCard(controls, action) {
     if (action._message_id && action._state && action._state !== 'pending') {
         return renderActionStateSummary(controls, action);
     }
     const safeId = _nextCardId('genimg');
     const engines = ['', 'gemini', 'gemini2', 'jimeng', 'midjourney'];
-    const engineLabels = {'': '系统默认', gemini: 'Gemini（推荐）', gemini2: 'Gemini 2', jimeng: '即梦', midjourney: 'Midjourney'};
+    const engineLabels = GEN_IMAGE_ENGINE_LABELS;
     const engineOptions = engines.map(e =>
         `<option value="${e}" ${(action.engine || '') === e ? 'selected' : ''}>${engineLabels[e] || e}</option>`
     ).join('');
@@ -249,12 +253,223 @@ async function doConfirmGenerateImage(cardId) {
                     session_id: projectState.currentChatSessionId || undefined },
         });
         showToast('生图已入队 ' + (res.tag || ''), 'success');
-        if (btns) controls.mount(btns, `<span style="color:var(--success);">✅ 已入队：<code style="font-size:11px;">${escapeHtml(res.tag || '')}</code></span>
-            <a class="action-link" ${controls.click(() => switchTab('images'))}>查看图片队列 →</a>`);
+        const cardRect = card.getBoundingClientRect();
+        const label = [GEN_IMAGE_ENGINE_LABELS[engine] || engine || '系统默认', ratio, size].filter(Boolean).join(' · ');
+        controls.replace(card, genImagePendingHtml(res.tag, label));
+        flyToAiTasksMetric(cardRect, '🖼️');
+        scrollChatToBottom();
         if (msgId) patchActionState(msgId, 'executed', { tag: res.tag });
     } catch (e) {
         showToast(`提交失败: ${e.message}`, 'error');
         if (btns) controls.mount(btns, `<button class="btn btn-sm btn-primary" ${controls.click(() => doConfirmGenerateImage(cardId))}>🖼️ 确认生图</button>
+            <button class="btn btn-sm" ${controls.click((_event, node) => { node.closest('.chat-action-card').style.opacity='0.5'; node.closest('.chat-action-card').querySelectorAll('button').forEach(b=>b.disabled=true); })}>✗ 取消</button>`);
+    }
+}
+
+// ==================== 即时生视频：参数确认卡 → 生成中占位 → 视频回显 ====================
+// 后端 chat_video.py：点「生成」才入队；后台排队生成；完成后经 SSE video_generated 推回来。
+// 刷新 / 切回会话时历史消息带 action_state=executed + tag，先出占位再查一次状态。
+
+const GEN_VIDEO_PROVIDERS = { lightai: 'LightAI（排队短）', minimax_h3: '鼠鼠 MiniMax H3（排队较久）' };
+const GEN_VIDEO_ASPECTS = ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9'];
+const GEN_VIDEO_RESOLUTIONS = ['480p', '720p', '1080p'];
+const GEN_VIDEO_DURATIONS = [4, 5, 6, 8, 10, 15];
+
+function _genVideoIdFromTag(tag) {
+    const m = /^\[VIDEO_PENDING:(.+)\]$/.exec(String(tag || '').trim());
+    return m ? m[1] : '';
+}
+
+function _genVideoLabel(a) {
+    return `${a.duration}s · ${a.aspect_ratio} · ${a.resolution} · ${GEN_VIDEO_PROVIDERS[a.provider] || a.provider || ''}`;
+}
+
+function _genVideoUrl(requestId) {
+    return `/generated-videos/${encodeURIComponent(requestId)}.mp4`;
+}
+
+/** 项目聊天走项目路由，全局聊天走 /chat */
+function _genVideoApiBase() {
+    return projectState.currentProjectId
+        ? `/projects/${encodeURIComponent(projectState.currentProjectId)}/chat` : '/chat';
+}
+
+function _genVideoSelect(id, label, options, current) {
+    const opts = options.map(o =>
+        `<option value="${escapeHtml(o)}" ${String(o) === String(current) ? 'selected' : ''}>${escapeHtml(o)}</option>`).join('');
+    return `<label style="font-size:12px;color:var(--text-muted);display:flex;flex-direction:column;gap:3px;">${label}` +
+        `<select id="${id}" style="background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:4px;padding:3px 6px;font-size:12px;">${opts}</select></label>`;
+}
+
+function genVideoPendingHtml(requestId, note) {
+    return _genPendingHtml('🎬', '视频生成中', `排队生成，完成后回到这里${note ? ` · ${escapeHtml(note)}` : ''}`, `data-gen-video="${escapeHtml(requestId)}"`);
+}
+
+function genImagePendingHtml(tag, note) {
+    return _genPendingHtml('🖼️', '图片生成中', `${note ? escapeHtml(note) + ' · ' : ''}<a class="action-link" ${createRenderActions().click(() => switchTab('images'))}>查看图片队列 →</a>`, `data-gen-img="${escapeHtml(tag || '')}"`);
+}
+
+/** 生成中的占位卡：转圈 + 标题 + 每秒计时 + 一行说明（生图 / 生视频共用） */
+function _genPendingHtml(icon, title, noteHtml, dataAttr) {
+    _ensureGenTimer();
+    return `<div class="chat-gen-pending" ${dataAttr}
+        style="display:flex;align-items:center;gap:8px;padding:6px 10px;background:var(--bg-secondary);border-radius:8px;margin:4px 0;border:1px solid var(--border);">
+        <div style="width:14px;height:14px;border:2px solid var(--primary);border-top-color:transparent;border-radius:50%;animation:spin 0.8s linear infinite;flex-shrink:0;"></div>
+        <div style="flex:1;min-width:0;font-size:12px;color:var(--text);line-height:1.4;">
+            <span>${icon} ${title}</span>
+            <span class="gen-elapsed" data-started-at="${Date.now()}" style="color:var(--text-muted);font-variant-numeric:tabular-nums;">0:00</span>
+            <div style="font-size:11px;color:var(--text-muted);">${noteHtml}</div>
+        </div>
+    </div>`;
+}
+
+let _genTimer = null;
+
+function _tickGenElapsed() {
+    const nodes = document.querySelectorAll('.gen-elapsed');
+    if (!nodes.length) {
+        clearInterval(_genTimer);
+        _genTimer = null;
+        return;
+    }
+    for (const el of nodes) {
+        const start = parseInt(el.dataset.startedAt, 10) || Date.now();
+        const total = Math.max(0, Math.floor((Date.now() - start) / 1000));
+        const h = Math.floor(total / 3600), m = Math.floor(total % 3600 / 60), s = total % 60;
+        el.textContent = h > 0
+            ? `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`
+            : `${m}:${String(s).padStart(2, '0')}`;
+    }
+}
+
+function _ensureGenTimer() {
+    if (!_genTimer) _genTimer = setInterval(_tickGenElapsed, 1000);
+}
+
+function genVideoDoneHtml(data) {
+    const url = data.result_url || _genVideoUrl(data.request_id);
+    return `<div class="chat-gen-video" data-gen-video="${escapeHtml(data.request_id)}" style="margin:6px 0;">
+        <video controls preload="metadata" src="${escapeHtml(url)}"
+               style="max-width:100%;max-height:420px;border-radius:8px;display:block;background:#000;"></video>
+        <div style="font-size:11px;color:var(--text-muted);margin-top:4px;">🎬 视频已生成 · ${escapeHtml(_genVideoLabel(data))}
+            &nbsp;<a href="${escapeHtml(url)}" target="_blank" rel="noopener" style="color:var(--accent);">新窗口打开 ↗</a></div>
+    </div>`;
+}
+
+function genVideoFailedHtml(data) {
+    return `<div class="chat-gen-video" data-gen-video="${escapeHtml(data.request_id)}"
+        style="padding:8px 12px;border-radius:8px;margin:6px 0;font-size:12px;color:var(--error);background:rgba(239,68,68,.08);">
+        ❌ 视频生成失败：${escapeHtml(data.error || '未知原因')}</div>`;
+}
+
+/** 把聊天里这个请求的占位 / 旧结果换成最新状态；返回更新了几个 */
+function _applyGenVideoResult(data) {
+    const requestId = data?.request_id;
+    if (!requestId) return 0;
+    let touched = 0;
+    document.querySelectorAll(`#chatMessages [data-gen-video="${CSS.escape(requestId)}"]`).forEach(el => {
+        const controls = createRenderActions();
+        controls.replace(el, data.status === 'done' ? genVideoDoneHtml(data) : genVideoFailedHtml(data));
+        touched++;
+    });
+    return touched;
+}
+
+/** SSE video_generated（项目频道和全局频道都走这里） */
+function onVideoGenerated(data) {
+    if (!data || data.status === 'waiting' || data.status === 'running') return;
+    const touched = _applyGenVideoResult(data);
+    // 没有占位可换（切过会话 / 那条消息没带占位）：仍在同一个会话里，就补一条结果
+    if (!touched && data.session_id && data.session_id === projectState.currentChatSessionId) {
+        appendChatBubble('assistant', data.status === 'done'
+            ? `🎬 视频已生成\n${_genVideoUrl(data.request_id)}`
+            : `🎬 视频生成失败：${data.error || '未知原因'}`);
+    }
+    scrollChatToBottom();
+}
+
+/** 历史消息渲染出占位后查一次状态（刷新 / 切回会话时用） */
+async function refreshGenVideo(requestId) {
+    if (!document.querySelector(`#chatMessages [data-gen-video="${CSS.escape(requestId)}"]`)) return;
+    try {
+        const data = await api(`${_genVideoApiBase()}/video-requests/${encodeURIComponent(requestId)}`);
+        if (data.status === 'waiting' || data.status === 'running') return;
+        _applyGenVideoResult(data);
+    } catch { /* 不在当前作用域（切了项目 / 会话）：占位保持原样 */ }
+}
+
+/**
+ * 生视频参数确认卡。待确认 → 参数卡；已执行 → 生成中占位（再查一次状态）；已取消 → 摘要
+ */
+function renderGenerateVideoCard(controls, action) {
+    if (action._message_id && action._state && action._state !== 'pending') {
+        const requestId = _genVideoIdFromTag(action._result?.tag);
+        if (action._state !== 'executed' || !requestId) return renderActionStateSummary(controls, action);
+        setTimeout(() => refreshGenVideo(requestId), 0);
+        return genVideoPendingHtml(requestId, _genVideoLabel(action));
+    }
+    const safeId = _nextCardId('genvideo');
+    const provider = GEN_VIDEO_PROVIDERS[action.provider] ? action.provider : 'lightai';
+    return `
+    <div class="chat-action-card chat-confirm-card" id="${safeId}"
+         data-message-id="${escapeHtml(action._message_id || '')}"
+         style="border-left-color: var(--accent);">
+        <div class="action-title">🎬 生视频参数确认</div>
+        <div class="action-detail">
+            <div class="confirm-req-meta" style="margin-bottom:6px;">画面描述</div>
+            <textarea id="${safeId}_prompt" class="chat-genimg-prompt"
+                style="width:100%;min-height:64px;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:6px 8px;font-size:12px;resize:vertical;"
+                >${escapeHtml(action.prompt || '')}</textarea>
+            <div style="display:flex;gap:10px;margin-top:8px;flex-wrap:wrap;">
+                ${_genVideoSelect(`${safeId}_provider`, '后端', Object.keys(GEN_VIDEO_PROVIDERS), provider)}
+                ${_genVideoSelect(`${safeId}_duration`, '时长（秒）', GEN_VIDEO_DURATIONS, GEN_VIDEO_DURATIONS.includes(Number(action.duration)) ? Number(action.duration) : 5)}
+                ${_genVideoSelect(`${safeId}_aspect`, '比例', GEN_VIDEO_ASPECTS, GEN_VIDEO_ASPECTS.includes(action.aspect_ratio) ? action.aspect_ratio : '16:9')}
+                ${_genVideoSelect(`${safeId}_resolution`, '分辨率', GEN_VIDEO_RESOLUTIONS, GEN_VIDEO_RESOLUTIONS.includes(action.resolution) ? action.resolution : '720p')}
+            </div>
+            <label style="font-size:12px;color:var(--text);display:flex;align-items:center;gap:6px;margin-top:8px;">
+                <input type="checkbox" id="${safeId}_useimg" ${action.use_image ? 'checked' : ''}> 用我最近上传的图作首帧
+            </label>
+            <div class="confirm-req-meta" style="margin-top:6px;">点「生成」后在后台排队生成，会消耗积分；完成后视频回到这里。</div>
+        </div>
+        <div class="confirm-req-btns" style="margin-top:10px;">
+            <button class="btn btn-sm btn-primary" ${controls.click(() => doConfirmGenerateVideo(safeId))}>🎬 生成视频</button>
+            <button class="btn btn-sm" ${controls.click((_event, node) => { node.closest('.chat-action-card').style.opacity='0.5'; node.closest('.chat-action-card').querySelectorAll('button').forEach(b=>b.disabled=true); })}>✗ 取消</button>
+        </div>
+    </div>`;
+}
+
+async function doConfirmGenerateVideo(cardId) {
+    const controls = createRenderActions();
+    const card = document.getElementById(cardId);
+    if (!card) return;
+    const val = (suffix, fallback) => document.getElementById(`${cardId}_${suffix}`)?.value || fallback;
+    const prompt = val('prompt', '').trim();
+    if (!prompt) { showToast('画面描述不能为空', 'error'); return; }
+    const body = {
+        prompt, provider: val('provider', 'lightai'),
+        duration: Number(val('duration', '5')), aspect_ratio: val('aspect', '16:9'),
+        resolution: val('resolution', '720p'),
+        use_image: !!document.getElementById(`${cardId}_useimg`)?.checked,
+        message_id: card.dataset.messageId || undefined,
+        session_id: projectState.currentChatSessionId || undefined,
+    };
+
+    card.querySelectorAll('button').forEach(b => b.disabled = true);
+    const btns = card.querySelector('.confirm-req-btns');
+    if (btns) btns.innerHTML = '<span style="color:var(--text-muted);font-size:12px;">⏳ 提交中...</span>';
+
+    try {
+        const res = await api(`${_genVideoApiBase()}/confirm-generate-video`, { method: 'POST', body });
+        const requestId = res.request_id || _genVideoIdFromTag(res.tag);
+        if (!requestId) throw new Error('后端没有返回任务编号');
+        showToast('生视频已入队', 'success');
+        const cardRect = card.getBoundingClientRect();
+        controls.replace(card, genVideoPendingHtml(requestId, _genVideoLabel(body)));
+        flyToAiTasksMetric(cardRect, '🎬');
+        scrollChatToBottom();
+    } catch (e) {
+        showToast(`提交失败: ${e.message}`, 'error');
+        if (btns) controls.mount(btns, `<button class="btn btn-sm btn-primary" ${controls.click(() => doConfirmGenerateVideo(cardId))}>🎬 生成视频</button>
             <button class="btn btn-sm" ${controls.click((_event, node) => { node.closest('.chat-action-card').style.opacity='0.5'; node.closest('.chat-action-card').querySelectorAll('button').forEach(b=>b.disabled=true); })}>✗ 取消</button>`);
     }
 }
@@ -1873,6 +2088,7 @@ export {
     _waitingForModelHint,
     cancelTicket,
     closeDrawer,
+    onVideoGenerated,
     openTicketLiveChat,
     openTicketLiveTask,
     patchActionState,
@@ -1881,6 +2097,7 @@ export {
     renderActionStateSummary,
     renderCIBuildDiagnosisCard,
     renderGenerateImageCard,
+    renderGenerateVideoCard,
     renderIcebreakCard,
     renderUEFrameworkCard,
     reworkTicket,
