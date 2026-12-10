@@ -618,12 +618,36 @@ async function _sendChatStreaming(url, body) {
     const owner = chatState.activeSend;
     const ownsPanel = () => chatState.activeSend === owner;
     const controls = createRenderActions();
-    // 保留 chatTyping 显示状态文字，等第一个 text_delta 再移除
+    // 保留 chatTyping 显示状态文字，等第一个 text_delta 再移除。
+    // CLI 模式没有 round_start / thinking_delta，思考期间没有任何事件，给气泡加个已持续时长。
     const _typingEl = document.getElementById('chatTyping');
     const _typingBubble = _typingEl?.querySelector('.chat-msg-bubble');
-    if (_typingBubble) {
-        _typingBubble.innerHTML = `<span class="chat-typing-text">正在思考…</span>`;
-    }
+    let _typingLabel = '正在思考…';
+    let _typingTimer = null;
+    let _typingStartedAt = Date.now();
+    const _renderTypingText = () => {
+        if (!_typingBubble) return;
+        const sec = Math.max(0, Math.floor((Date.now() - _typingStartedAt) / 1000));
+        const elapsed = sec >= 60 ? `${Math.floor(sec / 60)} 分 ${sec % 60} 秒` : `${sec} 秒`;
+        const textEl = _typingBubble.querySelector('.chat-typing-text');
+        if (textEl) textEl.textContent = `${_typingLabel} · ${elapsed}`;
+    };
+    const _setChatTyping = (label) => {
+        _typingLabel = label;
+        _typingStartedAt = Date.now();
+        if (!_typingBubble) return;
+        _typingBubble.innerHTML = `<span class="chat-typing-text">${label} · 0 秒</span>`;
+        if (!_typingTimer) {
+            _typingTimer = setInterval(() => {
+                if (!_typingBubble.isConnected) { clearInterval(_typingTimer); _typingTimer = null; return; }
+                _renderTypingText();
+            }, 1000);
+        }
+    };
+    const _stopChatTyping = () => {
+        if (_typingTimer) { clearInterval(_typingTimer); _typingTimer = null; }
+    };
+    _setChatTyping('正在思考…');
 
     // 流式气泡先隐藏，等第一个 text_delta 才显示
     const container = document.getElementById('chatMessages');
@@ -694,6 +718,7 @@ async function _sendChatStreaming(url, body) {
     // 收尾思考面板：标记运行中轮次/步骤为完成、移除空轮次。
     // 错误分支和流异常都提前 return / 走 fallback，不会经过流结束清理，必须手动调用
     const _finalizeRoundsPanel = (suffix) => {
+        _stopChatTyping();
         if (!_roundsPanel) return;
         _stopLiveStatus();
         if (_curRoundEl) {
@@ -940,7 +965,7 @@ async function _sendChatStreaming(url, body) {
                     _curRoundThinkingEl = null;  // 下一段思考或 tool 前重置，保证穿插顺序
 
                 } else if (eventName === 'tool_start') {
-                    if (_typingBubble) _typingBubble.innerHTML = `<span class="chat-typing-text">正在调用工具…</span>`;
+                    if (_typingBubble) _setChatTyping('正在调用工具…');
                     const _hint = _extractArgsHint(data.tool, data.input || {});
                     const toolLabel = _TOOL_LABELS[data.tool] || `🔧 ${data.tool}`;
                     _curRoundThinkingEl = null;  // tool 插入后，后续 thinking_delta 新建块
@@ -1055,7 +1080,7 @@ async function _sendChatStreaming(url, body) {
                     }
                     // 工具结束后模型接着思考，从这一刻重新计时
                     _setLiveAction('思考中');
-                    if (_typingBubble) _typingBubble.innerHTML = `<span class="chat-typing-text">正在生成答案…</span>`;
+                    if (_typingBubble) _setChatTyping('正在生成答案…');
                     // CLI 工具：更新 /tasks 面板任务状态
                     if (_doneTaskId) {
                         _cliTaskUpdate(_doneTaskId, failed ? 'error' : 'success', data.result || data.error || '', data.duration_ms || 0);
@@ -1106,6 +1131,7 @@ async function _sendChatStreaming(url, body) {
         }
 
     } catch (e) {
+        _stopChatTyping();
         _stopLiveStatus();
         if (!ownsPanel()) return;
         chatState.streamAbortController = null;
@@ -1151,6 +1177,7 @@ async function _sendChatStreaming(url, body) {
     }
 
     // 流结束：实时状态行撤掉，耗时汇总改由面板标题给出
+    _stopChatTyping();
     _stopLiveStatus();
     if (!ownsPanel()) return;
     chatState.streamAbortController = null;
