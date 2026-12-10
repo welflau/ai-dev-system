@@ -584,43 +584,68 @@ const adsShell = (() => {
 
     function _initRightResizer() {
         const layout = _layout();
+        const mainPanes = () => document.querySelectorAll('#projectPage .main-ws-pane-body');
         bindSidePanelResizer(document.getElementById('rwWidthResizer'), document.getElementById('rightWorkbench'), 360,
             width => {
                 state.rightWidth = width;
-                layout.style.setProperty('--ads-right-width', width + 'px');
+                // 自定义属性会继承给整棵子树，逐帧写等于让几万个节点重算样式。
+                // 拖动期间直接写不可继承的 grid 列，松手（onCommit）再还原成 --ads-right-width。
+                if (!layout.style.gridTemplateColumns) {
+                    // 主舞台内容（全量渲染的代码行 / iframe）按拖动前的宽度冻结，不逐帧重排，见 workspace.css。
+                    mainPanes().forEach(pane => {
+                        if (!pane.clientWidth) return;
+                        pane.classList.add('ws-width-frozen');
+                        pane.style.setProperty('--ads-pane-freeze-width', pane.clientWidth + 'px');
+                    });
+                }
+                const sidebar = layout.classList.contains('sidebar-collapsed') ? '0px' : 'var(--sidebar-width)';
+                layout.style.gridTemplateColumns = `${sidebar} minmax(0, 1fr) ${width}px`;
             },
-            () => _lsSet(KEYS.rightWidth, state.rightWidth));
+            () => {
+                layout.style.gridTemplateColumns = '';
+                layout.style.setProperty('--ads-right-width', state.rightWidth + 'px');
+                mainPanes().forEach(pane => {
+                    pane.classList.remove('ws-width-frozen');
+                    pane.style.removeProperty('--ads-pane-freeze-width');
+                });
+                _lsSet(KEYS.rightWidth, state.rightWidth);
+            });
     }
 
     function _initSplitResizer() {
         const handle = document.getElementById('rwResizer');
         if (!handle || handle.dataset.bound) return;
         handle.dataset.bound = '1';
-        handle.addEventListener('mousedown', (e) => {
-            if (state.rightMode !== 'split') return;
-            e.preventDefault();
-            handle.classList.add('dragging');
-            const body = document.getElementById('rwBody');
-            const onMove = (ev) => {
-                if (!body) return;
-                const rect = body.getBoundingClientRect();
-                if (rect.width < 40) return;
-                let ratio = (ev.clientX - rect.left) / rect.width;
-                ratio = Math.min(0.8, Math.max(0.2, ratio));
+        const ticketPane = document.getElementById('rwTicketPane');
+        const chatPane = document.getElementById('rwChatPane');
+        // 两个面板的可用总宽只在两次拖动之间变（外栏宽度 / 窗口）：每轮开头量一次，
+        // 外栏宽度变化时清掉，避免逐帧在写样式之后强制重排。
+        let base = 0;
+        new ResizeObserver(() => { base = 0; }).observe(document.getElementById('rwBody'));
+        const splitBounds = () => {
+            if (!base) base = ticketPane.getBoundingClientRect().width + chatPane.getBoundingClientRect().width;
+            return { min: base * 0.2, max: base * 0.8 };
+        };
+        // --rw-split-* 写在 .project-layout 上会被整棵子树继承，逐帧写等于全页重算样式；
+        // 拖动期间直接写两个面板的 flex，松手（onCommit）再还原成变量。
+        bindSidePanelResizer(handle, ticketPane, 0,
+            width => {
+                if (!base) return;
+                const ratio = width / base;
                 state.splitRatio = ratio;
+                ticketPane.style.flex = `${ratio} 1 0`;
+                chatPane.style.flex = `${1 - ratio} 1 0`;
+            },
+            () => {
+                ticketPane.style.flex = '';
+                chatPane.style.flex = '';
                 const layout = _layout();
-                layout?.style.setProperty('--rw-split-left', String(ratio));
-                layout?.style.setProperty('--rw-split-right', String(1 - ratio));
-            };
-            const onUp = () => {
-                handle.classList.remove('dragging');
-                document.removeEventListener('mousemove', onMove);
-                document.removeEventListener('mouseup', onUp);
+                layout?.style.setProperty('--rw-split-left', String(state.splitRatio));
+                layout?.style.setProperty('--rw-split-right', String(1 - state.splitRatio));
                 _lsSet(KEYS.splitRatio, state.splitRatio);
-            };
-            document.addEventListener('mousemove', onMove);
-            document.addEventListener('mouseup', onUp);
-        });
+                base = 0;
+            },
+            splitBounds);
     }
 
     function isProjectShell() {

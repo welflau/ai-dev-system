@@ -554,6 +554,12 @@ body.side-panel-resizing {
 
 body.side-panel-resizing .project-layout { transition: none; }
 
+/* 拖动聊天栏时冻结列表页面板内容宽度：大量项目卡片不逐帧重排，松手后按新宽度排一次。 */
+body.side-panel-resizing #projectListPage .global-panel { overflow-x: hidden; }
+body.side-panel-resizing #projectListPage .global-panel > * {
+    width: var(--ads-list-freeze-width, auto);
+}
+
 /* 列表页仍用 fixed 聊天腾位；项目页壳层用 Grid 第三列，禁止 margin 双预留 */
 body.chat-open #projectListPage {
     margin-right: var(--chat-panel-width, 600px);

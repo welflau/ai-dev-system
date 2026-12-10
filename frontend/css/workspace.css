@@ -182,12 +182,16 @@ body.shell-project #topbarChatToggle {
     width: 5px;
     flex-shrink: 0;
     cursor: col-resize;
+    touch-action: none;
     background: transparent;
     position: relative;
     z-index: 2;
 }
 .project-layout.right-split .rw-resizer {
     display: block;
+}
+.rw-resizer:focus-visible {
+    outline: none;
 }
 .rw-resizer::after {
     content: '';
@@ -199,8 +203,7 @@ body.shell-project #topbarChatToggle {
     background: var(--border);
     transition: background 0.15s, box-shadow 0.15s;
 }
-.rw-resizer:hover::after,
-.rw-resizer.dragging::after {
+.rw-resizer:is(:hover, :focus-visible, .dragging)::after {
     background: var(--primary);
     box-shadow: 0 0 6px rgba(79, 70, 229, 0.35);
 }
@@ -694,6 +697,14 @@ body.shell-project .main-ws-tabbar,
     min-width: 0;
     overflow: auto;
     background: var(--surface-code, var(--ads-c-1e1e2e));
+}
+/* 拖动右栏宽度时冻结主舞台内容宽度：全量渲染的代码行 / iframe 不逐帧重排，松手后按新宽度排一次。
+   只匹配外层拖动时标记的面板（.ws-width-frozen），内层「工单 | 对话」分隔条共用同一个 body 类。 */
+body.side-panel-resizing .main-ws-pane-body.ws-width-frozen {
+    overflow-x: hidden;
+}
+body.side-panel-resizing .main-ws-pane-body.ws-width-frozen > * {
+    width: var(--ads-pane-freeze-width);
 }
 .main-ws-attachment-text {
     max-width: 78ch;

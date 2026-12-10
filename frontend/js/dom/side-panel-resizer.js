@@ -1,8 +1,10 @@
 // Keep the drag bounds aligned with the CSS widths, which also clamp saved preferences on resize.
-function bindSidePanelResizer(handle, panel, minPixels, onResize, onCommit = () => {}) {
+// getBounds overrides the default bounds (and minPixels) for handles whose limits are not window-relative.
+function bindSidePanelResizer(handle, panel, minPixels, onResize, onCommit = () => {}, getBounds = null) {
     if (!handle || !panel) return;
 
-    const bounds = () => ({ min: Math.min(minPixels, Math.floor(window.innerWidth / 2)), max: Math.floor(window.innerWidth * 2 / 3) });
+    const bounds = () => getBounds ? getBounds()
+        : ({ min: Math.min(minPixels, Math.floor(window.innerWidth / 2)), max: Math.floor(window.innerWidth * 2 / 3) });
     const panelWidth = () => Math.round(panel.getBoundingClientRect().width);
     let drag;
 

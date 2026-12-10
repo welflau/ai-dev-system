@@ -1558,8 +1558,39 @@ export function initChatPanel() {
             handleChatDrop(e);
         });
     });
-    bindSidePanelResizer(document.getElementById('chatPanelResize'), document.getElementById('chatPanel'), 300,
-        width => document.documentElement.style.setProperty('--chat-panel-preferred-width', width + 'px'));
+    // 拖动期间不往 :root 写自定义属性（可继承，整篇文档逐帧重算样式），直接写不可继承的内联宽度；
+    // 松手后清掉内联，还原成 --chat-panel-preferred-width，clamp 和窄屏规则照常生效。
+    const chatPanel = document.getElementById('chatPanel');
+    const listPage = document.getElementById('projectListPage');
+    let reserves = false, drawers = [], frozen = [], width = 0;
+    bindSidePanelResizer(document.getElementById('chatPanelResize'), chatPanel, 300,
+        value => {
+            width = value;
+            if (!chatPanel.style.width) {
+                // 窄屏下 CSS 给列表页的 margin-right 是 0，此时不能再内联挤它
+                reserves = !!listPage && getComputedStyle(listPage).marginRight !== '0px';
+                drawers = [...document.querySelectorAll('.drawer.docked.active')];
+                // 列表页面板内容按拖动前的宽度冻结，大量项目卡片不逐帧重排，见 shell.css
+                frozen = [...document.querySelectorAll('#projectListPage .global-panel > *')];
+                frozen.forEach(el => el.style.setProperty('--ads-list-freeze-width', el.getBoundingClientRect().width + 'px'));
+            }
+            chatPanel.style.width = width + 'px';
+            if (reserves) {
+                listPage.style.marginRight = width + 'px';
+                drawers.forEach(drawer => { drawer.style.right = width + 'px'; });
+            }
+        },
+        () => {
+            chatPanel.style.width = '';
+            if (reserves) {
+                listPage.style.marginRight = '';
+                drawers.forEach(drawer => { drawer.style.right = ''; });
+                drawers = [];
+            }
+            frozen.forEach(el => el.style.removeProperty('--ads-list-freeze-width'));
+            frozen = [];
+            document.documentElement.style.setProperty('--chat-panel-preferred-width', width + 'px');
+        });
 }
 
 export {
