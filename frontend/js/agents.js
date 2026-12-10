@@ -1,6 +1,6 @@
 import { _linkifyTicketIds } from './activity-log.js';
 import { api } from './api.js';
-import { _chatInputHistory } from './chat-files.js';
+import { _chatInputHistory, _restoreChatInputAttachments } from './chat-files.js';
 import { abortChatStreaming } from './chat-sessions.js';
 import { autoResizeChatInput } from './commands.js';
 import { createRenderActions } from './dom/list-controls.js';
@@ -1115,6 +1115,8 @@ export function initAgents() {
                 chatState.chatSending = false;
                 if (input && prevMsg) {
                     input.value = prevMsg;
+                    // 中止后重新发送时，那条消息带的图片 / 文档也要还在
+                    _restoreChatInputAttachments(0);
                     autoResizeChatInput?.();
                     input.focus();
                 }

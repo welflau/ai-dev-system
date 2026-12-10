@@ -2,7 +2,7 @@ import { showToast, updateProjRepoName } from './agents.js';
 import { api, originalApi, requestRaw } from './api.js';
 import { appendMcpActionCard } from './automation.js';
 import {
-    _rememberChatInput, copyChatBubble, doConfirmSaveDoc, extractPathFromGitMsg,
+    _rememberChatInput, _snapshotChatAttachments, copyChatBubble, doConfirmSaveDoc, extractPathFromGitMsg,
     formatAssistantChatContent, formatChatContent, generatedToolImages, openChatImageViewer, openRepoFileFromChat, openTicketInChat,
     saveChatBubbleToFile, saveChatBubbleToRepo,
 } from './chat-files.js';
@@ -209,8 +209,8 @@ async function sendChatMessage() {
     const input = document.getElementById('chatInput');
     const message = input?.value.trim() || '';
 
-    // 发送前将内容存入历史（守卫之前执行，所有模式均保存）
-    _rememberChatInput(message);
+    // 发送前将内容存入历史（守卫之前执行，所有模式均保存）；附件一起记下，上键回溯时捞回
+    _rememberChatInput(message, _snapshotChatAttachments());
 
     if (chatState.chatSending || (chatState.chatMode !== 'global' && chatState.chatMode !== 'group')) return;
 

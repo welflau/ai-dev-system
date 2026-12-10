@@ -1,7 +1,7 @@
 import { showToast } from './agents.js';
 import { api, originalApi } from './api.js';
 import { _chatThinkingFinish, sendChatMessage } from './chat-compose.js';
-import { _chatInputHistory, _rememberChatInput, formatChatContent } from './chat-files.js';
+import { _chatInputHistory, _rememberChatInput, _restoreChatInputAttachments, _snapshotChatAttachments, formatChatContent } from './chat-files.js';
 import { _nextCardId, _saveGlobalChatToStorage, removeChatDoc } from './chat-panel.js';
 import { abortChatStreaming } from './chat-sessions.js';
 import { _openTasksPanel } from './chat-thinking.js';
@@ -581,6 +581,8 @@ function handleChatKeydown(e) {
             chatState.chatSending = false;
             if (input && prevMsg) {
                 input.value = prevMsg;
+                // 中止后重新发送时，那条消息带的图片 / 文档也要还在
+                _restoreChatInputAttachments(0);
                 autoResizeChatInput();
                 input.focus();
             }
@@ -642,13 +644,16 @@ function handleChatKeydown(e) {
 
         e.preventDefault();
         if (chatState.chatHistoryIdx === -1) {
-            // 首次按上键，保存当前草稿
+            // 首次按上键，保存当前草稿（文字和还没发送的附件）
             chatState.chatInputDraft = val;
+            chatState.chatInputDraftAttachments = _snapshotChatAttachments();
         }
         chatState.chatHistoryIdx = Math.min(chatState.chatHistoryIdx + 1, _chatInputHistory.length - 1);
         input.value = _chatInputHistory[chatState.chatHistoryIdx];
         input.selectionStart = input.selectionEnd = input.value.length;
         autoResizeChatInput();
+        // 那条消息当时带的图片 / 文档一起捞回待发送区
+        _restoreChatInputAttachments(chatState.chatHistoryIdx);
         return;
     }
 
@@ -659,6 +664,7 @@ function handleChatKeydown(e) {
         input.value = chatState.chatHistoryIdx === -1 ? chatState.chatInputDraft : _chatInputHistory[chatState.chatHistoryIdx];
         input.selectionStart = input.selectionEnd = input.value.length;
         autoResizeChatInput();
+        _restoreChatInputAttachments(chatState.chatHistoryIdx);
         return;
     }
 

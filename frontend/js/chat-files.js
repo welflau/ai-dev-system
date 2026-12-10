@@ -3,7 +3,7 @@ import { showToast } from './agents.js';
 import { api, requestRaw } from './api.js';
 import {
     _destroyAllSplitPanes, _docChipIconText, _updateFullscreenProjectLabel,
-    renderChatDocPreviews, toggleChatFullscreen, toggleChatPanel,
+    renderChatDocPreviews, renderChatImagePreviews, toggleChatFullscreen, toggleChatPanel,
 } from './chat-panel.js';
 import { loadTicketConversations, newChatSession, refreshSessionMaterials } from './chat-sessions.js';
 import { _openLocalImageFile } from './chat-thinking.js';
@@ -1814,17 +1814,90 @@ const _chatInputHistory = (() => {
 
 
 
+// 与 _chatInputHistory 逐条对齐的附件快照（{ images, docs } 或 null）。
+// 图片是 base64，单条会比较大：用单独的 key 存 localStorage，配额不够时退化成只留非 base64 的引用。
+const _CHAT_INPUT_ATTACHMENTS_KEY = 'chatInputAttachments';
+
+function _loadChatInputAttachments() {
+    try {
+        const raw = JSON.parse(localStorage.getItem(_CHAT_INPUT_ATTACHMENTS_KEY) || '[]');
+        if (Array.isArray(raw)) {
+            // 与历史逐条对齐（历史可能比上次存的附件新/旧），再按最新历史补位
+            while (raw.length < _chatInputHistory.length) raw.push(null);
+            raw.length = _chatInputHistory.length;
+            return raw;
+        }
+    } catch { /* 解析失败或超限时退回空快照 */ }
+    return _chatInputHistory.map(() => null);
+}
+
+let _chatInputAttachments = _loadChatInputAttachments();
+
+function _persistChatInputAttachments() {
+    // 先原样存；localStorage 空间不够（base64 图片太多/太大）时，退化成只留非 base64 图片与文档元信息
+    for (const stripBase64 of [false, true]) {
+        const data = stripBase64
+            ? _chatInputAttachments.map(att => att ? {
+                ...att,
+                images: (att.images || []).filter(src => !String(src).startsWith('data:')),
+                docs: (att.docs || []).map(doc => ({ ...doc, text: undefined })),
+            } : null)
+            : _chatInputAttachments;
+        try {
+            localStorage.setItem(_CHAT_INPUT_ATTACHMENTS_KEY, JSON.stringify(data));
+            return;
+        } catch { /* 继续降级或放弃 */ }
+    }
+}
+
+// 只给最近 N 条历史保留附件，避免 base64 越攒越占内存
+const _CHAT_INPUT_ATTACHMENT_KEEP = 20;
+
+/** 让附件槽位数与历史条数一致（刷新后历史从 localStorage 回来但没有附件，补 null） */
+function _syncChatAttachmentSlots() {
+    while (_chatInputAttachments.length < _chatInputHistory.length) _chatInputAttachments.push(null);
+    while (_chatInputAttachments.length > _chatInputHistory.length) _chatInputAttachments.pop();
+}
+
+/** 当前待发送的图片 / 文档快照；没有附件时为 null */
+function _snapshotChatAttachments() {
+    const images = [...chatState.chatPendingImages];
+    const docs = chatState.chatPendingDocs.map(doc => ({ ...doc }));
+    return (images.length || docs.length) ? { images, docs } : null;
+}
+
+/** 上键 / 下键回溯到第 index 条（-1 = 按上键之前的草稿）时，把那条的附件也放回待发送区 */
+function _restoreChatInputAttachments(index) {
+    const att = index >= 0 ? _chatInputAttachments[index] : chatState.chatInputDraftAttachments;
+    chatState.chatPendingImages = [...(att?.images || [])];
+    chatState.chatPendingDocs = (att?.docs || []).map(doc => ({ ...doc }));
+    renderChatImagePreviews();
+    renderChatDocPreviews();
+}
+
 /** 把一次输入（普通消息 / 斜杠命令）压进上下键回溯历史 ——
  *  原来只有 sendChatMessage 里存，斜杠命令走单独分支就被漏掉，上翻找不到。
- *  连续重复的输入跟最近一条相同时不再推一次，避免历史里一长串重复项。*/
-function _rememberChatInput(message) {
+ *  连续重复的输入跟最近一条相同时不再推一次，避免历史里一长串重复项。
+ *  attachments 是这条输入附带的图片 / 文档（见 _snapshotChatAttachments），回溯时一起捞回。*/
+function _rememberChatInput(message, attachments) {
     if (message && message !== _chatInputHistory[0]) {
+        _syncChatAttachmentSlots();
         _chatInputHistory.unshift(message);
-        if (_chatInputHistory.length > 50) _chatInputHistory.pop();
+        _chatInputAttachments.unshift(attachments || null);
+        if (_chatInputHistory.length > 50) { _chatInputHistory.pop(); _chatInputAttachments.pop(); }
+        _chatInputAttachments.forEach((att, i) => {
+            if (att && i >= _CHAT_INPUT_ATTACHMENT_KEEP) _chatInputAttachments[i] = null;
+        });
         try { localStorage.setItem('chatInputHistory', JSON.stringify(_chatInputHistory)); } catch {}
+    } else if (message) {
+        // 与最近一条相同：历史不重复推，附件以这一次为准
+        _syncChatAttachmentSlots();
+        _chatInputAttachments[0] = attachments || null;
     }
+    _persistChatInputAttachments();
     chatState.chatHistoryIdx = -1;
     chatState.chatInputDraft = '';
+    chatState.chatInputDraftAttachments = null;
 }
 
 /**
@@ -1835,6 +1908,8 @@ export {
     _absPathForOpenTab,
     _chatFileTabId,
     _chatInputHistory,
+    _restoreChatInputAttachments,
+    _snapshotChatAttachments,
     _collectChatPathHints,
     _exitChatFullscreenSoft,
     _isClickableFilePath,

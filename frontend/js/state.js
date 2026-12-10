@@ -70,6 +70,7 @@ export const chatState = {
     chatFileTabs: [],
     chatHistoryIdx: -1,
     chatInputDraft: '',
+    chatInputDraftAttachments: null,   // 首次按上键时的待发送附件，回到草稿时还原
     slashCommands: [],
     slashCommandsProjectId: '',
 };
