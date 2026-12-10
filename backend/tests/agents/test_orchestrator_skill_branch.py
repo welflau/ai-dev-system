@@ -817,8 +817,12 @@ def test_process_ticket_calls_execute_assigned_agent():
     skill stage 落到「未知任务」。"""
     backend = Path(__file__).resolve().parents[2]
     # process_ticket 的步骤已搬到 ticket_pipeline，调用点跟着过去了。
+    # 协程先建好再 await：带 dispatch_run_id 时交给 run_until_paused（中途可暂停），
+    # 否则直接 await。
     pipeline = (backend / "orchestration" / "ticket_pipeline.py").read_text(encoding="utf-8")
-    assert "await orch._execute_assigned_agent(" in pipeline
+    assert "execute = orch._execute_assigned_agent(agent_name, action, context)" in pipeline
+    assert "run_until_paused(run.db,project_id,ticket_id,run.run_id,execute," in pipeline
+    assert "result = await execute" in pipeline
     for name in ("orchestrator.py", "orchestration/ticket_pipeline.py"):
         text = (backend / name).read_text(encoding="utf-8")
         assert "result = await agent.execute(action, context)" not in text, name

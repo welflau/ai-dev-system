@@ -66,6 +66,12 @@ _AGENTS_DEPLOY_MODULE = "agents.deploy"
 _ACTIONS_DIAGNOSE_TICKET_MODULE = "actions.diagnose_ticket"
 _ACTIONS_KNOWLEDGE_DISTILL_MODULE = "actions.knowledge_distill"
 _ACTIONS_UE_EDITOR_CONTROL_MODULE = "actions.ue_editor_control"
+# L2 的 config 与 L3 的动作 / 插件要用到的 L1 模块。跨层律不允许它们静态直连，
+# 统一经这里按模块对象取：调用处再取属性，测试打在源模块上的桩照样生效。
+_CLI_ADAPTERS_MODULE = "llm.cli.adapters"
+_LIGHTAI_PAUSE_MODULE = "services.lightai_pause"
+_TRIAL_REUSE_MODULE = "services.trial_reuse"
+_PROJECT_REPOSITORY_SETUP_MODULE = "services.project_repository_setup"
 
 _handlers: Dict[str, Any] = {}
 
@@ -93,6 +99,27 @@ def _resolve(name: str, module_name: str, attr: str | None = None):
 def get_orchestrator():
     """返回 TicketOrchestrator 单例；未加载/未注册时返回 None。"""
     return _resolve("orchestrator", _ORCHESTRATOR_MODULE, "orchestrator")
+
+
+def saved_agy_cli_values(cli_cmd: str, cli_model: str) -> tuple[str, str]:
+    """agy 的 CLI 命令 / 模型取值规则；适配器未加载时原样返回。"""
+    resolve_values = _resolve("cli.saved_agy_values", _CLI_ADAPTERS_MODULE, "saved_agy_cli_values")
+    return (cli_cmd, cli_model) if resolve_values is None else resolve_values(cli_cmd, cli_model)
+
+
+def lightai_pause():
+    """返回 services.lightai_pause 模块对象；调用处动态取属性。"""
+    return _resolve(_LIGHTAI_PAUSE_MODULE, _LIGHTAI_PAUSE_MODULE)
+
+
+def trial_reuse():
+    """返回 services.trial_reuse 模块对象；调用处动态取属性。"""
+    return _resolve(_TRIAL_REUSE_MODULE, _TRIAL_REUSE_MODULE)
+
+
+def project_repository_setup():
+    """返回 services.project_repository_setup 模块对象；调用处动态取属性。"""
+    return _resolve(_PROJECT_REPOSITORY_SETUP_MODULE, _PROJECT_REPOSITORY_SETUP_MODULE)
 
 
 def chat_api():

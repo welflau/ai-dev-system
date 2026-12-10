@@ -15,7 +15,7 @@ import asyncio
 import json
 import shutil
 from git_policy import new_policy
-from services.project_repository_setup import _prepare_repository
+import runtime_facade
 from pathlib import Path
 import logging
 import os
@@ -29,6 +29,15 @@ from database import db
 from utils import generate_id, now_iso
 
 logger = logging.getLogger("actions.chat.create_project")
+
+
+def _prepare_repository(*args, **kwargs):
+    """转发 services.project_repository_setup._prepare_repository。
+
+    动作（L3）不能静态导入 services（L1，跨层律），经 L0 门面 runtime_facade 取；
+    这里保留本模块内的同名入口，调用方和测试不用改。
+    """
+    return runtime_facade.project_repository_setup()._prepare_repository(*args, **kwargs)
 
 
 class CreateProjectAction(ActionBase):

@@ -6,6 +6,7 @@ import asyncio
 import config
 import logging
 import re
+import runtime_facade
 from pathlib import Path
 from typing import Any, Dict, Optional
 
@@ -340,7 +341,8 @@ class GenVideoAction(ActionBase):
 
     async def _run_lightai(self, context, *, dest, out_dir, filename, prompt, duration,
                            ratio, resolution, engine, command):
-        from services import lightai_pause
+        # 插件动作（L3）不能静态导入 services（L1，跨层律）：经门面取模块对象
+        lightai_pause = runtime_facade.lightai_pause()
         if not config.settings.LIGHTAI_API_KEY:
             await lightai_pause.stop(context, "missing")
             task_id = await self._trace(context, command, str(out_dir), "error")
@@ -467,7 +469,7 @@ class GenVideoAction(ActionBase):
         )
 
     async def run(self, context: Dict[str, Any]) -> ActionResult:
-        from services.lightai_pause import dispatch_stopped
+        dispatch_stopped = runtime_facade.lightai_pause().dispatch_stopped
         if await dispatch_stopped(context):
             return ActionResult(success=False, error="本次派单已停止，不能提交视频")
         stage = context.get("skill_id") or (context.get("sop_config") or {}).get("skill_id")
@@ -496,8 +498,8 @@ class GenVideoAction(ActionBase):
                 number = plan.number(filename)
                 if (stage == "director-clip-trial") != (number == 1):
                     raise ValueError("试片阶段只生成片段01，批量阶段只生成后续片段。")
-                from services.trial_reuse import reuse_before_generation
-                from services.lightai_pause import saved_output
+                reuse_before_generation = runtime_facade.trial_reuse().reuse_before_generation
+                saved_output = runtime_facade.lightai_pause().saved_output
                 saved = await saved_output(context,plan.folder/"video"/filename,"video")
                 if saved:
                     return ActionResult(success=True,data={"reused":True,"filename":filename},

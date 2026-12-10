@@ -36,7 +36,9 @@ exclude_dirs = [
 # 显式列在 L0 可避免被 L3 的 "skills" / L1 的 "sop..." 前缀误归层。
 L0 = ["actions.base", "actions.public_tools", "actions.host_operations", "actions.legacy_chat", "plugins.registry", "contracts", "models", "llm.protocol", "llm.calls", "llm.json_values", "llm.public_config",
         "runtime_facade", "pipeline_view", "workflow_contracts", "chat_tool_labels", "skill_compat", "project_traits", "time_utils", "optional_effects", "ticket_stages", "skills.frontmatter", "sop.matching",
-      "hooks.types", "query_engine.events", "aicr.scene", "ci.strategies.base"]
+      "hooks.types", "query_engine.events", "aicr.scene", "ci.strategies.base",
+      # 零依赖叶子：git_manager（L2）与 app_runtime / ci_pipeline（L1）共用，两边都能依赖。
+      "background_commands"]
 # orchestration：从 orchestrator.py 拆出的编排子模块（结果处理器等），与 orchestrator 同层。
 L1 = ["orchestrator", "orchestration", "sop.loader", "sop.workflow_composer",
       "llm_client", "llm", "api", "services", "app_runtime", "main",

@@ -69,17 +69,23 @@ def test_create_gives_up_after_429_deadline(monkeypatch, _fast_retry):
     assert task_id is None
 
 
-def test_create_returns_none_on_401(monkeypatch):
-    """401（key 过期）不重试，直接失败。"""
+def test_create_raises_auth_error_on_401(monkeypatch):
+    """401（key 过期）不重试，抛 LightAIAuthError。
+
+    调用方（gen_image / process_image_request）靠这个异常把失败归类成「鉴权失败」
+    并暂停后续生图；返回 None 会被当成普通的「生成失败」。
+    """
+    calls = {"n": 0}
+
     def post(path, body, timeout=60):
+        calls["n"] += 1
         raise _http_error(401, "API key has expired")
 
     monkeypatch.setattr(ip, "_lightai_post", post)
 
-    task_id = _run(ip._create_lightai_task(
-        {"prompt": "a cat", "engine": "gemini"}
-    ))
-    assert task_id is None
+    with pytest.raises(ip.LightAIAuthError):
+        _run(ip._create_lightai_task({"prompt": "a cat", "engine": "gemini"}))
+    assert calls["n"] == 1, "401 不该重试"
 
 
 def test_create_and_poll_returns_both(monkeypatch):

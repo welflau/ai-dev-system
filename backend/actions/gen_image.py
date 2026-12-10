@@ -29,6 +29,7 @@ from __future__ import annotations
 import config
 import logging
 import re
+import runtime_facade
 from pathlib import Path
 from typing import Any, Dict, Optional
 
@@ -148,7 +149,8 @@ class GenImageAction(ActionBase):
     # ──────────────────────── 执行 ────────────────────────
 
     async def run(self, context: Dict[str, Any]) -> ActionResult:
-        from services import lightai_pause
+        # 动作（L3）不能静态导入 services（L1，跨层律）：经门面取模块对象，调用处再取属性
+        lightai_pause = runtime_facade.lightai_pause()
         if await lightai_pause.dispatch_stopped(context):
             return ActionResult(success=False, error="本次派单已停止，不能提交图片")
         prompt = (context.get("prompt") or "").strip()

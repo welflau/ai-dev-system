@@ -17,7 +17,7 @@ from typing import Any, Dict, List, Optional
 from datetime import datetime
 
 from config import BASE_DIR
-from app_runtime.background_commands import run_background
+from background_commands import run_background
 from repositories import git_history
 from git_policy import DeliveryConflict
 

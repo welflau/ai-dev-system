@@ -5,11 +5,14 @@ import os
 import sys
 from pathlib import Path
 from dotenv import load_dotenv, dotenv_values
-from llm.cli.adapters import saved_agy_cli_values
+# L2 的 config 不能静态依赖 L1 的 llm.cli.adapters（跨层律），经 L0 门面按模块名取。
+from runtime_facade import saved_agy_cli_values
 
 # Explicit launcher settings must also reach the skill subprocesses it starts.
 _LAUNCH_PORT = os.environ.get("PORT")
 _LAUNCH_H3_ENABLED = os.environ.get("MINIMAX_H3_ENABLED")
+# 显式指定的数据库路径同样优先：跑测试时给它一个临时库，才不会被下面的 .env 改回正在使用的开发库。
+_LAUNCH_DB_PATH = os.environ.get("DB_PATH")
 
 # PyInstaller 打包后：资源在 sys._MEIPASS，可写数据放 exe 旁
 _FROZEN = getattr(sys, "frozen", False)
@@ -39,7 +42,9 @@ try:
         if _k == "MINIMAX_H3_ENABLED" and _LAUNCH_H3_ENABLED is not None:
             continue
         # An explicitly empty CLI model means agy should pick its own default.
-        if (_v or (_k == "LLM_CLI_MODEL" and _v == "")) and not (_k == "PORT" and _LAUNCH_PORT):
+        if (_v or (_k == "LLM_CLI_MODEL" and _v == "")) and not (
+            (_k == "PORT" and _LAUNCH_PORT) or (_k == "DB_PATH" and _LAUNCH_DB_PATH)
+        ):
             os.environ[_k] = _v
 except Exception:
     pass

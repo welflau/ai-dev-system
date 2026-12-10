@@ -23,9 +23,16 @@ def test_active_follows_project_traits():
     assert content["content"]["active"] is True
     assert content["h5"]["active"] is False
 
-    h5 = {p["id"]: p for p in list_ads_plugins(traits=["framework:phaser"])}
+    # H5：平台是网页，且（Phaser 或游戏类）才启用；桌面 / 服务类项目不启用
+    h5 = {p["id"]: p for p in list_ads_plugins(traits=["platform:web", "framework:phaser"])}
     assert h5["h5"]["active"] is True
     assert h5["ue5"]["active"] is False
+    as_game = {p["id"]: p for p in list_ads_plugins(traits=["platform:web", "category:game"])}
+    assert as_game["h5"]["active"] is True
+    no_platform = {p["id"]: p for p in list_ads_plugins(traits=["framework:phaser"])}
+    assert no_platform["h5"]["active"] is False
+    desktop = {p["id"]: p for p in list_ads_plugins(traits=["platform:web", "category:game", "platform:desktop"])}
+    assert desktop["h5"]["active"] is False
 
     video = {p["id"]: p for p in list_ads_plugins(traits=["category:video", "pipeline:video"])}
     assert video["director"]["active"] is True
