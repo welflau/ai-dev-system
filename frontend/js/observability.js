@@ -546,42 +546,66 @@ async function _loadAiGenTasksPanel() {
     }
 }
 
+// 明细列表的状态过滤：点击顶部的计数卡切换，再点一次显示全部
+let _aiGenTasksStatusFilter = '';
+
+function _aiGenStatusLabel(status) {
+    return { waiting: '等待', running: '进行中', done: '完成',
+             failed: '失败', tracking_lost: '跟踪中断' }[status] || status;
+}
+
+function _setAiGenTasksFilter(status) {
+    _aiGenTasksStatusFilter = _aiGenTasksStatusFilter === status ? '' : status;
+    _loadAiGenTasksPanel();
+}
+
 function _renderAiGenTasksPanel(d) {
+    const controls = createRenderActions();
     const body = document.getElementById('aiGenTasksPanelBody');
     if (!body) return;
     const c = d.counts || {};
     const tasks = d.tasks || [];
+    const filter = _aiGenTasksStatusFilter;
 
-    // 三态计数 + 失败数
+    // 分状态计数（可点击过滤）
     let html = '<div style="display:flex;gap:6px;margin-bottom:10px;">';
     const stats = [
-        ['⏳ 等待', c.waiting || 0, 'var(--warning)'],
-        ['⚙️ 进行中', c.running || 0, 'var(--primary-light, #7aa2f7)'],
-        ['✅ 完成', c.done || 0, 'var(--success)'],
-        ['❌ 失败', c.failed || 0, 'var(--error)'],
+        ['waiting', c.waiting || 0, 'var(--warning)'],
+        ['running', c.running || 0, 'var(--primary-light, #7aa2f7)'],
+        ['done', c.done || 0, 'var(--success)'],
+        ['failed', c.failed || 0, 'var(--error)'],
     ];
-    if (c.tracking_lost) stats.push(['跟踪中断', c.tracking_lost, 'var(--warning)']);
-    stats.forEach(s => {
-        html += '<div style="flex:1;text-align:center;padding:6px 2px;border:1px solid var(--border);border-radius:6px;">'
-            + '<div style="font-size:16px;font-weight:700;color:' + s[2] + ';">' + s[1] + '</div>'
-            + '<div style="font-size:10px;color:var(--text-muted);">' + s[0] + '</div>'
+    if (c.tracking_lost) stats.push(['tracking_lost', c.tracking_lost, 'var(--warning)']);
+    const icons = { waiting: '⏳', running: '⚙️', done: '✅', failed: '❌', tracking_lost: '👁' };
+    stats.forEach(([key, count, color]) => {
+        const active = filter === key;
+        html += '<div data-filter-status="' + key + '" ' + controls.click(() => _setAiGenTasksFilter(key))
+            + ' title="点击只看「' + _aiGenStatusLabel(key) + (active ? '」，再点一次显示全部' : '」') + '"'
+            + ' style="flex:1;text-align:center;padding:6px 2px;border:1px solid ' + (active ? color : 'var(--border)')
+            + ';border-radius:6px;cursor:pointer;' + (active ? 'background:rgba(255,255,255,0.06);' : '') + '">'
+            + '<div style="font-size:16px;font-weight:700;color:' + color + ';">' + count + '</div>'
+            + '<div style="font-size:10px;' + (active ? 'color:' + color + ';' : 'color:var(--text-muted);') + '">' + icons[key] + ' ' + _aiGenStatusLabel(key) + '</div>'
             + '</div>';
     });
     html += '</div>';
     html += '<div class="hooks-empty" style="margin-bottom:8px;">累计提交 ' + (d.total ?? 0)
-        + ' 个任务（下面显示最近 ' + tasks.length + ' 条）</div>';
+        + ' 个任务（下面显示最近 ' + tasks.length + ' 条'
+        + (filter ? ' · 已筛选「' + _aiGenStatusLabel(filter) + '」' : '') + '）</div>';
 
     html += '<div class="hooks-section-title">明细</div>';
-    if (!tasks.length) {
-        html += '<div class="hooks-empty">暂无 AI 生成任务记录。提交一次生图或生视频后这里会有数据。</div>';
-        body.innerHTML = html;
+    const shown = filter ? tasks.filter(t => t.status === filter) : tasks;
+    if (!shown.length) {
+        html += '<div class="hooks-empty">' + (filter
+            ? '最近 ' + tasks.length + ' 条里没有「' + _aiGenStatusLabel(filter) + '」状态的任务。再点一次计数卡显示全部。'
+            : '暂无 AI 生成任务记录。提交一次生图或生视频后这里会有数据。') + '</div>';
+        controls.mount(body, html);
         return;
     }
     const statusMeta = { waiting: ['⏳', 'var(--warning)'], running: ['⚙️', 'var(--primary-light, #7aa2f7)'],
                          done: ['✅', 'var(--success)'], failed: ['❌', 'var(--error)'],
                          tracking_lost: ['跟踪中断', 'var(--warning)'] };
     html += '<table class="hooks-table"><thead><tr><th>状态</th><th>类型</th><th>来源</th><th>任务 / 描述</th></tr></thead><tbody>';
-    tasks.forEach(t => {
+    shown.forEach(t => {
         const sm = statusMeta[t.status] || ['•', 'var(--text-muted)'];
         const label = (t.prompt || t.id || '').slice(0, 24);
         const times = _aiTaskTimes(t);
@@ -595,7 +619,7 @@ function _renderAiGenTasksPanel(d) {
             + '</tr>';
     });
     html += '</tbody></table>';
-    body.innerHTML = html;
+    controls.mount(body, html);
 }
 
 /** 任务的时间行：发起 / 结束 / 耗时。接口给的是 ISO 串（utils.now_iso），这里只做截取显示 */
