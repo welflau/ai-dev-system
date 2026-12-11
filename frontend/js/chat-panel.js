@@ -1424,6 +1424,8 @@ function setChatMode(mode, { deferHistory = false } = {}) {
 
     // 切走群聊模式时收起黑板侧栏
     _applyGroupBoardPlacement();
+    // 切走群聊模式时收起群成员面板（面板渲染在 group-chat.js，这里只动显隐 class）
+    if (mode !== 'group') document.body.classList.remove('chat-members-right');
 }
 
 /**

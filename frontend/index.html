@@ -2214,6 +2214,14 @@
         <div class="chat-panel-body" id="chatPanelBody">
             <!-- 群聊黑板侧栏：全屏时黑板卡片放这里（左侧），非全屏时黑板内联进消息流 -->
             <div id="groupBoardSidebar"></div>
+            <!-- 群成员面板：群聊页签右键 →「成员列表」打开（右侧悬浮栏，与黑板侧栏对称） -->
+            <div id="groupMembersPanel">
+                <div class="gmp-header">
+                    <span id="groupMembersTitle">👥 群成员</span>
+                    <button class="btn-icon" data-ui-action="toggleGroupMembersPanel" title="关闭">✕</button>
+                </div>
+                <div id="groupMembersList" class="gmp-list"></div>
+            </div>
             <!-- AI助手 / 工单 Tab 共用容器 -->
             <div class="chat-messages" id="chatMessages">
                 <div class="chat-welcome">

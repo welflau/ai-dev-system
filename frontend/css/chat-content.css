@@ -197,6 +197,89 @@ body.chat-board-left #groupBoardSidebar {
     margin: 0;
 }
 
+/* 群成员面板：群聊页签右键 →「成员列表」。右侧悬浮栏（绝对定位，不参与 flex，
+   会话列保持原居中位置不动），与黑板侧栏对称：黑板在左、成员在右。 */
+#groupMembersPanel {
+    position: absolute;
+    right: 12px;
+    top: 0;
+    bottom: 0;
+    /* 成员列表内容就 ~280px：固定窄宽贴住内容，不留大片空白 */
+    width: 300px;
+    max-width: calc(100% - 24px);
+    overflow-y: auto;
+    box-sizing: border-box;
+    border-left: 1px solid var(--border);
+    background: var(--bg);
+    z-index: 5;
+    display: none;
+    flex-direction: column;
+}
+/* 仅面板激活时给 chatPanelBody 加定位上下文（常态布局零影响） */
+body.chat-members-right .chat-panel > #chatPanelBody {
+    position: relative;
+}
+body.chat-members-right #groupMembersPanel {
+    display: flex;
+}
+.gmp-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 10px 12px;
+    border-bottom: 1px solid var(--border);
+    flex-shrink: 0;
+    font-size: 12px;
+    font-weight: 600;
+    position: sticky;
+    top: 0;
+    background: var(--bg);
+    z-index: 1;
+}
+.gmp-list {
+    flex: 1;
+    padding: 8px;
+}
+.gmp-member {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 6px 8px;
+    border-radius: 8px;
+}
+.gmp-member:hover {
+    background: var(--bg-elevated);
+}
+.gmp-avatar {
+    width: 28px;
+    height: 28px;
+    border-radius: 50%;
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 14px;
+}
+.gmp-name {
+    font-size: 12px;
+    font-weight: 600;
+}
+.gmp-badge {
+    font-size: 10px;
+    padding: 1px 6px;
+    border-radius: 4px;
+    background: var(--primary);
+    color: #fff;
+    flex-shrink: 0;
+}
+.gmp-desc {
+    font-size: 10px;
+    color: var(--text-muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
 
 .chat-msg {
     display: flex;

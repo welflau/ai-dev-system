@@ -4,6 +4,7 @@ import { api, requestRaw } from './api.js';
 import { appendGroupAgentBubble } from './chat-compose.js';
 import { _linkifyErrors, formatChatContent, openRepoFileFromChat } from './chat-files.js';
 import { _appendGroupError, _renderGroupWelcome, _sessionApiBase, newChatSession } from './chat-sessions.js';
+import { setChatMode } from './chat-panel.js';
 import { _AGENT_MENTIONS, getStatusColor, scrollChatToBottom } from './commands.js';
 import { createRenderActions } from './dom/list-controls.js';
 import { escapeHtml } from './dom/text.js';
@@ -199,6 +200,82 @@ function _syncGroupBoardPlacement() {
         if (c) groupContainer.appendChild(c);
     }
     _applyGroupBoardPlacement();
+}
+
+// ==================== 群成员面板（群聊页签右键 → 成员列表） ====================
+
+/** 群成员清单：用户（群主）+ 4 个 Agent（OrchestratorAgent 为 PM），与后端 _AGENT_CONFIG 对齐 */
+function _groupMembers() {
+    return [
+        { name: '我（用户）', emoji: '👤', color: '#e6a817', desc: '发起讨论、最终拍板', badge: '群主' },
+        ..._AGENT_MENTIONS.map(a => ({
+            name: a.name, emoji: a.emoji, color: a.color, desc: a.desc,
+            badge: a.name === 'OrchestratorAgent' ? 'PM' : '',
+        })),
+    ];
+}
+
+/** 渲染成员列表（面板打开 / 群成员变化时调用） */
+function _renderGroupMembersPanel() {
+    const list = document.getElementById('groupMembersList');
+    const title = document.getElementById('groupMembersTitle');
+    if (!list) return;
+    const members = _groupMembers();
+    if (title) title.textContent = `👥 群成员 · ${members.length}`;
+    const controls = createRenderActions();
+    controls.mount(list, members.map(m => `
+        <div class="gmp-member">
+            <span class="gmp-avatar" style="background:${m.color}20;border:1.5px solid ${m.color}40;">${m.emoji}</span>
+            <div style="min-width:0;flex:1;">
+                <div style="display:flex;align-items:center;gap:6px;">
+                    <span class="gmp-name" style="color:${m.color};">${escapeHtml(m.name)}</span>
+                    ${m.badge ? `<span class="gmp-badge">${escapeHtml(m.badge)}</span>` : ''}
+                </div>
+                ${m.desc ? `<div class="gmp-desc" title="${escapeHtml(m.desc)}">${escapeHtml(m.desc)}</div>` : ''}
+            </div>
+        </div>`).join(''));
+}
+
+/** 开/关群成员面板（force=true/false/缺省=切换） */
+function toggleGroupMembersPanel(force) {
+    const panel = document.getElementById('groupMembersPanel');
+    if (!panel) return;
+    const show = force !== undefined ? !!force : !document.body.classList.contains('chat-members-right');
+    if (show) _renderGroupMembersPanel();
+    document.body.classList.toggle('chat-members-right', show);
+}
+
+let _groupTabMenuEl = null;
+
+function _closeGroupTabMenu() {
+    _groupTabMenuEl?.remove();
+    _groupTabMenuEl = null;
+}
+
+/** 群聊页签右键菜单（当前仅一项：成员列表） */
+function openGroupTabMenu(event) {
+    event.preventDefault();
+    event.stopPropagation();   // 别冒泡到 document 的关闭监听，否则刚开的菜单立刻被关
+    _closeGroupTabMenu();
+    _groupTabMenuEl = document.createElement('div');
+    _groupTabMenuEl.style.cssText = `position:fixed;z-index:10000;min-width:132px;
+        background:var(--bg-elevated);border:1px solid var(--border);border-radius:8px;
+        box-shadow:0 8px 24px rgba(0,0,0,.35);padding:4px;font-size:12px;color:var(--text);`;
+    const item = document.createElement('div');
+    item.textContent = '👥 成员列表';
+    item.style.cssText = 'padding:7px 12px;border-radius:6px;cursor:pointer;';
+    item.addEventListener('mouseenter', () => { item.style.background = 'var(--bg)'; });
+    item.addEventListener('mouseleave', () => { item.style.background = 'transparent'; });
+    item.addEventListener('click', () => {
+        _closeGroupTabMenu();
+        if (chatState.chatMode !== 'group') setChatMode('group');
+        toggleGroupMembersPanel(true);
+    });
+    _groupTabMenuEl.appendChild(item);
+    document.body.appendChild(_groupTabMenuEl);
+    const rect = _groupTabMenuEl.getBoundingClientRect();
+    _groupTabMenuEl.style.left = Math.max(4, Math.min(event.clientX, window.innerWidth - rect.width - 8)) + 'px';
+    _groupTabMenuEl.style.top = Math.max(4, Math.min(event.clientY, window.innerHeight - rect.height - 8)) + 'px';
 }
 
 /**
@@ -830,7 +907,10 @@ export {
     _syncGroupBoardPlacement,
     _toggleTicketBubble,
     appendToTicketFeed,
+    _closeGroupTabMenu as closeGroupTabMenu,
     onNewChatClick,
+    openGroupTabMenu,
     startNewGroupChat,
     toggleForceNewTopic,
+    toggleGroupMembersPanel,
 };

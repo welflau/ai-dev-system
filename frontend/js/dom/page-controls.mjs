@@ -28,7 +28,10 @@ import {
     loadAdsPluginList, loadMCPStatus, loadPluginList, loadProjectPacks, loadUserPacks,
     switchBundleTab,
 } from '../extensions.js';
-import { onNewChatClick, toggleForceNewTopic } from '../group-chat.js';
+import {
+    closeGroupTabMenu, onNewChatClick, openGroupTabMenu, toggleForceNewTopic,
+    toggleGroupMembersPanel,
+} from '../group-chat.js';
 import {
     openAgentLlmPicker, refreshCliModels, refreshLightAIKey, saveLLMConfig, showLLMConfigModal,
     switchAICfgTab, testLLMConnection, testLightAIConnection, testVideoConnection,
@@ -102,8 +105,13 @@ export function initPageControls() {
         toggleLogPanel, toggleMemoryPanel, toggleModalMaximize, toggleNavGroup,
         toggleProcessingPanel, toggleProjectSidebar, toggleProjectSwitcher, toggleSOPEditMode,
         toggleSessionMaterials, toggleTicketFullscreen, dismissChatSessionInfo, reloadChatSessionInfo, toggleChatSessionInfo,
+        toggleGroupMembersPanel,
     };
     bindStaticActions(document, new Map(Object.entries(commands)));
+    // 群聊页签右键菜单；点别处 / 在别处右键 → 收起菜单（页签上的 contextmenu 已 stopPropagation）
+    document.getElementById('chatModeGroup')?.addEventListener('contextmenu', openGroupTabMenu);
+    document.addEventListener('click', closeGroupTabMenu);
+    document.addEventListener('contextmenu', closeGroupTabMenu);
     document.getElementById('chatSessionInfo')?.addEventListener('keydown', handleChatSessionInfoKey);
     // 这些控件依赖 target/currentTarget 或必须在祖先接到事件前停止冒泡。
     const local = pageControlHandlers();
