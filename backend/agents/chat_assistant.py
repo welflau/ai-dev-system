@@ -65,6 +65,7 @@ from actions.chat.get_memory import GetMemoryAction                       # 查�
 from actions.chat.competitor_analysis import CompetitorAnalysisAction     # 竞品反拆
 from actions.chat.read_local_file import ReadLocalFileAction               # 读本地文件（Skill 文档等）
 from actions.chat.install_project_skill import InstallProjectSkillAction   # 项目 Skill 安装/卸载
+from actions.chat.install_local_skill import InstallLocalSkillAction        # 本地目录装成 Skill
 from actions.chat.browse_marketplace import BrowseMarketplaceAction        # 浏览/安装/卸载市场 Skill
 from actions.chat.glob_search import GlobAction, GrepAction, ListDirectoryAction  # 文件系统搜索
 from actions.chat.web_search import WebSearchAction                        # 联网搜索
@@ -616,6 +617,7 @@ class ChatAssistantAgent(BaseAgent):
         require_action_class("ue_blueprint_gen"),
         require_action_class("ue_level_gen"),
         InstallProjectSkillAction,     # 对话中为项目安装/卸载 Marketplace Skill
+        InstallLocalSkillAction,       # 本地目录（含 SKILL.md）装成 Skill
         require_action_class("install_ucp"),
         BrowseMarketplaceAction,       # 浏览/安装/卸载市场 Skill（系统级+项目级）
         LoadSkillAction,               # v0.20 主动触发：按需加载 Skill 全文

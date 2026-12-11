@@ -72,6 +72,7 @@ _CLI_ADAPTERS_MODULE = "llm.cli.adapters"
 _LIGHTAI_PAUSE_MODULE = "services.lightai_pause"
 _TRIAL_REUSE_MODULE = "services.trial_reuse"
 _PROJECT_REPOSITORY_SETUP_MODULE = "services.project_repository_setup"
+_SKILLS_MODULE = "skills"
 
 _handlers: Dict[str, Any] = {}
 
@@ -120,6 +121,13 @@ def trial_reuse():
 def project_repository_setup():
     """返回 services.project_repository_setup 模块对象；调用处动态取属性。"""
     return _resolve(_PROJECT_REPOSITORY_SETUP_MODULE, _PROJECT_REPOSITORY_SETUP_MODULE)
+
+
+def skills_reload():
+    """热重载 skills.SkillLoader（装了新 Skill 后让全局助手下一轮就看到）。"""
+    loader = _resolve("skills.loader", _SKILLS_MODULE, "skill_loader")
+    if loader is not None and callable(getattr(loader, "reload", None)):
+        loader.reload()
 
 
 def chat_api():

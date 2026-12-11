@@ -16,6 +16,7 @@ TOOL_LABELS: dict = {
     "confirm_bug": "🐛 识别 BUG",
     "confirm_project": "🏗 识别新建项目",
     "generate_video": "🎬 准备生成视频",
+    "install_local_skill": "🧩 安装本地 Skill",
     "open_project": "📂 打开项目",
     "close_requirement": "🚫 关闭需求",
     "pause_requirement": "⏸ 暂停需求",

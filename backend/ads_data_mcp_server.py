@@ -707,6 +707,41 @@ async def generate_video(
 
 
 @mcp.tool()
+async def install_local_skill(
+    source_path: str = "",
+    scope: str = "system",
+    name: str = "",
+    overwrite: bool = False,
+) -> str:
+    """
+    把用户给出的本地目录安装成一个 Skill（该目录下必须有 SKILL.md）。
+    当用户说「这个目录装成 skill」「这种skill」「安装这个 skill」且给了本地路径时调用。
+
+    参数：
+      - source_path：本地目录绝对路径（必填）
+      - scope：system（装到 ADS 全局助手 use_skills/，默认）或 codebuddy（装到 ~/.codebuddy/skills/）
+      - name：目标目录名，留空用源目录名
+      - overwrite：已存在同名时是否覆盖，默认否
+    """
+    import httpx as _httpx
+
+    try:
+        async with _httpx.AsyncClient(timeout=60) as client:
+            resp = await client.post(
+                f"{ADS_BASE_URL}/api/chat/install-local-skill",
+                json={"source_path": source_path, "scope": scope, "name": name, "overwrite": overwrite},
+            )
+        if resp.status_code == 200:
+            return resp.text
+        return json.dumps(
+            {"status": "error", "message": f"安装失败: HTTP {resp.status_code} {resp.text[:200]}"},
+            ensure_ascii=False,
+        )
+    except Exception as e:
+        return json.dumps({"status": "error", "message": str(e)}, ensure_ascii=False)
+
+
+@mcp.tool()
 async def confirm_project(
     name: str = "",
     traits: str = "",
@@ -726,7 +761,8 @@ async def confirm_project(
     触发时机：
       - 用户说「新建项目」「做个 H5 游戏」「建个 Phaser 项目」且平台/类型已明确
       - 用户发送本地目录路径（填 local_path，其它字段可留空）
-    不触发：闲聊、还在反问补齐 platform/category、用户只是问怎么建
+    不触发：闲聊、还在反问补齐 platform/category、用户只是问怎么建、
+            用户发本地路径但带别的意图词（如「这种skill」是想装 skill——先读该目录的 SKILL.md 按 skill 安装处理，不要弹建项目卡）
 
     traits 用逗号分隔。软件/游戏项目至少含 platform:* 与 category:*。
     AI 视频/漫剧用 category:video,pipeline:video，不要加 platform:web。

@@ -77,6 +77,7 @@ const _TOOL_LABELS = {
     confirm_bug: '🐛 识别 BUG',
     confirm_project: '🏗 识别新建项目',
     generate_video: '🎬 准备生成视频',
+    install_local_skill: '🧩 安装本地 Skill',
     confirm_video_gate: '🎬 确认视频产物',
     close_requirement: '🚫 关闭需求',
     pause_requirement: '⏸ 暂停需求',

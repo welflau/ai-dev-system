@@ -121,6 +121,13 @@ class ConfirmGenerateVideoRequest(BaseModel):
     session_id: Optional[str] = None
 
 
+class InstallLocalSkillRequest(BaseModel):
+    source_path: str
+    scope: str = "system"              # system / codebuddy
+    name: str = ""
+    overwrite: bool = False
+
+
 class ConfirmCloseRequirementRequest(BaseModel):
     requirement_id: str
     reason: str = "用户通过聊天助手关闭"

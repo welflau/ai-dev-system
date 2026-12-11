@@ -34,12 +34,16 @@ class ConfirmProjectAction(ActionBase):
         return {
             "name": self.name,
             "description": (
-                "当用户明确表达想要新建项目，或发送了一个本地目录路径时使用。"
+                "当用户明确表达想要新建项目，或发送了一个本地目录路径"
+                "**且想把它作为项目管理 / 打开**时使用。"
                 "此工具只产出草稿给用户确认，不会真的创建项目。\n\n"
                 "【两种使用场景】\n"
                 "1. 用户发送本地路径（如 F:\\MyGame）→ 填 local_path，系统自动识别，"
                 "mode 设为 manual（手动挡），其他字段可留空\n"
                 "2. 用户想新建项目 → 填 name/traits 等，mode 设为 auto（自动挡）\n\n"
+                "⛔ 用户发本地路径但表达了别的意图时不要调用本工具："
+                "如「这种skill」「装个skill」（想装 skill）、「看看/分析这个目录」——"
+                "按那个意图处理，不要弹建项目卡。\n\n"
                 "⚠️ 新建软件/游戏项目时 traits 必填，至少含 platform:* 和 category:*。"
                 "AI 视频/漫剧用 category:video + pipeline:video 即可，不要加 platform:web。"
                 "打开本地路径时 traits 可留空（系统自动检测）。"

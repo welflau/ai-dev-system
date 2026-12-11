@@ -12,6 +12,7 @@ from .payloads import (
     ConfirmGenerateImageRequest,
     ConfirmGenerateVideoRequest,
     ConfirmRequirementRequest,
+    InstallLocalSkillRequest,
     SaveToRepoRequest,
 )
 
@@ -182,4 +183,15 @@ def register_global(router, get_store=None):
             raise HTTPException(400, result.data.get("message") or result.error or "创建失败")
         return result.data
 
-    return global_confirm_generate_video, global_video_request_status, confirm_create_project
+    @router.post("/install-local-skill")
+    async def install_local_skill(req: InstallLocalSkillRequest):
+        """把本地目录装成 Skill（MCP 工具经此转发，文件写在 backend 进程内）。"""
+        from skill_install import install_local_skill_impl
+        result = await install_local_skill_impl(req.source_path, req.scope, req.name, req.overwrite)
+        if not result.get("ok"):
+            raise HTTPException(400, result.get("error") or "安装失败")
+        return {"ok": True, "dir_name": result["dir_name"], "scope": result["scope"],
+                "name": result["name"], "already_installed": bool(result.get("already_installed")),
+                "message": result.get("message") or "已安装"}
+
+    return global_confirm_generate_video, global_video_request_status, confirm_create_project, install_local_skill
