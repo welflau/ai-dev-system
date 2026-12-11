@@ -94,6 +94,8 @@ function _renderModelSelectorCardHtml(controls, cardId, data) {
     const models = Array.isArray(data.models) ? data.models : [];
     const cur = data.current_model || '';
     const isCli = data.api_format === 'cli';
+    // agy 留空 = 用 CLI 默认模型；直接显示「未设置」会让人以为缺了配置
+    const curLabel = cur || (isCli && data.cli_type === 'agy' ? 'agy 默认模型' : '');
     const modeLabel = isCli ? `CLI · ${data.cli_type || 'claude'}` : `API · ${data.api_format || 'anthropic'}`;
     const syncBtn = (isCli && data.cli_type !== 'custom')
         ? `<button type="button" class="model-card-btn" id="${cardId}_sync" ${controls.click(() => _syncModelSelectorCard(cardId, data.cli_type, data.cli_cmd || ''))}>↻ 同步列表</button>`
@@ -111,7 +113,7 @@ function _renderModelSelectorCardHtml(controls, cardId, data) {
                 </div>
             </div>
             <div class="model-card-meta">
-                <span>当前模型：<span class="model-card-current-badge" id="${cardId}_cur">${escapeHtml(cur || '未设置')}</span></span>
+                <span>当前模型：<span class="model-card-current-badge" id="${cardId}_cur">${escapeHtml(curLabel || '未设置')}</span></span>
                 <span>接入方式：<strong>${escapeHtml(modeLabel)}</strong></span>
                 <span>可用：<strong id="${cardId}_count">${models.length}</strong> 个</span>
             </div>

@@ -31,11 +31,14 @@ const _CLI_ICONS = {
  */
 function _buildAssistantAvatar(controls, meta = null) {
     const global = window._llmConfig || {};
+    // Agent 级覆盖（ChatAssistant）优先于全局：/llm/status 只返回全局配置，
+    // 不看覆盖的话，改了 Agent 的 CLI 后头像会一直显示全局的 CLI/模型。
+    const eff = meta ? null : _chatAssistantEff;
     const cfg = {
-        api_format: (meta && meta.api_format) || global.api_format,
-        cli_type: (meta && meta.cli_type) || global.cli_type,
-        cli_model: (meta && (meta.llm_model || meta.cli_model)) || global.cli_model,
-        model: (meta && (meta.llm_model || meta.model)) || global.model,
+        api_format: (meta && meta.api_format) || (eff && eff.api_format) || global.api_format,
+        cli_type: (meta && meta.cli_type) || (eff && eff.cli_type) || global.cli_type,
+        cli_model: (meta && (meta.llm_model || meta.cli_model)) || (eff && eff.cli_model) || global.cli_model,
+        model: (meta && (meta.llm_model || meta.model)) || (eff && eff.model) || global.model,
     };
     const isCli = cfg.api_format === 'cli';
     const rawModel = isCli ? (cfg.cli_model || (cfg.cli_type === 'agy' ? 'agy' : cfg.model) || '') : (cfg.model || '');
@@ -45,6 +48,7 @@ function _buildAssistantAvatar(controls, meta = null) {
     const iconSvg = isCli ? (_CLI_ICONS[cfg.cli_type] || _CLI_ICONS['custom']) : null;
     const iconHtml = iconSvg || '<span style="font-size:14px;">🤖</span>';
     return `<div class="chat-avatar-wrap" title="AI 助手模型配置（点击打开）"
+                ${meta ? '' : 'data-live-avatar="1"'}
                 ${controls.click(event => { event.stopPropagation(); showAgentLlmConfigModal('ChatAssistant'); })}
                 style="cursor:pointer;">
         <div class="chat-avatar-icon">${iconHtml}</div>
@@ -61,6 +65,34 @@ function _msgLlmMeta(msg) {
         cli_type: msg.cli_type || null,
         llm_model: msg.llm_model || null,
     };
+}
+
+// ChatAssistant 的 Agent 级覆盖缓存（/llm/agents 的 effective）：null = 无覆盖（继承全局）
+let _chatAssistantEff = null;
+
+function _absorbAgentLlmCache(data) {
+    const agent = ((data && data.agents) || []).find(a => a.agent_type === 'ChatAssistant');
+    _chatAssistantEff = agent && agent.has_override ? (agent.effective || {}) : null;
+}
+
+/** 拉取 Agent 覆盖配置并重绘当前页面上的 live 头像（保存 / 启动后都会走这里） */
+async function refreshAgentLlmCache() {
+    try {
+        const data = await api('/llm/agents');
+        _absorbAgentLlmCache(data);
+        refreshLiveAssistantAvatars();
+    } catch (e) { /* 拉取失败保持现状，头像回退全局配置 */ }
+}
+
+/** 无 meta 的 live 头像按最新生效配置重绘；带 meta 的历史消息快照不动 */
+function refreshLiveAssistantAvatars() {
+    const nodes = document.querySelectorAll('.chat-avatar-wrap[data-live-avatar]');
+    if (!nodes.length) return;
+    const controls = createRenderActions();
+    nodes.forEach(node => {
+        try { controls.replace(node, _buildAssistantAvatar(controls)); }
+        catch (e) { /* 单个节点失败不阻塞其它 */ }
+    });
 }
 
 async function checkLLMStatus() {
@@ -90,6 +122,8 @@ async function checkLLMStatus() {
         el.classList.add('disconnected');
         el.querySelector('.text').textContent = 'LLM: 未连接';
     }
+    // 聊天头像要反映 Agent 级覆盖配置（/llm/status 只有全局），异步刷新缓存并重绘
+    refreshAgentLlmCache();
 }
 
 // ==================== LLM 配置弹窗 ====================
@@ -648,6 +682,7 @@ async function showAgentLlmConfigModal(agentType) {
         const data = await api('/llm/agents');
         agents = data.agents || [];
         _agentLlmModalData = data;
+        _absorbAgentLlmCache(data);   // 顺带刷新头像用的 ChatAssistant 覆盖缓存
     } catch (e) {
         showToast(`加载 Agent 配置失败: ${e.message}`, 'error');
         return;
@@ -812,6 +847,7 @@ async function resetAgentLlmConfig() {
         await api(`/llm/agents/${encodeURIComponent(agent)}/config`, { method: 'DELETE' });
         showToast(`${agent} 已恢复继承全局配置`, 'success');
         closeAgentLlmConfigModal();
+        await refreshAgentLlmCache();   // 不走 checkLLMStatus，这里单独刷新头像
     } catch (e) { showToast(`恢复失败: ${e.message}`, 'error'); }
 }
 

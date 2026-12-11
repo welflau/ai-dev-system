@@ -223,7 +223,12 @@ async def _cmd_model(args: str, project_id: Optional[str], context: dict) -> Com
                 except Exception:
                     pass
             available = get_cli_model_options().get(cli_type, [])
-            current_model = ((override or {}).get("cli_model") or view.cli_model or "").strip()
+            override_cli_model = ((override or {}).get("cli_model") or "").strip()
+            if cli_type == "agy":
+                # agy 留空 = 用 CLI 默认模型；不能回退全局 cli_model（那是别的 CLI 的模型名）
+                current_model = override_cli_model
+            else:
+                current_model = override_cli_model or view.cli_model or ""
             lines = [
                 f"**当前模型：** `{current_model}`",
                 f"**接入方式：** CLI · {cli_type}",
@@ -279,28 +284,34 @@ async def _cmd_model(args: str, project_id: Optional[str], context: dict) -> Com
 
     # 切换模型
     if api_format == "cli":
-        old = ((override or {}).get("cli_model") or view.cli_model or "").strip()
-        llm_client.cli_model = arg
-        config.settings.LLM_CLI_MODEL = arg
+        override_cli_model = ((override or {}).get("cli_model") or "").strip()
+        if cli_type == "agy":
+            old = override_cli_model or "agy 默认模型"
+        else:
+            old = override_cli_model or view.cli_model or ""
         if override is not None:
+            # ChatAssistant 有独立覆盖：只改覆盖行；全局可能挂着别的 CLI，不能被写花
             try:
                 await agent_models_repo.update_chat_cli_model(database.db, arg)
                 _invalidate_agent_client("ChatAssistant")
             except Exception:
                 pass
-        # 持久化到 .env
-        try:
-            from config import BASE_DIR
-            env_path = BASE_DIR / ".env"
-            if env_path.exists():
-                text = env_path.read_text(encoding="utf-8")
-                if "LLM_CLI_MODEL=" in text:
-                    text = re.sub(r"LLM_CLI_MODEL=.*", f"LLM_CLI_MODEL={arg}", text)
-                else:
-                    text += f"\nLLM_CLI_MODEL={arg}\n"
-                env_path.write_text(text, encoding="utf-8")
-        except Exception:
-            pass
+        else:
+            llm_client.cli_model = arg
+            config.settings.LLM_CLI_MODEL = arg
+            # 持久化到 .env
+            try:
+                from config import BASE_DIR
+                env_path = BASE_DIR / ".env"
+                if env_path.exists():
+                    text = env_path.read_text(encoding="utf-8")
+                    if "LLM_CLI_MODEL=" in text:
+                        text = re.sub(r"LLM_CLI_MODEL=.*", f"LLM_CLI_MODEL={arg}", text)
+                    else:
+                        text += f"\nLLM_CLI_MODEL={arg}\n"
+                    env_path.write_text(text, encoding="utf-8")
+            except Exception:
+                pass
         return CommandResult(
             success=True,
             output=f"✅ 模型已切换：`{old}` → `{arg}`",
@@ -308,26 +319,28 @@ async def _cmd_model(args: str, project_id: Optional[str], context: dict) -> Com
         )
     else:
         old = ((override or {}).get("model") or view.model or "").strip()
-        llm_client.model = arg
-        config.settings.LLM_MODEL = arg
         if override is not None:
+            # 同 CLI 分支：有覆盖时只改覆盖行，不动全局
             try:
                 await agent_models_repo.update_chat_model(database.db, arg)
                 _invalidate_agent_client("ChatAssistant")
             except Exception:
                 pass
-        try:
-            from config import BASE_DIR
-            env_path = BASE_DIR / ".env"
-            if env_path.exists():
-                text = env_path.read_text(encoding="utf-8")
-                if "LLM_MODEL=" in text:
-                    text = re.sub(r"LLM_MODEL=.*", f"LLM_MODEL={arg}", text)
-                else:
-                    text += f"\nLLM_MODEL={arg}\n"
-                env_path.write_text(text, encoding="utf-8")
-        except Exception:
-            pass
+        else:
+            llm_client.model = arg
+            config.settings.LLM_MODEL = arg
+            try:
+                from config import BASE_DIR
+                env_path = BASE_DIR / ".env"
+                if env_path.exists():
+                    text = env_path.read_text(encoding="utf-8")
+                    if "LLM_MODEL=" in text:
+                        text = re.sub(r"LLM_MODEL=.*", f"LLM_MODEL={arg}", text)
+                    else:
+                        text += f"\nLLM_MODEL={arg}\n"
+                    env_path.write_text(text, encoding="utf-8")
+            except Exception:
+                pass
         return CommandResult(
             success=True,
             output=f"✅ 模型已切换：`{old}` → `{arg}`",

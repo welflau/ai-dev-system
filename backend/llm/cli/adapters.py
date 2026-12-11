@@ -96,7 +96,8 @@ _CLI_ADAPTERS: Dict[str, Dict] = {
     },
     "agy": {
         "build_cmd": lambda cli, model, prompt: (
-            [cli, "--input-format", "stream-json", "--output-format", "stream-json", "--print="]
+            [cli, "--input-format", "stream-json", "--output-format", "stream-json", "--print=",
+             "--dangerously-skip-permissions"]
             + (["--model", model] if model else [])
         ),
         "stdin": True,
