@@ -822,6 +822,24 @@ async function refreshConfirmProjectTraits(cardId) {
     }
 }
 
+/** 折叠简版项目确认卡：详情默认收起，首次展开才加载预计组装预览（省 API + 不撑屏） */
+function _toggleProjectCardDetail(cardId) {
+    const detail = document.getElementById(`projDetail_${cardId}`);
+    const btn = document.getElementById(`projDetailBtn_${cardId}`);
+    if (!detail) return;
+    const opening = detail.style.display === 'none';
+    detail.style.display = opening ? '' : 'none';
+    if (btn) btn.textContent = opening ? '▲ 收起详情' : '🔎 查看详情';
+    const card = document.getElementById(cardId);
+    if (opening && card && card.dataset.previewLoaded !== '1') {
+        card.dataset.previewLoaded = '1';
+        let traits = [];
+        try { traits = JSON.parse(card.dataset.traits || '[]'); } catch { traits = []; }
+        setTimeout(() => loadProjectAssemblyPreview(cardId, traits), 30);
+        setTimeout(() => updateProjRepoName(cardId), 40);
+    }
+}
+
 /** 流式结束后直接渲染 confirm_project 卡片（带 setTimeout 副作用）*/
 function _renderConfirmProjectCard(action) {
     const controls = createRenderActions();
@@ -938,11 +956,14 @@ function _renderConfirmProjectCard(action) {
                            value="${escHtml(action.name || '')}" placeholder="输入项目名称"
                            ${controls.bind({input: () => updateProjRepoName(safeId)})}>
                 </div>
+                ${action.local_repo_path ? `<div class="confirm-req-meta">本地路径：<code>${escHtml(action.local_repo_path)}</code></div>` : `<div class="confirm-req-meta" style="color:var(--text-muted);font-size:11px;" id="confirmProjDefaultPath_${safeId}">本地路径：自动生成（加载中…）</div>`}
+            </div>
+            <!-- 折叠详情：默认收起，点「查看详情」展开 -->
+            <div class="action-detail" id="projDetail_${safeId}" style="display:none;">
                 <div class="confirm-proj-repo-hint" id="projRepoHint_${safeId}"></div>
                 ${action.description ? `<div class="confirm-req-desc">${escHtml(action.description)}</div>` : ''}
                 ${action.git_remote_url ? `<div class="confirm-req-meta">Git 仓库：<code>${escHtml(action.git_remote_url)}</code></div>` : ''}
                 ${action.tech_stack ? `<div class="confirm-req-meta">技术栈：${escHtml(action.tech_stack)}</div>` : ''}
-                ${action.local_repo_path ? `<div class="confirm-req-meta">本地路径：<code>${escHtml(action.local_repo_path)}</code></div>` : `<div class="confirm-req-meta" style="color:var(--text-muted);font-size:11px;" id="confirmProjDefaultPath_${safeId}">本地路径：自动生成（加载中…）</div>`}
                 ${p4Html}${pathsHtml}${engineWarning}${traitChips}${presetBadge}${modeHtml}${packsHtml}
                 <div id="preview_${safeId}" style="margin-top:10px; padding:10px; background:var(--bg); border-radius:6px; font-size:12px;">
                     <div style="color:var(--text-muted);">🔄 预计组装...</div>
@@ -951,13 +972,13 @@ function _renderConfirmProjectCard(action) {
             <div class="confirm-req-btns">
                 <button class="btn btn-sm btn-primary" ${controls.click(() => doConfirmProject(safeId))}>✅ 确认创建</button>
                 <button class="btn btn-sm" ${controls.click(() => doCancelProject(safeId))}>✗ 取消</button>
+                <button class="btn btn-sm" id="projDetailBtn_${safeId}" ${controls.click(() => _toggleProjectCardDetail(safeId))}>🔎 查看详情</button>
             </div>
         </div>`;
 
     const timeEl = contentEl.querySelector('.chat-msg-time');
     controls.insert(contentEl, cardHtml, timeEl);
 
-    setTimeout(() => loadProjectAssemblyPreview(safeId, traitsArr), 50);
     setTimeout(() => updateProjRepoName(safeId), 80);
     if (!action.local_repo_path) {
         setTimeout(async () => {
@@ -1409,13 +1430,16 @@ function appendChatBubble(role, content, timestamp = null, action = null, images
                                placeholder="输入项目名称"
                                ${controls.bind({input: () => updateProjRepoName(safeId)})}>
                     </div>
+                    ${action.local_repo_path ? `<div class="confirm-req-meta">本地路径：<code>${escapeHtml(action.local_repo_path)}</code></div>` : `<div class="confirm-req-meta" style="color:var(--text-muted);font-size:11px;" id="confirmProjDefaultPath_${safeId}">本地路径：自动生成（加载中…）</div>`}
+                </div>
+                <!-- 折叠详情：默认收起，点「查看详情」展开 -->
+                <div class="action-detail" id="projDetail_${safeId}" style="display:none;">
                     <div class="confirm-proj-repo-hint" id="projRepoHint_${safeId}"></div>
                     ${action.description ? `<div class="confirm-req-desc">${escapeHtml(action.description)}</div>` : ''}
                     <div class="confirm-req-meta">
                         Git 仓库：<code>${escapeHtml(action.git_remote_url || '')}</code>
                     </div>
                     ${action.tech_stack ? `<div class="confirm-req-meta">技术栈：${escapeHtml(action.tech_stack)}</div>` : ''}
-                    ${action.local_repo_path ? `<div class="confirm-req-meta">本地路径：<code>${escapeHtml(action.local_repo_path)}</code></div>` : `<div class="confirm-req-meta" style="color:var(--text-muted);font-size:11px;" id="confirmProjDefaultPath_${safeId}">本地路径：自动生成（加载中…）</div>`}
                     ${traitChips}
                     ${presetBadge}
                     <div id="preview_${safeId}" style="margin-top:10px; padding:10px; background:var(--bg); border-radius:6px; font-size:12px;">
@@ -1425,11 +1449,11 @@ function appendChatBubble(role, content, timestamp = null, action = null, images
                 <div class="confirm-req-btns">
                     <button class="btn btn-sm btn-primary" ${controls.click(() => doConfirmProject(safeId))}>✅ 确认创建</button>
                     <button class="btn btn-sm" ${controls.click(() => doCancelProject(safeId))}>✗ 取消</button>
+                    <button class="btn btn-sm" id="projDetailBtn_${safeId}" ${controls.click(() => _toggleProjectCardDetail(safeId))}>🔎 查看详情</button>
                 </div>
             </div>
         `;
-        // 卡片插入 DOM 后：preview + 默认路径 + repo 名预览
-        setTimeout(() => loadProjectAssemblyPreview(safeId, traitsArr), 50);
+        // 卡片插入 DOM 后：默认路径 + repo 名预览（预计组装预览延迟到首次展开详情）
         setTimeout(() => updateProjRepoName(safeId), 80);
         if (!action.local_repo_path) {
             setTimeout(async () => {
