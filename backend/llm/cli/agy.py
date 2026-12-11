@@ -5,26 +5,6 @@ from uuid import uuid4
 
 from llm.cli.stream_parser import normalize_cli_usage
 
-P4_READ_COMMANDS = ("p4 info", "p4 opened ...", "p4 diff -du ...")
-
-
-def agy_project_prompt(prompt: str) -> str:
-    info, opened, diff = P4_READ_COMMANDS
-    return (
-        "<ads_cli_tools>\n"
-        "For project file discovery, call the ADS MCP tool find_project_files with a filename glob "
-        "and, if known, a project-relative starting directory. Do not use a shell to list or search files. "
-        "For Animation Blueprints, search with a filename glob like ABP_*.uasset, narrowing by directory "
-        "or by character name. A located .uasset is a binary package; do not claim to have read its graph "
-        "unless an Unreal tool actually returned it.\n"
-        "If the user asks to inspect local Perforce changes, use the project working directory. "
-        f"Run `{opened}` to list opened files with their changelists, "
-        f"`{diff}` only if a diff is needed, and `{info}` only to check the workspace. "
-        "Run each command as written in a separate tool call. Do not add arguments, chain commands, "
-        "or use pipes or redirection.\n"
-        "</ads_cli_tools>\n\n" + prompt
-    )
-
 
 def encode_agy_prompt(prompt: str) -> bytes:
     frame = {"event": "user", "message": {"role": "user", "content": [

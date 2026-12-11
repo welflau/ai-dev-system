@@ -71,45 +71,6 @@ def replay(monkeypatch, tmp_path):
     return setup
 
 
-async def test_agy_project_stream_uses_scoped_tools_and_reports_denial(replay):
-    sid = "agy-project-session"
-
-    def response(ident, **result):
-        return {"jsonrpc": "2.0", "id": ident, "result": result}
-
-    def update(**fields):
-        return {"method": "session/update", "params": {"sessionId": sid, "update": fields}}
-
-    def permission(ident, call, name, data):
-        return {"id": ident, "method": "session/request_permission", "params": {"sessionId": sid,
-            "options": [{"kind": "allow_once", "optionId": "ok"}, {"kind": "reject_once", "optionId": "no"}],
-            "toolCall": {"toolCallId": call, "name": name, "rawInput": data}}}
-
-    find = "mcp_ads_project_files_find_project_files"
-    client, proc, _ = replay(ndjson(
-        response(1), response(2, sessionId=sid), response(3),
-        update(sessionUpdate="tool_call", toolCallId="search", name=find, status="pending"),
-        permission(101, "search", find, {"pattern": "ABP_*.uasset"}),
-        update(sessionUpdate="tool_call_update", toolCallId="search", status="completed", rawOutput="Content/ABP_Main.uasset"),
-        permission(102, "read", "run_command", {"CommandLine": "p4 opened ..."}),
-        update(sessionUpdate="tool_call", toolCallId="write", name="run_command", status="pending"),
-        permission(103, "write", "run_command", {"CommandLine": "p4 opened ...; p4 submit"}),
-        update(sessionUpdate="tool_call_update", toolCallId="write", status="failed"),
-        update(sessionUpdate="tool_call_update", toolCallId="write", status="failed"),
-        update(sessionUpdate="agent_message_chunk", content={"type": "text", "text": "Content/ABP_Main.uasset"}),
-        response(4, stopReason="end_turn", usage={"inputTokens": 13, "outputTokens": 3}),
-    ), mode="agy")
-    lc.set_llm_context(project_id="studio", agent_type="ChatAssistant", action="chat_stream")
-    events = [event async for event in client._call_cli_stream(MESSAGES, 0.0, 1024)]
-    writes = [json.loads(call.args[0]) for call in proc.stdin.write.call_args_list]
-    assert proc.args[-1] == "acp"
-    assert writes[1]["params"]["mcpServers"][0]["args"][-1] == proc.cwd
-    assert [item["result"]["outcome"]["optionId"] for item in writes if item["id"] in (101, 102, 103)] == ["ok", "ok", "no"]
-    assert [item.get("success", True) for item in events if item["type"] == "cli_tool_result"] == [True, False]
-    assert [item["delta"] for item in events if item["type"] == "text_delta"] == ["Content/ABP_Main.uasset"]
-    assert events[-1]["usage"] == {"input_tokens": 13, "output_tokens": 3}
-
-
 async def collect(client, **options):
     return [e async for e in client._call_cli_stream(MESSAGES, 0.4, 100, **options)]
 

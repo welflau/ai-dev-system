@@ -95,7 +95,6 @@ class Launch:
     stdin_data: bytes | None
     env: dict = field(repr=False)
     cleanup: ExitStack = field(repr=False)
-    agy_project_prompt: str | None = field(default=None, repr=False)
 
 
 async def prepare_cli(client, messages, context, resume_session_id=""):
@@ -103,9 +102,8 @@ async def prepare_cli(client, messages, context, resume_session_id=""):
     adapter = _CLI_ADAPTERS.get(kind, _CLI_ADAPTERS["custom"])
     prompt = client._messages_to_prompt(messages)
     prefix = client._resolve_cmd(client.cli_cmd, kind)
-    cwd, has_project_cwd = await _working_directory(context)
-    project_acp = kind == "agy" and has_project_cwd and context.action == "chat_stream"
-    args = prefix + (["acp"] if project_acp else adapter["build_cmd"](client.cli_cmd, client.cli_model, prompt)[1:])
+    cwd, _ = await _working_directory(context)
+    args = prefix + adapter["build_cmd"](client.cli_cmd, client.cli_model, prompt)[1:]
     if (kind == "codebuddy" and context.agent_type == "DevAgent"
             and not cli_needs_repo_cwd("DevAgent", context.action or "", bool(context.skill_io))):
         # These calls consume the candidate source supplied in the prompt. Inspecting the
@@ -116,17 +114,16 @@ async def prepare_cli(client, messages, context, resume_session_id=""):
                  "the project context. Return the requested source file or JSON directly in your "
                  "final answer. No tools are available; do not emit tool-call markup or request "
                  "filesystem inspection."]
-    if resume_session_id and kind in _RESUMABLE and not project_acp:
+    if resume_session_id and kind in _RESUMABLE:
         args += ["--resume", resume_session_id]
     env = os.environ.copy()
     if kind in ("codebuddy", "claude", "claude-internal"):
         env["CODEBUDDY_API_KEY_DISABLED"] = "1"
     stdin_data = None
-    if not project_acp:  # ACP keeps stdin open for JSON-RPC and permission responses.
-        if encode := adapter.get("encode_stdin"):
-            stdin_data = encode(prompt)
-        elif adapter["stdin"]:
-            stdin_data = client._messages_to_stdin(messages)
+    if encode := adapter.get("encode_stdin"):
+        stdin_data = encode(prompt)
+    elif adapter["stdin"]:
+        stdin_data = client._messages_to_stdin(messages)
     with ExitStack() as files:
         settings_args, settings_file = client._build_settings_args(kind, cwd)
         files.callback(_remove_temporary, settings_file)
@@ -143,4 +140,4 @@ async def prepare_cli(client, messages, context, resume_session_id=""):
             args.append(arg)
         logger.info("CLI 调用: type=%s prompt_len=%d resume=%s", kind, len(prompt), bool(resume_session_id))
         return Launch(args, cwd, adapter["stdin"], adapter.get("streaming", False),
-                      stdin_data, env, files.pop_all(), prompt if project_acp else None)
+                      stdin_data, env, files.pop_all())

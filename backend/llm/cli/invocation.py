@@ -10,7 +10,6 @@ from typing import Any, AsyncGenerator, Callable, Dict, List, Optional
 from llm.cli.adapters import cli_command_error
 from llm.cli.launch import prepare_cli
 from llm.cli.agy import agy_resume_missing
-from llm.cli.agy_acp import read_project_turn
 from llm.cli.reader import StreamOutput, read_stderr, read_stdout
 from llm.cli.runner import _await_cancelled, finish_process, next_item, start_process
 from llm.cli.ticket_feed import TicketFeed
@@ -382,11 +381,7 @@ class CliInvocationMixin:
                 missing_resume = True
                 queue.put_nowait(("resume_failed", resume_session_id))
 
-        if launch.agy_project_prompt is not None:
-            reader = read_project_turn(proc, queue, output, launch.cwd, launch.agy_project_prompt,
-                                       resume_session_id, self.cli_model)
-        else:
-            reader = read_stdout(proc.stdout, queue, output, resume_session_id, self.cli_type)
+        reader = read_stdout(proc.stdout, queue, output, resume_session_id, self.cli_type)
         reader_task = asyncio.create_task(reader)
         stderr_task = asyncio.create_task(read_stderr(
             proc.stderr, self._decode_cli_text, stderr_lines,
