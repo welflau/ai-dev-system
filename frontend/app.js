@@ -3,6 +3,7 @@ import { api } from './js/api.js';
 import { initChatBubbleContextMenu } from './js/chat-files.js';
 import { _syncTopbarChatToggle, toggleChatFullscreen } from './js/chat-panel.js';
 import { syncChatSessionInfo } from './js/chat-session-info.js';
+import { initChatTurnNav } from './js/chat-turn-nav.js';
 import { loadChatHistory, switchChatSession } from './js/chat-sessions.js';
 import { scrollChatToBottom } from './js/commands.js';
 import { checkLLMStatus } from './js/model-settings.js';
@@ -277,6 +278,7 @@ export function initApp() {
         initProjectNameListener();
         adsShell.init();
         initChatBubbleContextMenu();
+        initChatTurnNav();
         initTicketTrash((ids, restored) => {
             if (!restored && ids.includes(window._currentDrawerTicket?.id)) closeDrawer({clear: true});
             refreshBoard();

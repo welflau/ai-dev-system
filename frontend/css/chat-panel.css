@@ -381,6 +381,7 @@ body.chat-fullscreen.chat-split #chatSplitContainer {
 }
 
 #chatSplitContainer .chat-split-pane {
+    position: relative;
     flex: 1 1 0;
     min-width: 0;
     min-height: 0;      /* 关键：允许子元素缩小 */
@@ -615,6 +616,7 @@ body:not(.chat-split) .chat-info-project > #chatSessionInfo {
 
 /* 聊天消息区 */
 .chat-panel-body {
+    position: relative;
     flex: 1;
     min-height: 0;
     padding: 0;
@@ -638,6 +640,118 @@ body:not(.chat-split) .chat-info-project > #chatSessionInfo {
     flex-direction: column;
     gap: 12px;
     min-height: 100%;
+}
+
+.chat-messages.has-chat-turn-nav {
+    padding-inline-start: 34px;
+}
+
+.chat-turn-overlay {
+    position: absolute;
+    inset: 0;
+    z-index: 6;
+    pointer-events: none;
+}
+
+.chat-turn-overlay[hidden], .chat-turn-preview[hidden] {
+    display: none;
+}
+
+.chat-turn-rail {
+    position: absolute;
+    width: 27px;
+    display: flex;
+    flex-direction: column;
+    justify-content: safe center;
+    overflow: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: none;
+    pointer-events: auto;
+}
+
+.chat-turn-marker {
+    flex: 0 0 16px;
+    width: 100%;
+    display: flex;
+    align-items: center;
+    padding: 0 4px;
+    border: 0;
+    background: transparent;
+    color: var(--text-muted);
+    cursor: pointer;
+}
+
+.chat-turn-marker::before {
+    content: '';
+    width: 9px;
+    height: 2px;
+    border-radius: 2px;
+    background: currentColor;
+    opacity: .55;
+    transition: width .16s ease, opacity .16s ease, background-color .16s ease;
+}
+
+.chat-turn-marker[aria-current]::before {
+    width: 14px;
+    opacity: 1;
+    background: var(--primary);
+}
+
+.chat-turn-marker:hover::before, .chat-turn-marker:focus-visible::before, .chat-turn-marker.is-previewed::before {
+    width: 19px;
+    opacity: 1;
+    background: var(--primary);
+}
+
+.chat-turn-marker:focus-visible {
+    outline: 1px solid var(--primary);
+    outline-offset: -2px;
+    border-radius: 4px;
+}
+
+.chat-turn-preview {
+    --chat-turn-preview-gap: 6px;
+    position: absolute;
+    box-sizing: border-box;
+    padding: 12px 14px;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: var(--bg-card);
+    color: var(--text);
+    box-shadow: 0 6px 24px rgba(0, 0, 0, .18);
+    font: inherit;
+    line-height: 1.4;
+    text-align: start;
+    cursor: pointer;
+    pointer-events: auto;
+}
+
+/* Keep a continuous hover area between the rail and the card. */
+.chat-turn-preview::before {
+    content: '';
+    position: absolute;
+    inset-block: 0;
+    right: 100%;
+    width: calc(var(--chat-turn-preview-gap) + 1px);
+}
+
+.chat-turn-preview:hover, .chat-turn-preview:focus-visible {
+    border-color: var(--primary);
+}
+
+.chat-turn-question, .chat-turn-answer {
+    overflow: hidden;
+    overflow-wrap: anywhere;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+}
+
+.chat-turn-question { font-size: 13px; font-weight: 600; -webkit-line-clamp: 2; }
+.chat-turn-answer { margin-top: 5px; font-size: 12px; color: var(--text-muted); -webkit-line-clamp: 3; }
+.chat-turn-meta { display: block; margin-top: 8px; font-size: 11px; color: var(--text-muted); font-variant-numeric: tabular-nums; }
+
+@media (prefers-reduced-motion: reduce) {
+    .chat-turn-marker::before { transition: none; }
 }
 
 /* 欢迎消息 */

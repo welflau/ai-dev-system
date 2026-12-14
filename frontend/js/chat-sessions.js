@@ -615,6 +615,7 @@ function abortChatStreaming() {
 }
 
 async function _sendChatStreaming(url, body) {
+    const startedAt = performance.now();
     const owner = chatState.activeSend;
     const ownsPanel = () => chatState.activeSend === owner;
     const controls = createRenderActions();
@@ -1285,6 +1286,9 @@ async function _sendChatStreaming(url, body) {
         if (timeEl) controls.insert(timeEl.parentNode, _buildChatBubbleToolbarHtml(controls, projectState.currentProjectId), timeEl);
     }
 
+    if (bubbleWrapper.isConnected && (fullText.trim() || finalAction)) {
+        bubbleWrapper.dataset.turnElapsedMs = performance.now() - startedAt;
+    }
     scrollChatToBottom();
     return { reply: fullText, action: finalAction, actions: finalActions,
              thinkingSteps: _roundSteps, _streamed: true };

@@ -971,6 +971,7 @@ async function _splitPaneSend(paneId) {
  * 是 _sendChatStreaming 的容器化版本，用于分屏格。
  */
 async function _sendChatStreamingToContainer(url, body, msgContainer, thinkingCtx, typingEl) {
+    const startedAt = performance.now();
     const controls = createRenderActions();
     const bubbleWrapper = document.createElement('div');
     bubbleWrapper.className = 'chat-msg assistant _streaming';
@@ -1106,6 +1107,7 @@ async function _sendChatStreamingToContainer(url, body, msgContainer, thinkingCt
 
     // 添加工具栏
     if (fullText && fullText.trim()) {
+        bubbleWrapper.dataset.turnElapsedMs = performance.now() - startedAt;
         const content = bubbleWrapper.querySelector('.chat-msg-content');
         if (content) controls.append(content, _buildChatBubbleToolbarHtml(controls, projectState.currentProjectId));
     }
